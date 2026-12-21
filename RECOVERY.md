@@ -75,14 +75,14 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 ## 4. Task status ledger
 
-| Task                                                                                 | State                                   |
-| ------------------------------------------------------------------------------------ | --------------------------------------- |
-| Task 01 — monorepo bootstrap, CI (7 jobs)                                            | DONE, merged to `dev`                   |
-| Task 02 — `@orionstack/core` + plugin-stress fixture                                 | DONE, merged to `dev` (`cdeb906`)       |
-| Task 03 — test infra + `@orionstack/next` + `templates/next-web` + CI `template-e2e` | IN PROGRESS on `feat/template-next-web` |
-| Sprint 2 — `@orionstack/registry` + `compiler` + `cli` Tier 1                        | NOT STARTED                             |
+| Task                                                                                 | State                                                  |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| Task 01 — monorepo bootstrap, CI (7 jobs)                                            | DONE, merged to `dev`                                  |
+| Task 02 — `@orionstack/core` + plugin-stress fixture                                 | DONE, merged to `dev` (`cdeb906`)                      |
+| Task 03 — test infra + `@orionstack/next` + `templates/next-web` + CI `template-e2e` | DONE, merged to `dev` (`c338045`, PR #2, CI 8/8 green) |
+| Sprint 2 — `@orionstack/registry` + `compiler` + `cli` Tier 1                        | NOT STARTED                                            |
 
-### Task 03 progress checkpoint (update after every push)
+### Task 03 progress checkpoint (FINAL — task complete)
 
 - [x] Root vitest `projects` config, coverage v8 thresholds (>=85% for
       `packages/core` + `packages/next`) — verified exit 0 on VM
@@ -99,8 +99,8 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 - [x] `pnpm build` green; knip 0 issues; oxlint 0 warnings
 - [x] Playwright E2E 13/13 chromium specs green (twice, on VM)
 - [x] CI `template-e2e` job (chromium, production build, report artifact)
-- [ ] PR to `dev`, all CI green
-- [ ] Task 03 report delivered
+- [x] PR #2 to `dev` — all CI green (8/8 incl. macOS legs + template-e2e), squash-merged as `c338045` 2026-12-21
+- [x] Task 03 report delivered (`docs/TASK03_REPORT.md` on the branch + `/home/z/my-project/download/Orion_Task03_Report.md`)
 
 ## 5. Hard-won environment gotchas (do not rediscover these)
 
