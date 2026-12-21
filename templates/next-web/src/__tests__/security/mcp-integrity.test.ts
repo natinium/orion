@@ -4,7 +4,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureSchema, wipeSchema } from "@/db/bootstrap";
 import { db } from "@/db";
 import { session as sessionTable } from "@/db/schema";
-import { computeTodoToolLockfile, registerTodoTools, todoToolDescriptors } from "@/features/todos/mcp";
+import {
+  computeTodoToolLockfile,
+  registerTodoTools,
+  todoToolDescriptors,
+} from "@/features/todos/mcp";
 import { createTodo } from "@/features/todos/api";
 import type { OrionRpcContext } from "@/features/todos/api";
 import { auth } from "@/lib/auth";
@@ -94,16 +98,28 @@ function fixtureSession(): OrionSessionDto {
   };
 }
 
-function jsonRpcResultFromSse(text: string): { id?: number; result?: { content?: { text?: string }[] } } {
+function jsonRpcResultFromSse(text: string): {
+  id?: number;
+  result?: { content?: { text?: string }[] };
+} {
   // Streamable HTTP may answer either JSON or an SSE stream of messages;
   // take the last `data:` frame that carries the matching JSON-RPC payload.
   const frames = text
     .split("\n\n")
-    .map((frame) => frame.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim())
+    .map((frame) =>
+      frame
+        .split("\n")
+        .find((line) => line.startsWith("data:"))
+        ?.slice(5)
+        .trim(),
+    )
     .filter((frame): frame is string => Boolean(frame));
   for (let index = frames.length - 1; index >= 0; index -= 1) {
     try {
-      return JSON.parse(frames[index] ?? "") as { id?: number; result?: { content?: { text?: string }[] } };
+      return JSON.parse(frames[index] ?? "") as {
+        id?: number;
+        result?: { content?: { text?: string }[] };
+      };
     } catch {
       continue;
     }
@@ -227,9 +243,9 @@ describe("/api/mcp route handler transport rules", () => {
           params: { name: "list_todos", arguments: {} },
         }),
         headers: {
-          "accept": "application/json, text/event-stream",
+          accept: "application/json, text/event-stream",
           "content-type": "application/json",
-          "authorization": `Bearer ${bearerTokenA}`,
+          authorization: `Bearer ${bearerTokenA}`,
         },
         method: "POST",
       }),
@@ -252,9 +268,9 @@ describe("/api/mcp route handler transport rules", () => {
           params: { name: "list_todos", arguments: {} },
         }),
         headers: {
-          "accept": "application/json, text/event-stream",
+          accept: "application/json, text/event-stream",
           "content-type": "application/json",
-          "authorization": `Bearer ${bearerTokenB}`,
+          authorization: `Bearer ${bearerTokenB}`,
         },
         method: "POST",
       }),

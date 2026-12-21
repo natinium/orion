@@ -4,7 +4,12 @@
   "description": "Runtime helpers for Orion-generated Next.js applications: query hydration, anti-null-swallowing DAL session guards, and 2025-11-25 MCP bearer auth with tool descriptor lockfile pinning.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/client.ts",
+    "./src/query-client.tsx",
+    "./dist/client.mjs",
+    "./dist/query-client.mjs"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
@@ -24,9 +29,6 @@
     "@orionstack/core": "workspace:*",
     "@tanstack/react-query": "5.108.9"
   },
-  "peerDependencies": {
-    "react": "^19.3.1"
-  },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "8.0.0",
@@ -42,6 +44,9 @@
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1"
   },
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"

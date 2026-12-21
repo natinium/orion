@@ -1,8 +1,4 @@
-import {
-  defineOrionConfig,
-  defineOrionPlugin,
-  ORION_MCP_SPEC_VERSION,
-} from "@orionstack/core";
+import { defineOrionConfig, defineOrionPlugin, ORION_MCP_SPEC_VERSION } from "@orionstack/core";
 
 /**
  * Orion application config for the reference template.

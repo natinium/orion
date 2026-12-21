@@ -135,9 +135,7 @@ describe("<TodosTable>", () => {
     const toggle = await screen.findByRole("button", { name: "Mark Ship Orion as done" });
     await user.click(toggle);
     await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Mark Ship Orion as open" }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Mark Ship Orion as open" })).toBeInTheDocument();
     });
   });
 

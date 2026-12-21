@@ -1,10 +1,13 @@
 import { computeToolDescriptorHash } from "@orionstack/next";
+import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { computeTodoToolLockfile, todoToolDescriptors } from "@/features/todos/mcp";
 import { aiCatalog } from "@/lib/ai/catalog";
+import { mcpToolDescriptors as committedMcpRegistry } from "../../../.orion/generated/mcp-registry";
+import { catalogRegistry as committedCatalogRegistry } from "../../../.orion/generated/catalog-registry";
 
 /**
  * MCP artifact pipeline.
@@ -12,9 +15,12 @@ import { aiCatalog } from "@/lib/ai/catalog";
  * With `ORION_WRITE_MCP_ARTIFACTS=1` this suite REGENERATES
  * `.orion/generated/mcp-registry.ts`, `.orion/generated/catalog-registry.ts`
  * and `.orion/mcp-lock.json` from the live descriptors (zod schemas are the
- * single source of truth). Without the flag it VERIFIES the committed
- * artifacts match the live descriptors byte-for-byte — which is exactly
- * what `/api/mcp` enforces at startup and what the security suite relies on.
+ * single source of truth), then runs oxfmt over the written files — the same
+ * final pass `orion sync` performs. Without the flag it VERIFIES the
+ * committed artifacts match the live descriptors semantically (module-level
+ * `toEqual`, so the reviewable registry files stay oxfmt-formatted), which is
+ * exactly the contract `/api/mcp` enforces at startup and the security suite
+ * relies on.
  */
 
 // Anchor to the test file itself: the suite must locate the committed
@@ -44,7 +50,7 @@ function registrySource(): string {
     " * Regenerate with: `ORION_WRITE_MCP_ARTIFACTS=1 pnpm vitest run src/__tests__/artifacts`",
     " * Source of truth: src/features/todos/mcp.ts (zod schemas via z.toJSONSchema).",
     " */",
-    "import type { OrionToolDescriptor } from \"@orionstack/next\";",
+    'import type { OrionToolDescriptor } from "@orionstack/next";',
     "",
     "export const mcpToolDescriptors = [",
     entries,
@@ -89,18 +95,38 @@ beforeAll(() => {
     writeFileSync(REGISTRY_PATH, registrySource());
     writeFileSync(CATALOG_REGISTRY_PATH, catalogRegistrySource());
     writeFileSync(LOCK_PATH, lockSource());
+    // `orion sync` final pass: generated TS must be oxfmt-clean so repo-wide
+    // `format:check` stays green after regeneration.
+    execSync(`pnpm exec oxfmt --write ${REGISTRY_PATH} ${CATALOG_REGISTRY_PATH}`, {
+      cwd: TEMPLATE_ROOT,
+      stdio: "pipe",
+    });
   }
 });
 
 describe("mcp lockfile artifacts", () => {
-  it("committed registry matches the live zod-derived descriptors", () => {
-    const committed = readFileSync(REGISTRY_PATH, "utf8");
-    expect(committed).toBe(registrySource());
+  it("committed registry exposes exactly the live zod-derived descriptors", () => {
+    const committed = committedMcpRegistry.map((tool) => ({
+      description: tool.description,
+      inputSchemaJson: tool.inputSchemaJson,
+      name: tool.name,
+    }));
+    const live = todoToolDescriptors.map((tool) => ({
+      description: tool.description,
+      inputSchemaJson: tool.inputSchemaJson,
+      name: tool.name,
+    }));
+    expect(committed).toEqual(live);
   });
 
   it("committed catalog registry matches defineCatalog output", () => {
-    const committed = readFileSync(CATALOG_REGISTRY_PATH, "utf8");
-    expect(committed).toBe(catalogRegistrySource());
+    const live = Object.fromEntries(
+      Object.entries(aiCatalog.data).map(([name, entry]) => [
+        name,
+        { description: entry?.description, id: entry?.id },
+      ]),
+    );
+    expect(committedCatalogRegistry).toEqual(live);
   });
 
   it("committed lockfile digests pin every live descriptor", () => {

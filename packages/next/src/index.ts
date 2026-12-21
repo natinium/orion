@@ -16,13 +16,5 @@
 export { createDalSessionGuard } from "./auth-dal";
 export type { DalSessionResolver } from "./auth-dal";
 export { computeToolDescriptorHash, verifyMcpLockfile, withOrionMcpAuth } from "./mcp";
-export type {
-  McpLockfile,
-  OrionMcpAuthOptions,
-  OrionToolDescriptor,
-} from "./mcp";
-export {
-  createOrionQueryClient,
-  dehydrateOrionQueryClient,
-  getServerQueryClient,
-} from "./query";
+export type { McpLockfile, OrionMcpAuthOptions, OrionToolDescriptor } from "./mcp";
+export { createOrionQueryClient, dehydrateOrionQueryClient, getServerQueryClient } from "./query";

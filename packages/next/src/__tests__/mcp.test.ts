@@ -92,7 +92,9 @@ describe("verifyMcpLockfile", () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as OrionError).code).toBe("MCP_LOCK_MISMATCH");
     expect((error as OrionError).details?.problems).toHaveLength(1);
-    expect(String(((error as OrionError).details?.problems as string[] | undefined)?.[0])).toContain("create_todo");
+    expect(
+      String(((error as OrionError).details?.problems as string[] | undefined)?.[0]),
+    ).toContain("create_todo");
   });
 
   it("rejects a tampered descriptor (description drift)", () => {
@@ -107,9 +109,9 @@ describe("verifyMcpLockfile", () => {
     })();
     expect(error).toBeInstanceOf(OrionError);
     expect((error as OrionError).code).toBe("MCP_LOCK_MISMATCH");
-    expect(String(((error as OrionError).details?.problems as string[] | undefined)?.[0])).toContain(
-      "does not match pinned",
-    );
+    expect(
+      String(((error as OrionError).details?.problems as string[] | undefined)?.[0]),
+    ).toContain("does not match pinned");
   });
 
   it("rejects poisoned lockfile entries with no registered tool", () => {
@@ -123,7 +125,9 @@ describe("verifyMcpLockfile", () => {
       }
     })();
     expect((error as OrionError).code).toBe("MCP_LOCK_MISMATCH");
-    expect(String(((error as OrionError).details?.problems as string[] | undefined)?.[0])).toContain("drop_all_tables");
+    expect(
+      String(((error as OrionError).details?.problems as string[] | undefined)?.[0]),
+    ).toContain("drop_all_tables");
   });
 });
 
@@ -131,7 +135,10 @@ describe("withOrionMcpAuth", () => {
   const resourceUri = "https://app.example.com/api/mcp";
   const handlerOk = async (request: Request, session: OrionSessionDto) => {
     return new Response(
-      JSON.stringify({ sawSession: session.user.id, leakedAuth: request.headers.get("authorization") }),
+      JSON.stringify({
+        sawSession: session.user.id,
+        leakedAuth: request.headers.get("authorization"),
+      }),
       { status: 200 },
     );
   };
@@ -185,7 +192,10 @@ describe("withOrionMcpAuth", () => {
   });
 
   it("rejects an unknown token (verifier returns null) with 401", async () => {
-    const wrapped = withOrionMcpAuth(handlerOk, makeOptions(async () => null));
+    const wrapped = withOrionMcpAuth(
+      handlerOk,
+      makeOptions(async () => null),
+    );
     const response = await wrapped(
       new Request("https://app.example.com/api/mcp", {
         headers: { authorization: "Bearer ghost" },

@@ -64,8 +64,7 @@ export default function TodosPage() {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">Todos</h1>
         <p className="text-sm text-neutral-500">
-          Tenant-scoped CRUD with optimistic toggles, oRPC contracts, and
-          SSR hydration.
+          Tenant-scoped CRUD with optimistic toggles, oRPC contracts, and SSR hydration.
         </p>
       </div>
       <Suspense fallback={<TodosSkeleton />}>

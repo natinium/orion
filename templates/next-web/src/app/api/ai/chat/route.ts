@@ -73,9 +73,12 @@ export async function POST(request: Request): Promise<Response> {
   try {
     body = (await request.json()) as ChatRequestBody;
   } catch {
-    return Response.json({ error: { code: "CONFIG_INVALID", message: "Malformed JSON body." } }, {
-      status: 400,
-    });
+    return Response.json(
+      { error: { code: "CONFIG_INVALID", message: "Malformed JSON body." } },
+      {
+        status: 400,
+      },
+    );
   }
 
   const prompt = lastUserText(body.messages ?? []);

@@ -24,8 +24,7 @@ const orionAiSchema = defineSchema((s) => ({
 
 export const aiCatalog = defineCatalog(orionAiSchema, {
   DataTable: {
-    description:
-      "Sortable, server-paginated data table with CSV export and bulk row actions.",
+    description: "Sortable, server-paginated data table with CSV export and bulk row actions.",
     id: "DataTable",
   },
   MetricCard: {

@@ -55,7 +55,7 @@ function toOrionSessionDto(result: OrionAuthSession): OrionSessionDto {
     user: {
       email: result.user.email,
       id: result.user.id,
-      image: result.user.image,
+      image: result.user.image ?? null,
       metadata: {},
       name: result.user.name,
       roleScopes: roles.map((role) => ({ role, scopes: [role] })),

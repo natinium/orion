@@ -57,11 +57,19 @@ export function TodoCreateForm() {
             {field.state.meta.errors.length > 0 ? (
               <p className="mt-1 text-xs text-red-600" role="alert">
                 {field.state.meta.errors
-                  .map((error) =>
-                    typeof error === "string"
-                      ? error
-                      : ((error as { message?: string }).message ?? String(error)),
-                  )
+                  .map((error) => {
+                    if (typeof error === "string") {
+                      return error;
+                    }
+                    const message = (error as { message?: string }).message;
+                    if (typeof message === "string") {
+                      return message;
+                    }
+                    if (typeof error === "object" && error !== null && !Array.isArray(error)) {
+                      return JSON.stringify(error);
+                    }
+                    return String(error);
+                  })
                   .join(", ")}
               </p>
             ) : null}

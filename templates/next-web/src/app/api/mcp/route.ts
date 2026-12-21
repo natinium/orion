@@ -20,7 +20,9 @@ import { verifyMcpBearerToken } from "@/lib/mcp/verify-token";
  */
 verifyMcpLockfile(todoToolDescriptors, mcpLock as Record<string, string>);
 
-function createSessionMcpHandler(session: OrionSessionDto): (request: Request) => Promise<Response> {
+function createSessionMcpHandler(
+  session: OrionSessionDto,
+): (request: Request) => Promise<Response> {
   // mcp-handler 2.x is stateless streamable HTTP: the server factory runs
   // per request, so every tool call closes over the CURRENT verified session.
   return createMcpHandler((server) => {

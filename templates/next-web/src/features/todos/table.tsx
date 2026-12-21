@@ -10,6 +10,7 @@ import {
   getSortedRowModel,
   legacyCreateColumnHelper,
   useLegacyTable,
+  type LegacyColumnDef,
 } from "@tanstack/react-table/legacy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,24 @@ import { useTodosStore } from "./store";
 import type { TodoDto } from "./schema";
 
 const columnHelper = legacyCreateColumnHelper<TodoDto>();
+
+// TanStack v9 legacy surface resolves the `columns` option against
+// `ColumnDef<TFeatures, TData, unknown>`; per-column TValues (boolean/string)
+// are intentionally carried as `any` here — the v8-compat docs pattern.
+const columns: ReadonlyArray<LegacyColumnDef<TodoDto, any>> = [
+  columnHelper.accessor("completed", {
+    header: "Status",
+    id: "completed",
+  }),
+  columnHelper.accessor("title", {
+    header: "Title",
+    id: "title",
+  }),
+  columnHelper.accessor("createdAt", {
+    header: "Created",
+    id: "createdAt",
+  }),
+];
 
 /**
  * Client todos table: TanStack Table (v9 legacy surface) + nuqs search-param
@@ -65,20 +84,7 @@ export function TodosTable() {
   );
 
   const table = useLegacyTable({
-    columns: [
-      columnHelper.accessor("completed", {
-        header: "Status",
-        id: "completed",
-      }),
-      columnHelper.accessor("title", {
-        header: "Title",
-        id: "title",
-      }),
-      columnHelper.accessor("createdAt", {
-        header: "Created",
-        id: "createdAt",
-      }),
-    ],
+    columns,
     data: todos,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),

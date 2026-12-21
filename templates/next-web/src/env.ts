@@ -11,16 +11,11 @@ import { z } from "zod";
  */
 export const env = createEnv({
   server: {
-    BETTER_AUTH_SECRET: z
-      .string()
-      .min(16)
-      .default("orion-local-development-secret-00001"),
+    BETTER_AUTH_SECRET: z.string().min(16).default("orion-local-development-secret-00001"),
     DATABASE_URL: z.string().min(1).default("file:./.data/local.db"),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
     OPENAI_API_KEY: z.string().min(1).optional(),
-    ORION_MCP_RESOURCE_URI: z
-      .url()
-      .default("http://localhost:3000/api/mcp"),
+    ORION_MCP_RESOURCE_URI: z.url().default("http://localhost:3000/api/mcp"),
   },
   client: {
     NEXT_PUBLIC_APP_URL: z.url().default("http://localhost:3000"),

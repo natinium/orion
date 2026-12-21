@@ -81,7 +81,9 @@ test.describe("authenticated CRUD + hydration", () => {
       data: { email, password: "orion-e2e-password-1", name: "E2E User" },
     });
     expect(response.status()).toBe(200);
-    const setCookie = response.headersArray().find((header) => header.name.toLowerCase() === "set-cookie");
+    const setCookie = response
+      .headersArray()
+      .find((header) => header.name.toLowerCase() === "set-cookie");
     expect(setCookie).toBeDefined();
     return setCookie?.value ?? "";
   }
@@ -149,7 +151,9 @@ test.describe("accessibility (WCAG 2.1 AA)", () => {
     expect(blocking).toEqual([]);
   });
 
-  test("todos page (unauthenticated shell) has zero critical/serious violations", async ({ page }) => {
+  test("todos page (unauthenticated shell) has zero critical/serious violations", async ({
+    page,
+  }) => {
     await page.goto("/todos");
     await page.waitForLoadState("networkidle");
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
@@ -194,9 +198,15 @@ test.describe("discovery surfaces", () => {
 
   test("AI chat streams a deterministic offline mock without a key", async ({ page }) => {
     const cookie = await page.request.post("/api/auth/sign-up/email", {
-      data: { email: `e2e-ai-${Date.now()}@orion.dev`, password: "orion-e2e-password-1", name: "AI" },
+      data: {
+        email: `e2e-ai-${Date.now()}@orion.dev`,
+        password: "orion-e2e-password-1",
+        name: "AI",
+      },
     });
-    const setCookie = cookie.headersArray().find((header) => header.name.toLowerCase() === "set-cookie");
+    const setCookie = cookie
+      .headersArray()
+      .find((header) => header.name.toLowerCase() === "set-cookie");
     const sessionCookie = setCookie?.value.split(";")[0] ?? "";
     const response = await page.request.post("/api/ai/chat", {
       data: {

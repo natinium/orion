@@ -3,13 +3,8 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { render, renderHook, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import {
-  createOrionQueryClient,
-  dehydrateOrionQueryClient,
-  getServerQueryClient,
-  OrionHydrate,
-  OrionQueryProvider,
-} from "../query";
+import { createOrionQueryClient, dehydrateOrionQueryClient, getServerQueryClient } from "../query";
+import { OrionHydrate, OrionQueryProvider } from "../query-client";
 
 describe("createOrionQueryClient", () => {
   it("applies Orion defaults (staleTime 60s, no retry)", () => {

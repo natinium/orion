@@ -10,6 +10,12 @@ export interface CatalogRegistryEntry {
 }
 
 export const catalogRegistry: Readonly<Record<string, CatalogRegistryEntry>> = {
-  "DataTable": { id: "DataTable", description: "Sortable, server-paginated data table with CSV export and bulk row actions." },
-  "MetricCard": { id: "MetricCard", description: "Metric headline card with label, value, delta and trend indicator." },
+  DataTable: {
+    id: "DataTable",
+    description: "Sortable, server-paginated data table with CSV export and bulk row actions.",
+  },
+  MetricCard: {
+    id: "MetricCard",
+    description: "Metric headline card with label, value, delta and trend indicator.",
+  },
 };

@@ -2,10 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import nextConfig from "../../../next.config";
-import {
-  createTodoInputSchema,
-  toggleTodoInputSchema,
-} from "@/features/todos/schema";
+import { createTodoInputSchema, toggleTodoInputSchema } from "@/features/todos/schema";
 
 /**
  * Adversarial RSC/Flight payload suite.
@@ -21,7 +18,9 @@ import {
 
 function majorMinorPatch(version: string): [number, number, number] {
   const clean = version.replace(/^v/, "").split("-")[0] ?? "0.0.0";
-  const [major = 0, minor = 0, patch = 0] = clean.split(".").map((part) => Number.parseInt(part, 10));
+  const [major = 0, minor = 0, patch = 0] = clean
+    .split(".")
+    .map((part) => Number.parseInt(part, 10));
   return [major, minor, patch];
 }
 
@@ -42,7 +41,10 @@ function readInstalledVersion(pkg: string): string {
   // there) instead of process.cwd() — the suite must pass whether vitest runs
   // from the template package dir or from the repo root projects runner.
   const manifest = JSON.parse(
-    readFileSync(path.resolve(import.meta.dirname, "../../../node_modules", pkg, "package.json"), "utf8"),
+    readFileSync(
+      path.resolve(import.meta.dirname, "../../../node_modules", pkg, "package.json"),
+      "utf8",
+    ),
   ) as { version: string };
   return manifest.version;
 }

@@ -14,11 +14,12 @@ export interface TodosUiState {
   readonly optimisticCompleted: Readonly<Record<string, boolean>>;
   /** Ids with an in-flight mutation (spinner on the row toggle). */
   readonly pendingToggles: readonly string[];
-  markOptimistic(id: string, completed: boolean): void;
-  markPending(id: string): void;
-  reset(): void;
-  unmarkOptimistic(id: string): void;
-  unmarkPending(id: string): void;
+  /** Arrow-property signatures (not methods) — safe to select via zustand. */
+  markOptimistic: (id: string, completed: boolean) => void;
+  markPending: (id: string) => void;
+  reset: () => void;
+  unmarkOptimistic: (id: string) => void;
+  unmarkPending: (id: string) => void;
 }
 
 export type TodosStoreApi = ReturnType<typeof createTodosStore>;

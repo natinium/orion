@@ -5,17 +5,17 @@ before touching the codebase.
 
 ## Stack pins (do not drift)
 
-| Layer | Pin |
-| --- | --- |
-| Next.js | `16.5.3` (`cacheComponents: true`) |
-| React | `19.3.1` |
-| Auth | `better-auth@1.7.31` (drizzle adapter, email+password, organization) |
-| DB | `drizzle-orm@0.45.4` + `@libsql/client@0.18.0` (default) / `@neondatabase/serverless@1.2.2` (postgres URLs) |
-| RPC | `@orpc/*@1.17.4` (RPC + OpenAPI 3.1) |
-| AI | `ai@7.1.15` + `@ai-sdk/openai@4.0.141` + `@json-render/core@0.24.0` |
-| MCP | `mcp-handler@2.6.0` + `@modelcontextprotocol/server@2.6.0`, spec `2025-11-25` |
-| State | `zustand@5.1.0` (per-request), `nuqs@2.10.3`, TanStack `query/form/table` |
-| Styling | `tailwindcss@4.3.5` (CSS-first, no config file) |
+| Layer   | Pin                                                                                                         |
+| ------- | ----------------------------------------------------------------------------------------------------------- |
+| Next.js | `16.5.3` (`cacheComponents: true`)                                                                          |
+| React   | `19.3.1`                                                                                                    |
+| Auth    | `better-auth@1.7.31` (drizzle adapter, email+password, organization)                                        |
+| DB      | `drizzle-orm@0.45.4` + `@libsql/client@0.18.0` (default) / `@neondatabase/serverless@1.2.2` (postgres URLs) |
+| RPC     | `@orpc/*@1.17.4` (RPC + OpenAPI 3.1)                                                                        |
+| AI      | `ai@7.1.15` + `@ai-sdk/openai@4.0.141` + `@json-render/core@0.24.0`                                         |
+| MCP     | `mcp-handler@2.6.0` + `@modelcontextprotocol/server@2.6.0`, spec `2025-11-25`                               |
+| State   | `zustand@5.1.0` (per-request), `nuqs@2.10.3`, TanStack `query/form/table`                                   |
+| Styling | `tailwindcss@4.3.5` (CSS-first, no config file)                                                             |
 
 ## Non-negotiable rules
 

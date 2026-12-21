@@ -4,11 +4,7 @@
   "commit": false,
   "access": "public",
   "baseBranch": "dev",
-  "fixed": [
-    [
-      "@orionstack/*"
-    ]
-  ],
+  "fixed": [["@orionstack/*"]],
   "linked": [],
   "ignore": [
     "@orionstack/app-web",

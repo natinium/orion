@@ -3,11 +3,7 @@ import { computeToolDescriptorHash, type OrionToolDescriptor } from "@orionstack
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { OrionSessionDto } from "@orionstack/core";
 import * as dal from "./dal";
-import {
-  createTodoInputSchema,
-  listTodosInputSchema,
-  toggleTodoInputSchema,
-} from "./schema";
+import { createTodoInputSchema, listTodosInputSchema, toggleTodoInputSchema } from "./schema";
 
 /**
  * MCP tool surface for the todos feature (spec `2025-11-25`).

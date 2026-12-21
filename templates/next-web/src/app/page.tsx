@@ -14,9 +14,9 @@ export default function HomePage() {
           Deterministic full-stack, out of the box.
         </h1>
         <p className="text-neutral-600">
-          A generated Next.js application with Better Auth sessions, a
-          tenant-scoped DAL, oRPC contracts, AI SDK 7 chat and a pinned MCP
-          surface. Sign in to manage todos, or inspect the API.
+          A generated Next.js application with Better Auth sessions, a tenant-scoped DAL, oRPC
+          contracts, AI SDK 7 chat and a pinned MCP surface. Sign in to manage todos, or inspect the
+          API.
         </p>
       </div>
       <nav aria-label="Primary" className="flex flex-wrap gap-3">

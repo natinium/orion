@@ -1,4 +1,4 @@
-import { createProcedureClient, ORPCError } from "@orpc/server";
+import { createProcedureClient, ORPCError, type AnyProcedure } from "@orpc/server";
 import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ensureSchema, wipeSchema } from "@/db/bootstrap";
@@ -45,11 +45,9 @@ function headersFor(cookieValue: string): Headers {
 }
 
 /** Context-bridging procedure client: the caller supplies `{ headers }`. */
-function procedureClient<T extends Parameters<typeof createProcedureClient>[0]>(
-  procedure: T,
-) {
+function procedureClient(procedure: AnyProcedure) {
   return createProcedureClient(procedure, {
-    context: (callerContext) => callerContext as OrionRpcContext,
+    context: (callerContext: unknown) => callerContext as OrionRpcContext,
   });
 }
 
@@ -99,9 +97,12 @@ describe("invariant 2 — cross-tenant IDOR", () => {
   let todoOfAId = "";
 
   it("resolves A's todo id through A's session", async () => {
-    const todosOfA = (await listClient({}, {
-      context: { headers: headersFor(cookieA) },
-    })) as { id: string; title: string }[];
+    const todosOfA = (await listClient(
+      {},
+      {
+        context: { headers: headersFor(cookieA) },
+      },
+    )) as { id: string; title: string }[];
     const first = todosOfA[0];
     expect(first?.title).toBe("A's todo");
     todoOfAId = first?.id ?? "";
@@ -113,7 +114,8 @@ describe("invariant 2 — cross-tenant IDOR", () => {
       { context: { headers: headersFor(cookieB) } },
     ).catch((e: unknown) => e);
     expect((error as AnyOrpcError).code).toBe("AUTH_FORBIDDEN");
-    expect((error as AnyOrpcError).data?.reason).toBe("forbidden_or_not_found");
+    const errorData = (error as AnyOrpcError).data as { reason?: string } | undefined;
+    expect(errorData?.reason).toBe("forbidden_or_not_found");
   });
 
   it("A's row is left intact after the rejected toggle", async () => {
@@ -136,12 +138,18 @@ describe("invariant 2 — cross-tenant IDOR", () => {
 
 describe("invariant 3 — two-session cache-bleed isolation", () => {
   it("A and B never see each other's todos, back to back", async () => {
-    const a = (await listClient({}, {
-      context: { headers: headersFor(cookieA) },
-    })) as { id: string; title: string }[];
-    const b = (await listClient({}, {
-      context: { headers: headersFor(cookieB) },
-    })) as { id: string; title: string }[];
+    const a = (await listClient(
+      {},
+      {
+        context: { headers: headersFor(cookieA) },
+      },
+    )) as { id: string; title: string }[];
+    const b = (await listClient(
+      {},
+      {
+        context: { headers: headersFor(cookieB) },
+      },
+    )) as { id: string; title: string }[];
     expect(a).toHaveLength(1);
     expect(b).toHaveLength(1);
     expect(a[0]?.title).toBe("A's todo");
@@ -169,9 +177,12 @@ describe("invariant 4 — infrastructure failures are never null", () => {
       returnHeaders: true,
     });
     cookieA = signedCookieFrom(reLogin.headers);
-    const todos = (await listClient({}, {
-      context: { headers: headersFor(cookieA) },
-    })) as { title: string }[];
+    const todos = (await listClient(
+      {},
+      {
+        context: { headers: headersFor(cookieA) },
+      },
+    )) as { title: string }[];
     expect(Array.isArray(todos)).toBe(true);
     expect(todos.some((todo) => todo.title === "A's todo")).toBe(true);
   });

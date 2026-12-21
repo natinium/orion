@@ -35,21 +35,19 @@ const orionContext = os.$context<OrionRpcContext>();
  * Session middleware: infrastructure failures become typed 500s, missing
  * sessions become typed 401s — never `null` flowing into DALs.
  */
-const requireUser = orionContext
-  .errors(orionErrorMap)
-  .use(async ({ context, errors, next }) => {
-    const result = await authDal.getSession(context.headers);
-    if (!result.ok) {
-      // oRPC error constructors are callable factories — never `new` them.
-      throw errors.AUTH_INFRA_ERROR({ data: { message: result.error.message } });
-    }
-    if (result.data === null) {
-      throw errors.AUTH_UNAUTHORIZED({
-        data: { message: "Authentication required: no active session." },
-      });
-    }
-    return next({ context: { session: result.data } });
-  });
+const requireUser = orionContext.errors(orionErrorMap).use(async ({ context, errors, next }) => {
+  const result = await authDal.getSession(context.headers);
+  if (!result.ok) {
+    // oRPC error constructors are callable factories — never `new` them.
+    throw errors.AUTH_INFRA_ERROR({ data: { message: result.error.message } });
+  }
+  if (result.data === null) {
+    throw errors.AUTH_UNAUTHORIZED({
+      data: { message: "Authentication required: no active session." },
+    });
+  }
+  return next({ context: { session: result.data } });
+});
 
 type RequireUserContext = OrionRpcContext & { session: OrionSessionDto };
 
@@ -63,7 +61,7 @@ function mapDalError(
   if (error instanceof OrionError && error.code === "AUTH_FORBIDDEN") {
     throw errors.AUTH_FORBIDDEN({
       data: {
-        ...(error.details ?? {}),
+        ...error.details,
         message: error.message,
       },
     });
