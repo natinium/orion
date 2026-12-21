@@ -1,0 +1,51 @@
+{
+  "name": "orion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Orion — deterministic full-stack TypeScript application platform, schema-driven compiler, and AI-native control plane.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/natinium/orion.git"
+  },
+  "type": "module",
+  "scripts": {
+    "prepare": "husky",
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test",
+    "lint": "oxlint --type-aware .",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "check:deps": "knip",
+    "changeset": "changeset"
+  },
+  "devDependencies": {
+    "@changesets/cli": "2.31.1",
+    "@commitlint/cli": "19.8.1",
+    "@commitlint/config-conventional": "19.8.1",
+    "@commitlint/types": "19.8.1",
+    "@types/node": "24.19.5",
+    "husky": "9.1.7",
+    "knip": "6.57.0",
+    "lint-staged": "15.5.2",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "turbo": "2.11.17",
+    "typescript": "7.1.2"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,mjs,cjs}": [
+      "oxlint",
+      "oxfmt --check"
+    ],
+    "*.{json,md,css,yaml,yml}": [
+      "oxfmt --check"
+    ]
+  },
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
+  "packageManager": "pnpm@10.34.10"
+}
