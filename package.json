@@ -12,7 +12,7 @@
     "prepare": "husky",
     "dev": "turbo dev",
     "build": "turbo build",
-    "typecheck": "turbo typecheck",
+    "typecheck": "turbo typecheck typecheck:emit",
     "test": "turbo test",
     "lint": "oxlint --type-aware .",
     "format": "oxfmt --write .",

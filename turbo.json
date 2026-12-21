@@ -8,6 +8,10 @@
     "typecheck": {
       "dependsOn": ["^build"]
     },
+    "typecheck:emit": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist-types/**"]
+    },
     "test": {
       "dependsOn": ["^build"]
     },
