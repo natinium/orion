@@ -95,7 +95,7 @@ const plugins = [
   auditPlugin,
 ] as const;
 
-export const orionConfig = defineOrionConfig({
+const orionConfig = defineOrionConfig({
   app: { name: "Orion Reference", slug: "next-web" },
   db: "libsql",
   deploy: "vercel",

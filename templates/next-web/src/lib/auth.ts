@@ -79,4 +79,4 @@ export const authDal = createDalSessionGuard({
   },
 });
 
-export type OrionAuthSession = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
+type OrionAuthSession = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;

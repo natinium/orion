@@ -11,15 +11,10 @@
     "templates/*": {
       "entry": [
         "orion.config.ts",
-        "vitest.config.ts",
-        "playwright.config.ts",
         "e2e/**/*.spec.ts",
         "src/app/**/page.tsx",
         "src/app/**/layout.tsx",
-        "src/app/**/route.ts",
-        "src/app/.well-known/**/route.ts",
-        "src/proxy.ts",
-        "scripts/*.mjs"
+        "src/app/**/route.ts"
       ]
     }
   }

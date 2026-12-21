@@ -33,8 +33,6 @@ export const aiCatalog = defineCatalog(orionAiSchema, {
   },
 });
 
-export type AiCatalogEntryId = keyof typeof aiCatalog.data;
-
 export const AI_CATALOG_SYSTEM_PROMPT = [
   "You generate Orion UI specs as strict JSON.",
   "Available catalog components:",

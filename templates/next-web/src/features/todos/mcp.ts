@@ -36,8 +36,6 @@ export const todoToolDescriptors = [
   },
 ] as const satisfies readonly OrionToolDescriptor[];
 
-export type TodoToolName = (typeof todoToolDescriptors)[number]["name"];
-
 /** Convenience for the lockfile generator script and integrity tests. */
 export function computeTodoToolLockfile(): Record<string, string> {
   return Object.fromEntries(

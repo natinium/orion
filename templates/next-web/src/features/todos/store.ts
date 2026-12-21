@@ -24,7 +24,8 @@ export interface TodosUiState {
 
 export type TodosStoreApi = ReturnType<typeof createTodosStore>;
 
-export function createTodosStore() {
+/** Module-private factory; the provider below is the only consumer. */
+function createTodosStore() {
   return createStore<TodosUiState>((set) => ({
     markOptimistic: (id, completed) =>
       set((state) => ({ optimisticCompleted: { ...state.optimisticCompleted, [id]: completed } })),
