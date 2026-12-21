@@ -4,8 +4,18 @@
   "commit": false,
   "access": "public",
   "baseBranch": "dev",
-  "fixed": [["@orionstack/*"]],
+  "fixed": [
+    [
+      "@orionstack/*"
+    ]
+  ],
   "linked": [],
-  "ignore": ["@orionstack/app-web", "@orionstack/app-docs"],
+  "ignore": [
+    "@orionstack/app-web",
+    "@orionstack/app-docs",
+    "@orionstack/template-next-web",
+    "@orionstack/fixture-plugin-stress",
+    "@orionstack/fixture-security-negative"
+  ],
   "updateInternalDependencies": "patch"
 }

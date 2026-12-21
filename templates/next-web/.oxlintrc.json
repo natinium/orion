@@ -1,0 +1,13 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": [
+    "node_modules",
+    ".next",
+    ".data",
+    "coverage",
+    "playwright-report",
+    "test-results",
+    "next-env.d.ts",
+    "drizzle"
+  ]
+}
