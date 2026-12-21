@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# builds
+dist/
+.next/
+out/
+*.tsbuildinfo
+
+# tooling caches
+.turbo/
+coverage/
+.source/
+.cache/
+
+# env files
+.env
+.env.*
+!.env.example
+
+# os
+.DS_Store
+Thumbs.db
