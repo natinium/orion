@@ -1,0 +1,37 @@
+---
+title: Getting Started
+description: Bootstrap the Orion workspace and run every verification gate.
+---
+
+# Getting Started
+
+Orion is in early development. The `orion` CLI and its `init`, `g`, `ui`, `sync`, and `check`
+commands land with `@orionstack/cli` `v0.1.0`.
+
+## Requirements
+
+- Node `^22.12.0 || ^24.0.0 || >=26.0.0`
+- pnpm `10.x`
+
+## From source
+
+Clone the monorepo and bootstrap the workspace:
+
+```sh
+git clone https://github.com/natinium/orion
+cd orion
+pnpm install
+pnpm build
+```
+
+## Verification gates
+
+The workspace enforces the same gates in local development and CI:
+
+```sh
+pnpm lint         # oxlint with type-aware rules
+pnpm format:check # oxfmt formatting check
+pnpm typecheck    # strict TypeScript across packages and apps
+pnpm test         # vitest suites
+pnpm check:deps   # knip: no unused dependencies or dead exports
+```

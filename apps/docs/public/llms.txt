@@ -1,0 +1,13 @@
+# Orion
+
+> Orion is a deterministic, schema-driven full-stack TypeScript application platform with a
+> composable CLI compiler and an AI-native control plane.
+
+Orion is in early development (`v0.1.0`). The source lives at
+https://github.com/natinium/orion and packages publish under the `@orionstack` npm scope.
+
+## Docs
+
+- [Welcome to Orion](/docs): What Orion is and how the platform fits together.
+- [Getting Started](/docs/getting-started): Bootstrap the Orion workspace and run every
+  verification gate.
