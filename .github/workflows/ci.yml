@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build workspaces (type resolution for type-aware lint and knip)
+        run: pnpm build
       - name: Lint (oxlint --type-aware)
         run: pnpm lint
       - name: Format check (oxfmt)
@@ -63,8 +65,18 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Typecheck
+      - name: Typecheck (includes fixture tsc --declaration --emitDeclarationOnly)
         run: pnpm typecheck
+      - name: Verify declaration emit hygiene (zero .pnpm path bleed)
+        shell: bash
+        run: |
+          leaks="$(grep -rn '\.pnpm' fixtures/plugin-stress-app/dist-types --include='*.d.ts' | grep -vE ':[0-9]+:[[:space:]]*(\*|//)' || true)"
+          if [ -n "$leaks" ]; then
+            echo "::error::.pnpm path bleed detected in emitted declarations"
+            echo "$leaks"
+            exit 1
+          fi
+          echo "dist-types hygiene: OK (zero .pnpm path bleed)"
       - name: Build
         run: pnpm build
       - name: Test
