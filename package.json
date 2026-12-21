@@ -14,6 +14,8 @@
     "build": "turbo build",
     "typecheck": "turbo typecheck typecheck:emit",
     "test": "turbo test",
+    "test:coverage": "vitest run --coverage",
+    "test:related": "vitest related --run --passWithNoTests",
     "lint": "oxlint --type-aware .",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
@@ -26,6 +28,7 @@
     "@commitlint/config-conventional": "19.8.1",
     "@commitlint/types": "19.8.1",
     "@types/node": "24.19.5",
+    "@vitest/coverage-v8": "5.1.2",
     "husky": "9.1.7",
     "knip": "6.57.0",
     "lint-staged": "15.5.2",
@@ -33,12 +36,14 @@
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
     "turbo": "2.11.17",
-    "typescript": "7.1.2"
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,mjs,cjs}": [
       "oxlint",
-      "oxfmt --check"
+      "oxfmt --check",
+      "vitest related --run --passWithNoTests"
     ],
     "*.{json,md,css,yaml,yml}": [
       "oxfmt --check"

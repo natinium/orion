@@ -1,0 +1,11 @@
+# Orion pre-push gate (Tier 3).
+# Full unit + integration + security contract suites, typecheck, lint and
+# format gates run before any code leaves the machine. Browser Playwright E2E
+# stays in CI (template-e2e) — never freeze pushes with a Chromium launch.
+# Skips entirely inside CI: git hooks do not run on CI checkouts by design;
+# this guard only protects against explicit invocation.
+if [ "$CI" = "true" ]; then
+  exit 0
+fi
+echo "[orion pre-push] format:check -> lint -> typecheck -> test"
+pnpm format:check && pnpm lint && pnpm typecheck && pnpm test
