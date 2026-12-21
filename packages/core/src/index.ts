@@ -1,13 +1,28 @@
-import { z } from "zod";
-import type { StandardSchemaV1 } from "@standard-schema/spec";
+/**
+ * @orionstack/core — the Orion kernel.
+ *
+ * Contracts, schemas, helpers, and constants shared by every Orion package.
+ * Runtime code is 100% web-standard / platform-agnostic: only standard
+ * `Headers`, `Request`, `Response`, `Uint8Array`, `URL`, and `Error` globals
+ * are used — never `node:fs` or `node:path`.
+ */
 
-/** Orion contracts, schemas, and shared types. */
-export const ORION_PACKAGE_NAME = "@orionstack/core";
+// Constants
+export * from "./constants";
 
-export const ORION_VERSION = "0.1.0";
+// Errors & results
+export * from "./errors";
 
-/** Any Standard Schema compatible validator accepted by Orion contracts. */
-export type OrionValidator = StandardSchemaV1;
+// Guards
+export * from "./utils/squat-guard";
 
-/** Version of the `orion.json` manifest contract emitted by Orion tooling. */
-export const ORION_MANIFEST_VERSION_SCHEMA = z.literal(1) satisfies OrionValidator;
+// Types
+export * from "./types/context";
+export * from "./types/infer";
+export * from "./types/plugin";
+export * from "./types/config";
+export * from "./types/adapters";
+
+// Schemas
+export * from "./schemas/manifest";
+export * from "./schemas/blueprint";

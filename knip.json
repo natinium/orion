@@ -4,6 +4,9 @@
     ".": {},
     "packages/*": {
       "entry": ["src/bin.ts"]
+    },
+    "fixtures/*": {
+      "entry": ["src/index.ts", "src/plugins.ts"]
     }
   }
 }
