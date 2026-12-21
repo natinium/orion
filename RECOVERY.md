@@ -85,27 +85,22 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 ### Task 03 progress checkpoint (update after every push)
 
 - [x] Root vitest `projects` config, coverage v8 thresholds (>=85% for
-      `packages/core` + `packages/next`)
-- [x] Husky 3-layer hooks: `.husky/pre-commit` (lint-staged + vitest
-      related), `.husky/commit-msg` (commitlint), `.husky/pre-push`
-      (format/lint/typecheck/test; skips in CI; NEVER runs Playwright)
-- [x] `packages/next` (<400 LOC target): `index.ts`, `client.ts`,
-      `query.tsx` + `query-client.tsx`, `auth-dal.ts`, `mcp.ts` + 3 suites
-- [x] `templates/next-web` reference app: proxy.ts, env.ts, lazy db binding
-      (libsql default / neon postgres path), better-auth + DAL guard, oRPC +
-      Scalar + OpenAPI, ai/chat + json-render catalog, MCP route + lockfile +
-      `.well-known/mcp.json`, todos vertical slice (dal/api/queries/store/
-      table/form/mcp), pages, Dockerfile, vercel.json, AGENTS.md/CLAUDE.md/
-      .mcp.json/llms.txt
-- [x] Security suites: dal.security, flight-negative, mcp-integrity,
-      todos-table (jsdom+MSW 3), artifacts integrity
-- [x] `pnpm build` green (template full Turbopack build incl.
-      cacheComponents partial prerender)
-- [ ] CI `template-e2e` job in `.github/workflows/ci.yml`
-- [ ] Playwright E2E run locally (4 specs incl. axe accessibility)
-- [ ] Coverage proof (>=85% core + next)
-- [ ] `pnpm check:deps` (knip) green
-- [ ] PR to `dev`, all CI green, Task 03 report
+      `packages/core` + `packages/next`) — verified exit 0 on VM
+- [x] Husky 3-layer hooks — verified live: lint-staged pipeline <3s,
+      commitlint header cap 100, pre-push full gates, `vitest related`
+      resolves cross-project graphs (32 tests on 2 changed files)
+- [x] `packages/next`: query split (`query.tsx` + `query-client.tsx`
+      carrying `"use client"`), auth-dal, mcp; coverage 95% lines /
+      86% branches / 100% funcs
+- [x] `templates/next-web`: full reference app (see §5 gotchas for the
+      lazy-db and use-client boundary fixes)
+- [x] Security suites: dal.security (8), flight-negative (10),
+      mcp-integrity (12), todos-table (5), artifacts (4) — all green
+- [x] `pnpm build` green; knip 0 issues; oxlint 0 warnings
+- [x] Playwright E2E 13/13 chromium specs green (twice, on VM)
+- [x] CI `template-e2e` job (chromium, production build, report artifact)
+- [ ] PR to `dev`, all CI green
+- [ ] Task 03 report delivered
 
 ## 5. Hard-won environment gotchas (do not rediscover these)
 
