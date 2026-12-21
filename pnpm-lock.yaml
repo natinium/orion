@@ -122,6 +122,19 @@ importers:
         specifier: 7.1.2
         version: 7.1.2
 
+  fixtures/plugin-stress-app:
+    dependencies:
+      '@orionstack/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.5
+        version: 24.19.5
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+
   packages/ai:
     devDependencies:
       tsdown:
