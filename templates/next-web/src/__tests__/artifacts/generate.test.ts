@@ -17,8 +17,11 @@ import { aiCatalog } from "@/lib/ai/catalog";
  * what `/api/mcp` enforces at startup and what the security suite relies on.
  */
 
-// Vitest runs with the package dir as cwd; import.meta.url is unreliable here.
-const TEMPLATE_ROOT = process.cwd();
+// Anchor to the test file itself: the suite must locate the committed
+// artifacts whether vitest runs from the template package dir (turbo test)
+// or from the repo root projects runner (vitest run --coverage), where
+// process.cwd() is the repo root instead of the package dir.
+const TEMPLATE_ROOT = path.resolve(import.meta.dirname, "../../..");
 const REGISTRY_PATH = path.join(TEMPLATE_ROOT, ".orion/generated/mcp-registry.ts");
 const CATALOG_REGISTRY_PATH = path.join(TEMPLATE_ROOT, ".orion/generated/catalog-registry.ts");
 const LOCK_PATH = path.join(TEMPLATE_ROOT, ".orion/mcp-lock.json");

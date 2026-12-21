@@ -38,8 +38,11 @@ function versionAtLeast(actual: string, floor: [number, number, number]): boolea
 }
 
 function readInstalledVersion(pkg: string): string {
+  // Resolve through the package's own node_modules (pnpm symlinks direct deps
+  // there) instead of process.cwd() — the suite must pass whether vitest runs
+  // from the template package dir or from the repo root projects runner.
   const manifest = JSON.parse(
-    readFileSync(path.join(process.cwd(), "node_modules", pkg, "package.json"), "utf8"),
+    readFileSync(path.resolve(import.meta.dirname, "../../../node_modules", pkg, "package.json"), "utf8"),
   ) as { version: string };
   return manifest.version;
 }
