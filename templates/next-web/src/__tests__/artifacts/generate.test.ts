@@ -60,7 +60,7 @@ function registrySource(): string {
 }
 
 function catalogRegistrySource(): string {
-  const entries = Object.entries(aiCatalog.data)
+  const entries = Object.entries(aiCatalog.data.components ?? {})
     .map(([name, entry]) => {
       return `  ${JSON.stringify(name)}: { id: ${JSON.stringify(entry?.id)}, description: ${JSON.stringify(
         entry?.description,
@@ -121,7 +121,7 @@ describe("mcp lockfile artifacts", () => {
 
   it("committed catalog registry matches defineCatalog output", () => {
     const live = Object.fromEntries(
-      Object.entries(aiCatalog.data).map(([name, entry]) => [
+      Object.entries(aiCatalog.data.components ?? {}).map(([name, entry]) => [
         name,
         { description: entry?.description, id: entry?.id },
       ]),

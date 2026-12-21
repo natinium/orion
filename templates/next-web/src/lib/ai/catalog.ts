@@ -13,8 +13,12 @@ import { defineCatalog, defineSchema } from "@json-render/core";
 
 const orionAiSchema = defineSchema((s) => ({
   catalog: s.object({
-    DataTable: s.object({ description: s.string(), id: s.string() }),
-    MetricCard: s.object({ description: s.string(), id: s.string() }),
+    // json-render catalogs carry components (and optional actions) as named
+    // maps — `componentNames`/`actionNames` derive from these keys.
+    components: s.map({
+      description: s.string(),
+      id: s.string(),
+    }),
   }),
   spec: s.object({
     component: s.string(),
@@ -23,13 +27,15 @@ const orionAiSchema = defineSchema((s) => ({
 }));
 
 export const aiCatalog = defineCatalog(orionAiSchema, {
-  DataTable: {
-    description: "Sortable, server-paginated data table with CSV export and bulk row actions.",
-    id: "DataTable",
-  },
-  MetricCard: {
-    description: "Metric headline card with label, value, delta and trend indicator.",
-    id: "MetricCard",
+  components: {
+    DataTable: {
+      description: "Sortable, server-paginated data table with CSV export and bulk row actions.",
+      id: "DataTable",
+    },
+    MetricCard: {
+      description: "Metric headline card with label, value, delta and trend indicator.",
+      id: "MetricCard",
+    },
   },
 });
 

@@ -24,6 +24,19 @@ export const auth = betterAuth({
   trustedOrigins: [env.NEXT_PUBLIC_APP_URL],
   database: drizzleAdapter(db, { provider: "sqlite", schema: dbSchema }),
   emailAndPassword: { enabled: true },
+  rateLimit: {
+    // Better Auth enables its memory-backed limiter in production. It also
+    // hard-codes a 3-per-10s special rule for credential paths; the
+    // customRules below run last and override it, so deployments state their
+    // own ceiling through the validated env knob (the E2E suite, which
+    // signs up several users inside one window, uses the same knob).
+    window: 60,
+    max: env.ORION_AUTH_RATE_LIMIT_MAX ?? 10,
+    customRules: {
+      "/sign-in/email": { window: 60, max: env.ORION_AUTH_RATE_LIMIT_MAX ?? 10 },
+      "/sign-up/email": { window: 60, max: env.ORION_AUTH_RATE_LIMIT_MAX ?? 10 },
+    },
+  },
   session: {
     cookieCache: {
       enabled: true,

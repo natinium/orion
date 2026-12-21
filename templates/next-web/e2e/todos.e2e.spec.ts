@@ -1,4 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 /**
@@ -16,15 +17,49 @@ const BYPASS_HEADERS = {
   "x-nextjs-data": "1",
 };
 
+/**
+ * Marker todo created before the probes run: if any unauthenticated path
+ * leaks the authenticated user's data, this title appears in the body and
+ * the probe fails. Absence of the DTO marker `updatedAt` doubles as a
+ * structural check against dehydrated-query flight payloads.
+ */
+const LEAK_MARKER_TITLE = "e2e-leak-marker-do-not-serve";
+
 async function probeDenied(page: Page, path: string): Promise<void> {
   const response = await page.request.get(path, { headers: BYPASS_HEADERS });
-  // 307 (redirect to login) or 4xx — never a 200 with protected content.
-  expect([307, 308, 401, 403, 404]).toContain(response.status());
+  // With cacheComponents the PPR shell may answer 200; the auth-gated hole
+  // streams a login redirect — either way NO protected data may appear.
+  expect([200, 307, 308, 401, 403, 404]).toContain(response.status());
   const body = await response.text();
-  expect(body).not.toContain("Ship Orion");
+  expect(body).not.toContain(LEAK_MARKER_TITLE);
+  expect(body).not.toContain('"updatedAt"');
 }
 
 test.describe("security probes", () => {
+  let markerCookie = "";
+
+  test.beforeAll(async ({ request }) => {
+    const email = `e2e-probe-${randomUUID()}@orion.dev`;
+    const signUp = await request.post("/api/auth/sign-up/email", {
+      data: { email, password: "orion-e2e-password-1", name: "Probe User" },
+    });
+    expect(signUp.status()).toBe(200);
+    const sessionCookie = signUp
+      .headersArray()
+      .find(
+        (header) =>
+          header.name.toLowerCase() === "set-cookie" &&
+          header.value.startsWith("better-auth.session_token="),
+      );
+    expect(sessionCookie).toBeDefined();
+    markerCookie = sessionCookie?.value.split(";")[0] ?? "";
+    const created = await request.post("/api/rpc/todos/create", {
+      data: { json: { title: LEAK_MARKER_TITLE } },
+      headers: { cookie: markerCookie, "content-type": "application/json" },
+    });
+    expect(created.status()).toBe(200);
+  });
+
   test("header-forged proxy subrequest cannot bypass /todos", async ({ page }) => {
     await probeDenied(page, "/todos");
   });
@@ -53,7 +88,11 @@ test.describe("security probes", () => {
       },
       maxRedirects: 0,
     });
-    expect([307, 308, 401, 403]).toContain(response.status());
+    // PPR shells answer 200; whatever the status, the marker todo must not leak.
+    expect([200, 307, 308, 401, 403]).toContain(response.status());
+    const body = await response.text();
+    expect(body).not.toContain(LEAK_MARKER_TITLE);
+    expect(body).not.toContain('"updatedAt"');
   });
 
   test("MCP endpoint rejects cookie-only requests with discovery pointer", async ({ page }) => {
@@ -68,38 +107,44 @@ test.describe("security probes", () => {
 });
 
 test.describe("authenticated CRUD + hydration", () => {
-  const uniqueSuffix = () => Date.now();
+  const uniqueSuffix = () => randomUUID();
   let email = "";
 
   test.beforeEach(() => {
     email = `e2e-${uniqueSuffix()}@orion.dev`;
   });
 
-  async function signUpViaApi(page: Page): Promise<string> {
-    // Sign-up through the real Better Auth route, then adopt its session cookie.
+  async function signUpViaApi(page: Page): Promise<{ cookieName: string; cookieValue: string }> {
+    // Sign-up through the real Better Auth route, then adopt its session
+    // cookie. Better Auth may emit several Set-Cookie headers (session_data
+    // cache etc.) — filter by NAME, header order is not guaranteed.
     const response = await page.request.post("/api/auth/sign-up/email", {
       data: { email, password: "orion-e2e-password-1", name: "E2E User" },
     });
     expect(response.status()).toBe(200);
-    const setCookie = response
+    const sessionCookie = response
       .headersArray()
-      .find((header) => header.name.toLowerCase() === "set-cookie");
-    expect(setCookie).toBeDefined();
-    return setCookie?.value ?? "";
+      .find(
+        (header) =>
+          header.name.toLowerCase() === "set-cookie" &&
+          header.value.startsWith("better-auth.session_token="),
+      );
+    expect(sessionCookie).toBeDefined();
+    const pair = sessionCookie?.value.split(";")[0] ?? "";
+    const equalsIndex = pair.indexOf("=");
+    return {
+      cookieName: pair.slice(0, equalsIndex),
+      cookieValue: decodeURIComponent(pair.slice(equalsIndex + 1)),
+    };
   }
 
   test("sign-up, create, toggle and reload (SSR hydration + persistence)", async ({ page }) => {
-    const cookiePair = await signUpViaApi(page);
-    const equalsIndex = cookiePair.indexOf("=");
-    const cookieName = cookiePair.slice(0, equalsIndex);
-    const cookieValue = cookiePair.slice(equalsIndex + 1);
+    const { cookieName, cookieValue } = await signUpViaApi(page);
     await page.context().addCookies([
       {
-        domain: "localhost",
         name: cookieName,
-        path: "/",
-        value: decodeURIComponent(cookieValue),
         url: "http://localhost:3211/",
+        value: cookieValue,
       },
     ]);
 
@@ -199,21 +244,26 @@ test.describe("discovery surfaces", () => {
   test("AI chat streams a deterministic offline mock without a key", async ({ page }) => {
     const cookie = await page.request.post("/api/auth/sign-up/email", {
       data: {
-        email: `e2e-ai-${Date.now()}@orion.dev`,
+        email: `e2e-ai-${randomUUID()}@orion.dev`,
         password: "orion-e2e-password-1",
         name: "AI",
       },
     });
-    const setCookie = cookie
+    expect(cookie.status()).toBe(200);
+    const sessionCookie = cookie
       .headersArray()
-      .find((header) => header.name.toLowerCase() === "set-cookie");
-    const sessionCookie = setCookie?.value.split(";")[0] ?? "";
+      .find(
+        (header) =>
+          header.name.toLowerCase() === "set-cookie" &&
+          header.value.startsWith("better-auth.session_token="),
+      );
+    const sessionToken = sessionCookie?.value.split(";")[0] ?? "";
     const response = await page.request.post("/api/ai/chat", {
       data: {
         messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "hello orion" }] }],
       },
       headers: {
-        cookie: sessionCookie,
+        cookie: sessionToken,
         "content-type": "application/json",
       },
     });

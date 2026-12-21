@@ -39,6 +39,9 @@ export default defineConfig({
       NODE_ENV: "production",
       DATABASE_URL: "file:./.data/e2e.db",
       BETTER_AUTH_SECRET: "orion-e2e-secret-9d2c1b7f3a",
+      // The suite signs up several users inside one rate-limit window —
+      // raise the ceiling through the same validated knob deployments use.
+      ORION_AUTH_RATE_LIMIT_MAX: "200",
       NEXT_PUBLIC_APP_URL: "http://localhost:3211",
       ORION_MCP_RESOURCE_URI: "http://localhost:3211/api/mcp",
     },

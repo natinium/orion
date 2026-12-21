@@ -7,7 +7,7 @@ export default function HomePage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-8 px-6">
       <div className="flex flex-col gap-3">
-        <p className="text-xs font-medium tracking-widest text-neutral-400 uppercase">
+        <p className="text-xs font-medium tracking-widest text-neutral-500 uppercase">
           Orion reference template
         </p>
         <h1 className="text-4xl font-semibold tracking-tight text-neutral-900">

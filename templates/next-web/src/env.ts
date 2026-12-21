@@ -15,6 +15,7 @@ export const env = createEnv({
     DATABASE_URL: z.string().min(1).default("file:./.data/local.db"),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
     OPENAI_API_KEY: z.string().min(1).optional(),
+    ORION_AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10_000).optional(),
     ORION_MCP_RESOURCE_URI: z.url().default("http://localhost:3000/api/mcp"),
   },
   client: {
@@ -26,6 +27,7 @@ export const env = createEnv({
     DATABASE_URL: process.env.DATABASE_URL,
     NODE_ENV: process.env.NODE_ENV,
     OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    ORION_AUTH_RATE_LIMIT_MAX: process.env.ORION_AUTH_RATE_LIMIT_MAX,
     ORION_MCP_RESOURCE_URI: process.env.ORION_MCP_RESOURCE_URI,
   },
   skipValidation: !!process.env.SKIP_ENV_VALIDATION,
