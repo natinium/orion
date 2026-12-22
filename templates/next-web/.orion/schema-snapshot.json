@@ -1,0 +1,78 @@
+{
+  "user": {
+    "id": "text(\"id\").primaryKey()",
+    "name": "text(\"name\").notNull()",
+    "email": "text(\"email\").notNull().unique()",
+    "emailVerified": "integer(\"email_verified\", { mode: \"boolean\" }).notNull().default(false)",
+    "image": "text(\"image\")",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" })\n    .notNull()\n    .$defaultFn(() =",
+    "updatedAt": "integer(\"updated_at\", { mode: \"timestamp\" })\n    .notNull()\n    .$defaultFn(() ="
+  },
+  "session": {
+    "id": "text(\"id\").primaryKey()",
+    "userId": "text(\"user_id\")\n      .notNull()\n      .references(() => user.id, { onDelete: \"c",
+    "token": "text(\"token\").notNull().unique()",
+    "expiresAt": "integer(\"expires_at\", { mode: \"timestamp\" }).notNull()",
+    "ipAddress": "text(\"ip_address\")",
+    "userAgent": "text(\"user_agent\")",
+    "activeOrganizationId": "text(\"active_organization_id\")",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" })\n      .notNull()\n      .$defaultFn(",
+    "updatedAt": "integer(\"updated_at\", { mode: \"timestamp\" })\n      .notNull()\n      .$defaultFn("
+  },
+  "account": {
+    "id": "text(\"id\").primaryKey()",
+    "userId": "text(\"user_id\")\n    .notNull()\n    .references(() => user.id, { onDelete: \"casca",
+    "accountId": "text(\"account_id\").notNull()",
+    "providerId": "text(\"provider_id\").notNull()",
+    "accessToken": "text(\"access_token\")",
+    "refreshToken": "text(\"refresh_token\")",
+    "idToken": "text(\"id_token\")",
+    "accessTokenExpiresAt": "integer(\"access_token_expires_at\", { mode: \"timestamp\" })",
+    "refreshTokenExpiresAt": "integer(\"refresh_token_expires_at\", { mode: \"timestamp\" })",
+    "scope": "text(\"scope\")",
+    "password": "text(\"password\")",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" })\n    .notNull()\n    .$defaultFn(() =",
+    "updatedAt": "integer(\"updated_at\", { mode: \"timestamp\" })\n    .notNull()\n    .$defaultFn(() ="
+  },
+  "verification": {
+    "id": "text(\"id\").primaryKey()",
+    "identifier": "text(\"identifier\").notNull()",
+    "value": "text(\"value\").notNull()",
+    "expiresAt": "integer(\"expires_at\", { mode: \"timestamp\" }).notNull()",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" }).$defaultFn(() => new Date())",
+    "updatedAt": "integer(\"updated_at\", { mode: \"timestamp\" }).$defaultFn(() => new Date())"
+  },
+  "organization": {
+    "id": "text(\"id\").primaryKey()",
+    "name": "text(\"name\").notNull()",
+    "slug": "text(\"slug\").notNull().unique()",
+    "logo": "text(\"logo\")",
+    "metadata": "text(\"metadata\")",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" }).$defaultFn(() => new Date())"
+  },
+  "member": {
+    "id": "text(\"id\").primaryKey()",
+    "organizationId": "text(\"organization_id\")\n    .notNull()\n    .references(() => organization.id, { ",
+    "userId": "text(\"user_id\")\n    .notNull()\n    .references(() => user.id, { onDelete: \"casca",
+    "role": "text(\"role\").notNull().default(\"member\")",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" }).$defaultFn(() => new Date())"
+  },
+  "invitation": {
+    "id": "text(\"id\").primaryKey()",
+    "organizationId": "text(\"organization_id\")\n    .notNull()\n    .references(() => organization.id, { ",
+    "inviterId": "text(\"inviter_id\").notNull()",
+    "email": "text(\"email\").notNull()",
+    "role": "text(\"role\")",
+    "status": "text(\"status\").notNull().default(\"pending\")",
+    "expiresAt": "integer(\"expires_at\", { mode: \"timestamp\" }).notNull()",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" }).$defaultFn(() => new Date())"
+  },
+  "todos": {
+    "id": "text(\"id\").primaryKey()",
+    "userId": "text(\"user_id\")\n      .notNull()\n      .references(() => user.id, { onDelete: \"c",
+    "title": "text(\"title\").notNull()",
+    "completed": "integer(\"completed\", { mode: \"boolean\" }).notNull().default(false)",
+    "createdAt": "integer(\"created_at\", { mode: \"timestamp\" })\n      .notNull()\n      .$defaultFn(",
+    "updatedAt": "integer(\"updated_at\", { mode: \"timestamp\" })\n      .notNull()\n      .$defaultFn("
+  }
+}

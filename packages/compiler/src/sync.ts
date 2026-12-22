@@ -10,6 +10,7 @@ import { computeToolDescriptorHash } from "@orionstack/next";
 import type { OrionToolDescriptor } from "@orionstack/next";
 import { flushVfsWithGuardrails } from "./guardrails/flush";
 import type { FlushOptions, FlushResult } from "./guardrails/flush";
+import { camel } from "./internal/names";
 import { readFileSyncSafe } from "./internal/reads";
 import { VirtualFileSystem } from "./vfs";
 
@@ -423,12 +424,15 @@ function firstVerbWord(exportName: string): string | null {
 }
 
 function rpcRoutersSource(projectRoot: string, features: readonly string[]): string {
+  const imports: string[] = [];
   const blocks: string[] = [];
   for (const feature of features) {
+    const namespace = `${camel(feature)}Api`;
     const entries = Object.entries(apiExports(projectRoot, feature))
-      .map(([key, exportName]) => `${key}: ${exportName}`)
+      .map(([key, exportName]) => `${key}: ${namespace}.${exportName}`)
       .sort()
       .join(", ");
+    imports.push(`import * as ${namespace} from "@/features/${feature}/api";`);
     blocks.push(`  ${JSON.stringify(feature)}: { ${entries} },`);
   }
   return [
@@ -438,6 +442,8 @@ function rpcRoutersSource(projectRoot: string, features: readonly string[]): str
     " * Wire contract: consume via `import { generatedFeatureRouters }` in the",
     " * user router (src/lib/rpc/router.ts); verb keys follow the CRUD convention.",
     " */",
+    "",
+    ...imports,
     "",
     "export const generatedFeatureRouters = {",
     ...blocks,

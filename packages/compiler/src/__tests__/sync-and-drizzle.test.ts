@@ -218,9 +218,12 @@ describe("runSync (todos + invoices lockfile acceptance)", () => {
 
     // rpc-routers: verb keys for both features, alphabetical and stable.
     const routers = readFileSync(join(projectRoot, ".orion/generated/rpc-routers.ts"), "utf8");
-    expect(routers).toContain('"invoices": { create: createInvoice, list: listInvoices }');
+    expect(routers).toContain('import * as invoicesApi from "@/features/invoices/api";');
     expect(routers).toContain(
-      '"todos": { create: createTodo, delete: deleteTodo, list: listTodos, toggle: toggleTodo }',
+      '"invoices": { create: invoicesApi.createInvoice, list: invoicesApi.listInvoices },',
+    );
+    expect(routers).toContain(
+      '"todos": { create: todosApi.createTodo, delete: todosApi.deleteTodo, list: todosApi.listTodos, toggle: todosApi.toggleTodo },',
     );
 
     // schema-registry: both drizzle modules re-exported.

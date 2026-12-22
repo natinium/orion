@@ -159,8 +159,9 @@ describe("compileFeature", () => {
   it("registers the feature through generated registries without touching user routers", async () => {
     const routers = readFileSync(join(projectRoot, ".orion/generated/rpc-routers.ts"), "utf8");
     expect(routers).toContain("export const generatedFeatureRouters = {");
+    expect(routers).toContain('import * as invoicesApi from "@/features/invoices/api";');
     expect(routers).toContain(
-      '"invoices": { create: createInvoice, delete: deleteInvoice, list: listInvoices, toggle: toggleInvoice }',
+      '"invoices": { create: invoicesApi.createInvoice, delete: invoicesApi.deleteInvoice, list: invoicesApi.listInvoices, toggle: invoicesApi.toggleInvoice },',
     );
 
     const schemaRegistry = readFileSync(
