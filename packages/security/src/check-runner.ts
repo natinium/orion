@@ -48,12 +48,14 @@ const defaultExec: CheckExec = ({ args, cmd, cwd }) => {
 };
 
 /** Detects "tool runner unreachable" — not a lint/type/test violation. */
-function isRunnerUnavailable(status: number, stderr: string): boolean {
+function isRunnerUnavailable(status: number, output: string): boolean {
   return (
     status === 127 ||
-    stderr.includes("ERR_PNPM_RECURSIVE_EXEC_NO_PACKAGE") ||
-    stderr.includes("ERR_PNPM_NO_MATCHING_VERSION") ||
-    /command not found/i.test(stderr)
+    output.includes("ERR_PNPM_RECURSIVE_EXEC_NO_PACKAGE") ||
+    output.includes("ERR_PNPM_NO_MATCHING_VERSION") ||
+    // pnpm exec: requested binary not installed in this workspace.
+    /Command "\w+" not found/.test(output) ||
+    /command not found/i.test(output)
   );
 }
 
@@ -250,7 +252,9 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
       runToolStage(
         "tests",
         "vitest run",
-        { args: ["exec", "vitest", "run"], cmd: "pnpm" },
+        // --passWithNoTests: projects without a test suite pass the gate
+        // instead of failing on an empty include glob.
+        { args: ["exec", "vitest", "run", "--passWithNoTests"], cmd: "pnpm" },
         projectRoot,
         exec,
       ),

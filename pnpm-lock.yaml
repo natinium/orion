@@ -157,9 +157,6 @@ importers:
       '@orionstack/core':
         specifier: workspace:*
         version: link:../core
-      '@orionstack/registry':
-        specifier: workspace:*
-        version: link:../registry
       '@orionstack/testing':
         specifier: workspace:*
         version: link:../testing
@@ -194,6 +191,9 @@ importers:
       '@clack/prompts':
         specifier: 1.9.0
         version: 1.9.0
+      '@orionstack/ai':
+        specifier: workspace:*
+        version: link:../ai
       '@orionstack/compiler':
         specifier: workspace:*
         version: link:../compiler
@@ -203,6 +203,9 @@ importers:
       '@orionstack/registry':
         specifier: workspace:*
         version: link:../registry
+      '@orionstack/security':
+        specifier: workspace:*
+        version: link:../security
       commander:
         specifier: 15.1.0
         version: 15.1.0

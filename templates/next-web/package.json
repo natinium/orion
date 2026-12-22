@@ -4,6 +4,11 @@
   "private": true,
   "description": "Orion reference Next.js 16.5 application: todos vertical slice, Better Auth + Drizzle, oRPC + Scalar, AI SDK 7, MCP with descriptor lockfile pinning, Vitest 5 + Playwright test suites.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/natinium/orion",
+    "directory": "templates/next-web"
+  },
   "type": "module",
   "scripts": {
     "dev": "next dev",
