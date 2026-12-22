@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Orion contracts, schemas, and shared types.",
   "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {

@@ -31,6 +31,22 @@ const INVOICES_BLUEPRINT = OrionFeatureCrudBlueprintSchema.parse({
   withTable: true,
 });
 
+/**
+ * Evaluates a generated descriptor-array TS literal WITHOUT eval: the
+ * literal's nested values are JSON.stringify'd by the compiler, so quoting
+ * the bare top-level keys yields valid JSON.
+ */
+function parseDescriptorArray(
+  literal: string,
+): { description: string; inputSchemaJson: unknown; name: string }[] {
+  // Quote bare keys, then strip the generator's trailing commas so the
+  // literal becomes strict JSON.
+  const jsonified = literal
+    .replace(/([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)/g, '$1"$2"$3')
+    .replace(/,([\s]*[}\]])/g, "$1");
+  return JSON.parse(jsonified) as { description: string; inputSchemaJson: unknown; name: string }[];
+}
+
 describe("compileFeature", () => {
   let projectRoot = "";
 
@@ -135,14 +151,22 @@ describe("compileFeature", () => {
     ) as Record<string, string>;
     expect(Object.keys(lock).sort()).toEqual(["create_invoice", "list_invoices", "toggle_invoice"]);
 
-    // verifyMcpLockfile passes against the generated registry descriptors
-    // (loaded via jiti — the same way the app's route handler would).
+    // verifyMcpLockfile passes against the generated registry descriptors.
+    // The registry module pulls feature modules (dal → `server-only` → db),
+    // so the test evaluates ONLY the generated descriptor array literal —
+    // the exact runtime shape the route module imports.
     const { verifyMcpLockfile } = await import("@orionstack/next");
-    const { createJiti } = await import("jiti");
-    const registryModule = (await createJiti(import.meta.url).import(
-      join(projectRoot, ".orion/generated/mcp-registry.ts"),
-    )) as { mcpToolDescriptors: { description: string; inputSchemaJson: unknown; name: string }[] };
-    const descriptors = registryModule.mcpToolDescriptors;
+    const arrayMatch = /export const mcpToolDescriptors = (\[[\s\S]*?\]) as const satisfies/.exec(
+      registrySource,
+    );
+    expect(arrayMatch).not.toBeNull();
+    const descriptors = parseDescriptorArray(arrayMatch?.[1] ?? "[]");
+    // Aggregator wiring: `orion sync` emits the per-feature register calls.
+    expect(registrySource).toContain(
+      'import { registerInvoicesTools } from "../../src/features/invoices/mcp";',
+    );
+    expect(registrySource).toContain("export function registerGeneratedMcpTools(");
+    expect(registrySource).toContain("  registerInvoicesTools(server, session);");
     expect(descriptors.map((descriptor) => descriptor.name).sort()).toEqual([
       "create_invoice",
       "list_invoices",

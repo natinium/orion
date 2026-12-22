@@ -3,7 +3,11 @@
  * Regenerate with: `orion sync`.
  * Source of truth: src/features/<feature>/mcp.ts.
  */
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { OrionSessionDto } from "@orionstack/core";
 import type { OrionToolDescriptor } from "@orionstack/next";
+
+import { registerTodoTools } from "../../src/features/todos/mcp";
 
 export const mcpToolDescriptors = [
   {
@@ -51,3 +55,13 @@ export const mcpToolDescriptors = [
     },
   },
 ] as const satisfies readonly OrionToolDescriptor[];
+
+/**
+ * Registers every discovered feature's MCP tools for one verified
+ * session. The host route calls this instead of importing features
+ * directly, so `orion g feature` + `orion sync` add tools without any
+ * hand-edited route code.
+ */
+export function registerGeneratedMcpTools(server: McpServer, session: OrionSessionDto): void {
+  registerTodoTools(server, session);
+}

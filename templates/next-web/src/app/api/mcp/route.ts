@@ -1,8 +1,11 @@
 import { withOrionMcpAuth, verifyMcpLockfile } from "@orionstack/next";
 import { createMcpHandler } from "mcp-handler";
 import mcpLock from "../../../../.orion/mcp-lock.json";
+import {
+  mcpToolDescriptors,
+  registerGeneratedMcpTools,
+} from "../../../../.orion/generated/mcp-registry";
 import { env } from "@/env";
-import { registerTodoTools, todoToolDescriptors } from "@/features/todos/mcp";
 import type { OrionSessionDto } from "@orionstack/core";
 import { verifyMcpBearerToken } from "@/lib/mcp/verify-token";
 
@@ -15,10 +18,14 @@ import { verifyMcpBearerToken } from "@/lib/mcp/verify-token";
  * missing pin, or poisoned entry throws `MCP_LOCK_MISMATCH` and the module
  * never serves.
  *
+ * The tool surface comes from `.orion/generated/mcp-registry.ts` (written by
+ * `orion sync`), so `orion g feature` + `orion sync` add tools with zero
+ * hand-edited route code.
+ *
  * Transport: bearer-only (cookies get 401 + WWW-Authenticate), RFC 8707
  * audience enforced by `verifyMcpBearerToken`.
  */
-verifyMcpLockfile(todoToolDescriptors, mcpLock as Record<string, string>);
+verifyMcpLockfile(mcpToolDescriptors, mcpLock as Record<string, string>);
 
 function createSessionMcpHandler(
   session: OrionSessionDto,
@@ -26,7 +33,7 @@ function createSessionMcpHandler(
   // mcp-handler 2.x is stateless streamable HTTP: the server factory runs
   // per request, so every tool call closes over the CURRENT verified session.
   return createMcpHandler((server) => {
-    registerTodoTools(server, session);
+    registerGeneratedMcpTools(server, session);
   });
 }
 
