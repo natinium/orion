@@ -104,7 +104,7 @@ export function assertSafeWritePath(rootDir: string, targetRelOrAbs: string): vo
   if (DRIVE_LETTER_PATTERN.test(raw) || UNC_PATTERN.test(raw)) {
     const winResolved = resolve(rootDir, raw);
     if (!winResolved.startsWith(`${resolve(rootDir)}${sep}`)) {
-      throw pathViolation(raw, "absolute path outside the project root");
+      throw pathViolation(raw, "resolved path escapes the project root");
     }
   }
 
