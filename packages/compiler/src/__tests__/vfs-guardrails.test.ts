@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { EXIT_CODES } from "@orionstack/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isContentSame } from "../guardrails/compare";
@@ -42,9 +42,9 @@ describe("assertSafeWritePath", () => {
 
   it("blocks absolute escapes and empty paths", () => {
     expect(() => assertSafeWritePath(root, "/etc/passwd")).toThrowError(/escapes the project root/);
-    expect(() =>
-      assertSafeWritePath(root, root.replace(/\/[^/]+$/, "/elsewhere/x.ts")),
-    ).toThrowError(/escapes the project root/);
+    // Platform-independent sibling of the root (POSIX and Windows safe).
+    const sibling = join(dirname(root), "orion-elsewhere", "x.ts");
+    expect(() => assertSafeWritePath(root, sibling)).toThrowError(/escapes the project root/);
     expect(() => assertSafeWritePath(root, "")).toThrowError(/empty path/);
     expect(() => assertSafeWritePath(root, "   ")).toThrowError(/empty path/);
   });

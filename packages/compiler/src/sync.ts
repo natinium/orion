@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
 import { Project, SyntaxKind } from "ts-morph";
 import { OrionError, OrionManifestSchema } from "@orionstack/core";
@@ -201,7 +201,7 @@ async function extractDescriptors(
   const source = readFileSync(mcpPath, "utf8");
   const project = new Project({ useInMemoryFileSystem: true });
   const sourceFile = project.createSourceFile("mcp.ts", source);
-  const featureDir = mcpPath.slice(0, mcpPath.lastIndexOf("/"));
+  const featureDir = dirname(mcpPath);
 
   const stageDir = join(
     tmpdir(),
@@ -234,9 +234,10 @@ async function extractDescriptors(
       if (specifier === "./schema" || specifier === "./schema.ts") {
         // Pure-zod sibling: load the REAL file so z.toJSONSchema descriptors
         // stay byte-identical to the application's runtime output.
-        const realSchema = join(featureDir, "schema.ts");
+        const schemaTs = join(featureDir, "schema.ts");
+        const schemaTsx = join(featureDir, "schema.tsx");
         declaration.setModuleSpecifier(
-          pathToFileURL(existsSync(realSchema) ? realSchema : `${realSchema}x`).href,
+          pathToFileURL(existsSync(schemaTs) ? schemaTs : schemaTsx).href,
         );
         continue;
       }
@@ -332,28 +333,38 @@ function resolveUnderSrc(projectRoot: string, aliasPath: string): string | null 
   return null;
 }
 
+/**
+ * Resolves a package ENTRY file (exports "." — the `/package.json` subpath is
+ * routinely forbidden by export maps) from the target project first, then
+ * from the compiler's own install. Falls back to the known monorepo sibling
+ * layout so jiti NEVER resolves bare specifiers itself (its fallback
+ * resolution breaks on Windows junctions).
+ */
 function resolvePackage(packageName: string, projectRoot: string): string | null {
-  for (const probe of [projectRoot, import.meta.dirname ?? process.cwd()]) {
+  const siblings: Record<string, string> = {
+    "@orionstack/core": "../../core/dist/index.mjs",
+    "@orionstack/next": "../../next/dist/index.mjs",
+  };
+  const sibling = siblings[packageName];
+  if (sibling) {
     try {
-      const requireFrom = createRequire(pathToFileURL(`${probe}/package.json`));
-      const packageJsonPath = requireFrom.resolve(`${packageName}/package.json`);
-      const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
-        exports?: Record<string, { default?: string }>;
-        main?: string;
-      };
-      const entry = packageJson.exports?.["."]?.default ?? packageJson.main;
-      if (typeof entry === "string") {
-        return join(dirname2(packageJsonPath), entry);
+      const siblingPath = fileURLToPath(new URL(sibling, import.meta.url));
+      if (existsSync(siblingPath)) {
+        return siblingPath;
       }
     } catch {
-      // try next probe
+      // fall through to require resolution
+    }
+  }
+  for (const base of [join(projectRoot, "package.json"), fileURLToPath(import.meta.url)]) {
+    try {
+      const requireFrom = createRequire(pathToFileURL(base));
+      return requireFrom.resolve(packageName);
+    } catch {
+      // try next base
     }
   }
   return null;
-}
-
-function dirname2(path: string): string {
-  return path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 }
 
 // ── Generated registry sources (formats match the template generator) ──
