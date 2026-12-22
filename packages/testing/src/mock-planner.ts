@@ -10,11 +10,18 @@ import type { LanguageModelV4GenerateResult } from "@ai-sdk/provider";
  * `.doStreamCalls`; this helper only shapes the payload ergonomically.
  */
 
-/** A queued planner turn: the raw assistant text (typically blueprint JSON). */
+/** A queued planner turn: raw text, or an explicit tool call. */
 export type MockPlannerResponse =
   | string
   | {
       readonly text: string;
+    }
+  | {
+      readonly toolCall: {
+        readonly input: unknown;
+        readonly toolCallId?: string;
+        readonly toolName: string;
+      };
     };
 
 export interface MockPlannerModel extends MockLanguageModelV4 {
@@ -22,8 +29,8 @@ export interface MockPlannerModel extends MockLanguageModelV4 {
   readonly responses: readonly string[];
 }
 
-/** Builds the exact V4 generate result the SDK expects for one text turn. */
-function toGenerateResult(text: string): LanguageModelV4GenerateResult {
+/** Builds the exact V4 generate result for one text turn. */
+function textResult(text: string): LanguageModelV4GenerateResult {
   return {
     content: [
       {
@@ -34,6 +41,43 @@ function toGenerateResult(text: string): LanguageModelV4GenerateResult {
     finishReason: {
       raw: undefined,
       unified: "stop",
+    },
+    usage: {
+      inputTokens: {
+        cacheRead: undefined,
+        cacheWrite: undefined,
+        noCache: undefined,
+        total: 16,
+      },
+      outputTokens: {
+        reasoning: undefined,
+        text: 24,
+        total: 24,
+      },
+    },
+    warnings: [],
+  };
+}
+
+/** Builds the exact V4 generate result for one tool-call turn. */
+function toolCallResult(toolCall: {
+  readonly input: unknown;
+  readonly toolCallId?: string;
+  readonly toolName: string;
+}): LanguageModelV4GenerateResult {
+  return {
+    content: [
+      {
+        // V4 contract: tool-call input is a JSON-encoded STRING.
+        input: JSON.stringify(toolCall.input),
+        toolCallId: toolCall.toolCallId ?? "orion-call-1",
+        toolName: toolCall.toolName,
+        type: "tool-call",
+      },
+    ],
+    finishReason: {
+      raw: undefined,
+      unified: "tool-calls",
     },
     usage: {
       inputTokens: {
@@ -71,9 +115,15 @@ export function createMockPlannerModel(
     throw new TypeError("createMockPlannerModel requires at least one response.");
   }
   const texts = responses.map((response) =>
-    typeof response === "string" ? response : response.text,
+    typeof response === "string" ? response : "text" in response ? response.text : "",
   );
-  const results = texts.map((text) => toGenerateResult(text));
+  const results = responses.map((response) =>
+    typeof response === "string"
+      ? textResult(response)
+      : "text" in response
+        ? textResult(response.text)
+        : toolCallResult(response.toolCall),
+  );
   let served = 0;
   const model = new MockLanguageModelV4({
     // Function form (not an array): the SDK's array form returns `undefined`

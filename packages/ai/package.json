@@ -24,7 +24,6 @@
     "@ai-sdk/openai": "4.0.141",
     "@ai-sdk/provider": "4.0.43",
     "@orionstack/core": "workspace:*",
-    "@orionstack/registry": "workspace:*",
     "@orionstack/testing": "workspace:*",
     "ai": "7.1.15",
     "ai-sdk-ollama": "4.7.1",
