@@ -1,7 +1,7 @@
 /**
  * GENERATED FILE — do not edit by hand.
- * Regenerate with: `ORION_WRITE_MCP_ARTIFACTS=1 pnpm vitest run src/__tests__/artifacts`
- * Source of truth: src/features/todos/mcp.ts (zod schemas via z.toJSONSchema).
+ * Regenerate with: `orion sync`.
+ * Source of truth: src/features/<feature>/mcp.ts.
  */
 import type { OrionToolDescriptor } from "@orionstack/next";
 

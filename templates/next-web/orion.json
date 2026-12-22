@@ -20,6 +20,6 @@
   "preset": "vercel-mono",
   "projectName": "next-web",
   "reproducibleCommand": "pnpm create @orionstack/app next-web --template next-web --db libsql --deploy vercel --preset vercel-mono",
-  "updatedAt": "2026-12-21T00:00:00.000Z",
+  "updatedAt": "2026-12-22T08:54:57.667Z",
   "version": "1"
 }

@@ -1,2 +1,2 @@
 export * from "./auth";
-export * from "./todos";
+export * from "../../../.orion/generated/schema-registry";
