@@ -9,7 +9,10 @@ import { defineConfig } from "vitest/config";
  * and jsdom component tests through one fast root runner.
  *
  * Coverage is enforced only where Orion demands bulletproof guarantees:
- * `@orionstack/core` and `@orionstack/next` must hold >= 85% on every metric.
+ * `@orionstack/core`, `@orionstack/next`, `@orionstack/registry`,
+ * `@orionstack/compiler`, and `@orionstack/cli` must hold >= 85% on every
+ * metric. The CLI's process-level `bin.ts` entry is excluded here — it is
+ * exercised end-to-end by the packed-tarball smoke job (`cli-scaffold-e2e`).
  */
 export default defineConfig({
   test: {
@@ -18,6 +21,7 @@ export default defineConfig({
       "packages/next/vitest.config.ts",
       "packages/registry/vitest.config.ts",
       "packages/compiler/vitest.config.ts",
+      "packages/cli/vitest.config.ts",
       "templates/*/vitest.config.ts",
     ],
     coverage: {
@@ -28,6 +32,7 @@ export default defineConfig({
         "packages/next/src/**",
         "packages/registry/src/**",
         "packages/compiler/src/**",
+        "packages/cli/src/**",
       ],
       exclude: [
         "**/node_modules/**",
@@ -37,6 +42,8 @@ export default defineConfig({
         "**/*.d.ts",
         "**/*.test.ts",
         "**/*.test.tsx",
+        // Process-level entry: covered by the packed-tarball E2E smoke job.
+        "packages/cli/src/bin.ts",
       ],
       thresholds: {
         lines: 85,

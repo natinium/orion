@@ -67,6 +67,8 @@ export interface SyncResult {
 interface FeatureTools {
   readonly feature: string;
   readonly descriptors: OrionToolDescriptor[];
+  /** Exported `register*Tools(server, session)` function name (null when absent). */
+  readonly registerFn: string | null;
 }
 
 /** Modules stubbed during descriptor extraction (register-only imports). */
@@ -124,9 +126,13 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
   const featureTools: FeatureTools[] = [];
   for (const feature of features) {
     try {
+      const mcpSource = readFileSyncSafe(join(featuresDir, feature, "mcp.ts"));
+      const registerMatch =
+        mcpSource === null ? null : /export function (register\w*Tools)\s*\(/.exec(mcpSource);
       featureTools.push({
         descriptors: await extractDescriptors(join(featuresDir, feature, "mcp.ts"), projectRoot),
         feature,
+        registerFn: registerMatch?.[1] ?? null,
       });
     } catch (cause) {
       throw new OrionError(`Failed to extract MCP descriptors from feature "${feature}".`, {
@@ -142,7 +148,15 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 
   // ── Generated registries ───────────────────────────────────────────
   const vfs = new VirtualFileSystem();
-  vfs.writeFile(".orion/generated/mcp-registry.ts", mcpRegistrySource(allDescriptors));
+  vfs.writeFile(
+    ".orion/generated/mcp-registry.ts",
+    mcpRegistrySource(
+      allDescriptors,
+      featureTools
+        .filter((entry) => entry.registerFn !== null)
+        .map((entry) => ({ feature: entry.feature, registerFn: entry.registerFn as string })),
+    ),
+  );
   vfs.writeFile(".orion/generated/rpc-routers.ts", rpcRoutersSource(projectRoot, features));
   vfs.writeFile(".orion/generated/schema-registry.ts", schemaRegistrySource(projectRoot, features));
   const catalogSource = catalogRegistrySource(projectRoot);
@@ -369,7 +383,10 @@ function resolvePackage(packageName: string, projectRoot: string): string | null
 
 // ── Generated registry sources (formats match the template generator) ──
 
-function mcpRegistrySource(descriptors: readonly OrionToolDescriptor[]): string {
+function mcpRegistrySource(
+  descriptors: readonly OrionToolDescriptor[],
+  features: readonly { readonly feature: string; readonly registerFn: string }[],
+): string {
   const entries = descriptors
     .map((tool) => {
       const schema = JSON.stringify(tool.inputSchemaJson, null, 2)
@@ -379,17 +396,40 @@ function mcpRegistrySource(descriptors: readonly OrionToolDescriptor[]): string 
       return `  {\n    name: ${JSON.stringify(tool.name)},\n    description: ${JSON.stringify(tool.description)},\n    inputSchemaJson: ${schema},\n  },`;
     })
     .join("\n");
+  // Relative (not `@/`) so plain-Node consumers (tests, jiti, scripts) can
+  // load the registry without tsconfig path-alias resolution.
+  const registerImports = features
+    .map(
+      (entry) => `import { ${entry.registerFn} } from "../../src/features/${entry.feature}/mcp";`,
+    )
+    .join("\n");
+  const registerCalls = features
+    .map((entry) => `  ${entry.registerFn}(server, session);`)
+    .join("\n");
   return [
     "/**",
     " * GENERATED FILE — do not edit by hand.",
     " * Regenerate with: `orion sync`.",
     " * Source of truth: src/features/<feature>/mcp.ts.",
     " */",
+    'import type { McpServer } from "@modelcontextprotocol/server";',
+    'import type { OrionSessionDto } from "@orionstack/core";',
     'import type { OrionToolDescriptor } from "@orionstack/next";',
+    ...(registerImports === "" ? [] : ["", registerImports]),
     "",
     "export const mcpToolDescriptors = [",
     entries,
     "] as const satisfies readonly OrionToolDescriptor[];",
+    "",
+    "/**",
+    " * Registers every discovered feature's MCP tools for one verified",
+    " * session. The host route calls this instead of importing features",
+    " * directly, so `orion g feature` + `orion sync` add tools without any",
+    " * hand-edited route code.",
+    " */",
+    "export function registerGeneratedMcpTools(server: McpServer, session: OrionSessionDto): void {",
+    registerCalls === "" ? "  // No features discovered yet." : registerCalls,
+    "}",
     "",
   ].join("\n");
 }
@@ -586,7 +626,12 @@ function parseDrizzleTables(projectRoot: string): Record<string, Record<string, 
         if (!assignment) {
           continue;
         }
-        columns[assignment.getName()] = assignment.getInitializer()?.getText().slice(0, 80) ?? "";
+        // Normalize CRLF → LF so snapshots stay platform-independent: git
+        // autocrlf on Windows checks out schema sources with CRLF, and an
+        // un-normalized multi-line initializer would report phantom
+        // `type-changed` unsafe changes on every re-sync.
+        columns[assignment.getName()] =
+          assignment.getInitializer()?.getText().replace(/\r\n?/g, "\n").slice(0, 80) ?? "";
       }
       tables[nameLiteral.getLiteralText()] = columns;
     }

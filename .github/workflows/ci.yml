@@ -115,3 +115,23 @@ jobs:
             templates/next-web/playwright-report/
             templates/next-web/test-results/
           retention-days: 7
+
+  cli-scaffold-e2e:
+    name: CLI Scaffold E2E (packed tarballs, real init → eject)
+    needs: lint-and-format
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run packed-tarball scaffold smoke (init → g feature → ui card → sync → doctor → build → test → eject)
+        run: pnpm test:cli-smoke

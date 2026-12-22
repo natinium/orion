@@ -102,13 +102,43 @@ function createZodExpression(field: FieldSpec): string {
   return field.type === "timestamp" || !field.required ? `${schema}.optional()` : schema;
 }
 
+/** TypeScript literal for a valid create-input value for one field. */
+function seedLiteral(field: FieldSpec, label: string): string {
+  switch (field.type) {
+    case "boolean":
+      return "false";
+    case "enum":
+      return JSON.stringify(field.enumValues[0] ?? "");
+    case "integer":
+      return "2500";
+    case "text":
+      return JSON.stringify(label);
+    case "timestamp":
+      return "new Date().toISOString()";
+  }
+}
+
+/** Valid create-input literal covering every required field. */
+function seedPayload(fields: readonly FieldSpec[], label: string): string {
+  const required = fields.filter((field) => field.required);
+  const body = required
+    .map((field) => `${field.camelName}: ${seedLiteral(field, label)}`)
+    .join(", ");
+  return `{ ${body} } as never`;
+}
+
 /** Drizzle column expression for a field. */
 function drizzleColumn(field: FieldSpec): string {
   const requiredSuffix = field.required && field.type !== "boolean" ? ".notNull()" : "";
   switch (field.type) {
     case "boolean":
       return `${field.snakeName}: integer("${field.snakeName}", { mode: "boolean" }).notNull().default(false)`;
-    case "enum":
+    case "enum": {
+      // $type<> narrows the stored TEXT to the declared union so DAL/DTO
+      // assignments typecheck without casts.
+      const union = field.enumValues.map((value) => JSON.stringify(value)).join(" | ") || "string";
+      return `${field.snakeName}: text("${field.snakeName}")${requiredSuffix}.$type<${union}>()`;
+    }
     case "text":
       return `${field.snakeName}: text("${field.snakeName}")${requiredSuffix}`;
     case "integer":
@@ -292,8 +322,6 @@ export async function compileFeature(
   const booleanField = fields.find((field) => field.type === "boolean") ?? null;
   const hasToggle = booleanField !== null;
   const filterFields = fields.filter((field) => field.type === "boolean" || field.type === "enum");
-  const firstTextField = fields.find((field) => field.type === "text");
-  const sampleField = firstTextField?.camelName ?? fields[0]!.camelName;
 
   const vfs = createVfs();
   const files: string[] = [];
@@ -412,6 +440,9 @@ ${fields.map((field) => `  readonly ${field.camelName}: ${dtoType(field)};`).joi
   const ownershipScope = tenantScoped
     ? `and(eq(${tableName}.id, input.id), eq(${tableName}.userId, session.user.id))`
     : `eq(${tableName}.id, input.id)`;
+  // Global features never reference the session inside the DAL body; the
+  // underscore keeps `noUnusedParameters` clean while preserving the API.
+  const sessionParam = tenantScoped ? "session" : "_session";
 
   const dalTs = `import "server-only";
 
@@ -461,7 +492,7 @@ function forbiddenOrNotFound(id: string): OrionError {
 }
 
 export async function list${PascalPlural}(
-  session: OrionSessionDto,
+  ${sessionParam}: OrionSessionDto,
   input: List${PascalPlural}Input,
 ): Promise<${PascalSingular}Dto[]> {
 ${
@@ -480,7 +511,7 @@ ${globalFiltersCode}`
 }
 
 export async function create${PascalSingular}(
-  session: OrionSessionDto,
+  ${sessionParam}: OrionSessionDto,
   input: Create${PascalSingular}Input,
 ): Promise<${PascalSingular}Dto> {
   const now = new Date();
@@ -514,7 +545,7 @@ ${
   hasToggle
     ? `
 export async function toggle${PascalSingular}(
-  session: OrionSessionDto,
+  ${sessionParam}: OrionSessionDto,
   input: ${PascalSingular}IdInput,
 ): Promise<${PascalSingular}Dto> {
   const scope = ${ownershipScope};
@@ -538,7 +569,7 @@ export async function toggle${PascalSingular}(
     : ""
 }
 export async function delete${PascalSingular}(
-  session: OrionSessionDto,
+  ${sessionParam}: OrionSessionDto,
   input: ${PascalSingular}IdInput,
 ): Promise<{ id: string }> {
   const scope = ${ownershipScope};
@@ -955,7 +986,7 @@ ${formFieldSpecs.map((field) => formFieldNode(field)).join("\n")}
 
     const schemaImports = [
       `create${PascalSingular}InputSchema`,
-      `${singular}IdInputSchema`,
+      ...(hasToggle && booleanField ? [`${singular}IdInputSchema`] : []),
       `list${PascalPlural}InputSchema`,
     ];
     const mcpTs = `import type { McpServer } from "@modelcontextprotocol/server";
@@ -1019,7 +1050,7 @@ ${registerCalls
   const securityTs = `import { createProcedureClient, ORPCError, type AnyProcedure } from "@orpc/server";
 import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ensureSchema, wipeSchema } from "@/db/bootstrap";
+import { ensureSchema } from "@/db/bootstrap";
 import { db } from "@/db";
 import { ${tableName} as ${singular}Table } from "@/db/schema";
 import {
@@ -1028,8 +1059,8 @@ import {
   list${PascalPlural},
   type OrionRpcContext,
 } from "@/features/${name}/api";
-import * as dal from "@/features/${name}/dal";
-import { auth, authDal } from "@/lib/auth";
+${tenantScoped ? 'import * as dal from "@/features/' + '${name}/dal";' : ""}
+import { auth${tenantScoped ? ", authDal" : ""} } from "@/lib/auth";
 
 /**
  * Generated security suite for ${name} (mirror of the reference template's
@@ -1041,7 +1072,7 @@ const PASSWORD = "orion-password-${name}-123";
 const FEATURE_DDL = \`CREATE TABLE IF NOT EXISTS "${tableName}" (
 ${ddlLines}
 )\`;
-const FEATURE_INDEX = \`CREATE INDEX IF NOT EXISTS "${tableName}_user_id_idx" ON "${tableName}" ("user_id")\`;
+${tenantScoped ? `const FEATURE_INDEX = \`CREATE INDEX IF NOT EXISTS "${tableName}_user_id_idx" ON "${tableName}" ("user_id")\`;` : ""}
 
 type AnyOrpcError = InstanceType<typeof ORPCError>;
 
@@ -1070,12 +1101,21 @@ const deleteClient = procedureClient(delete${PascalSingular});
 
 let cookieA = "";
 let cookieB = "";
+let idA = "";
+let idB = "";
 
 beforeAll(async () => {
-  await wipeSchema(db);
+  // Self-contained setup: this suite never wipes the shared auth tables
+  // (parallel suites would trample each other's in-memory schema); it only
+  // recreates ITS feature table and indexes.
   await ensureSchema(db);
-  await db.run(sql.raw(FEATURE_DDL));
-  await db.run(sql.raw(FEATURE_INDEX));
+  await db.run(sql.raw(\`DROP TABLE IF EXISTS "${tableName}"\`));
+  await db.run(sql.raw(FEATURE_DDL));${
+    tenantScoped
+      ? `
+  await db.run(sql.raw(FEATURE_INDEX));`
+      : ""
+  }
   const a = await auth.api.signUpEmail({
     body: { email: "user-a@${name}.test", name: "User A", password: PASSWORD },
     returnHeaders: true,
@@ -1086,14 +1126,16 @@ beforeAll(async () => {
     returnHeaders: true,
   });
   cookieB = signedCookieFrom(b.headers);
-  await createClient(
-    { ${sampleField}: "A's ${singular}" } as never,
+  const rowA = (await createClient(
+    ${seedPayload(fields, `A's ${singular}`)},
     { context: { headers: headersFor(cookieA) } },
-  );
-  await createClient(
-    { ${sampleField}: "B's ${singular}" } as never,
+  )) as { id: string };
+  const rowB = (await createClient(
+    ${seedPayload(fields, `B's ${singular}`)},
     { context: { headers: headersFor(cookieB) } },
-  );
+  )) as { id: string };
+  idA = rowA.id;
+  idB = rowB.id;
 });
 
 describe("invariant 1 — unauthenticated access", () => {
@@ -1106,20 +1148,20 @@ describe("invariant 1 — unauthenticated access", () => {
   });
 });
 
-describe("invariant 2 — cross-tenant IDOR", () => {
-  let ownedId = "";
-
-  it("resolves A's ${singular} id through A's session", async () => {
+${
+  tenantScoped
+    ? `describe("invariant 2 — cross-tenant IDOR", () => {
+  it("A's list contains exactly A's row", async () => {
     const rows = (await listClient({} as never, { context: { headers: headersFor(cookieA) } })) as {
       id: string;
     }[];
     expect(rows).toHaveLength(1);
-    ownedId = rows[0]!.id;
+    expect(rows[0]!.id).toBe(idA);
   });
 
   it("B deleting A's ${singular} fails with AUTH_FORBIDDEN (forbidden_or_not_found)", async () => {
     const error = await deleteClient(
-      { id: ownedId },
+      { id: idA },
       { context: { headers: headersFor(cookieB) } },
     ).catch((e: unknown) => e);
     expect((error as AnyOrpcError).code).toBe("AUTH_FORBIDDEN");
@@ -1133,7 +1175,7 @@ describe("invariant 2 — cross-tenant IDOR", () => {
     if (!sessionBResult.ok || sessionBResult.data === null) {
       throw new Error("fixture: session B missing");
     }
-    await expect(dal.delete${PascalSingular}(sessionBResult.data, { id: ownedId })).rejects.toMatchObject({
+    await expect(dal.delete${PascalSingular}(sessionBResult.data, { id: idA })).rejects.toMatchObject({
       code: "AUTH_FORBIDDEN",
       details: { reason: "forbidden_or_not_found" },
     });
@@ -1148,14 +1190,27 @@ describe("invariant 3 — two-session isolation", () => {
     const b = (await listClient({} as never, { context: { headers: headersFor(cookieB) } })) as {
       id: string;
     }[];
-    expect(a).toHaveLength(1);
-    expect(b).toHaveLength(1);
-    const idsA = new Set(a.map((row) => row.id));
-    for (const row of b) {
-      expect(idsA.has(row.id)).toBe(false);
-    }
+    expect(a.map((row) => row.id)).toEqual([idA]);
+    expect(b.map((row) => row.id)).toEqual([idB]);
   });
-});
+});`
+    : `describe("invariant 2 — global rows are shared across sessions", () => {
+  it("B sees A's global ${singular} too", async () => {
+    const rows = (await listClient({} as never, { context: { headers: headersFor(cookieB) } })) as {
+      id: string;
+    }[];
+    expect(rows.map((row) => row.id).sort()).toEqual([idA, idB].sort());
+  });
+
+  it("B deleting A's global ${singular} succeeds by design (no ownership scope)", async () => {
+    await expect(
+      deleteClient({ id: idA }, { context: { headers: headersFor(cookieB) } }),
+    ).resolves.toMatchObject({ id: idA });
+    const stillThere = await db.select().from(${singular}Table);
+    expect(stillThere.map((row) => row.id)).toEqual([idB]);
+  });
+});`
+}
 `;
   vfs.writeFile(`src/features/${name}/__tests__/dal.security.test.ts`, securityTs);
   files.push(`src/features/${name}/__tests__/dal.security.test.ts`);

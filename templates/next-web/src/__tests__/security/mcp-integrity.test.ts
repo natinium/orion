@@ -1,6 +1,7 @@
 import { verifyMcpLockfile } from "@orionstack/next";
 import type { OrionSessionDto } from "@orionstack/core";
 import { beforeAll, describe, expect, it } from "vitest";
+import { liveFeatureToolDescriptors } from "../helpers/feature-descriptors";
 import { ensureSchema, wipeSchema } from "@/db/bootstrap";
 import { db } from "@/db";
 import { session as sessionTable } from "@/db/schema";
@@ -138,7 +139,7 @@ describe("lockfile integrity", () => {
 
   it("generated registry artifact mirrors the live descriptors", async () => {
     const registry = await import("../../../.orion/generated/mcp-registry");
-    expect(registry.mcpToolDescriptors).toEqual(todoToolDescriptors);
+    expect(registry.mcpToolDescriptors).toEqual(await liveFeatureToolDescriptors());
   });
 
   it("tampered description throws MCP_LOCK_MISMATCH", () => {

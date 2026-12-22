@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Orion capability schemas, offline search, and presets.",
   "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {

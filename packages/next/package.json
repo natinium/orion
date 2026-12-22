@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Runtime helpers for Orion-generated Next.js applications: query hydration, anti-null-swallowing DAL session guards, and 2025-11-25 MCP bearer auth with tool descriptor lockfile pinning.",
   "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": [
     "./src/client.ts",

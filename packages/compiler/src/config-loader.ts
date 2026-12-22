@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -97,26 +97,31 @@ export async function loadOrionConfig(projectRoot: string): Promise<LoadedOrionC
   const configPath = resolveConfigPath(projectRoot);
   const stagedPath = stageRewrittenConfig(configPath, projectRoot);
 
-  const jiti = createJiti(import.meta.url, {
-    fsCache: false,
-    interopDefault: true,
-    moduleCache: false,
-  });
-  const mod = (await jiti.import(stagedPath, { default: true })) as unknown;
-
-  const parsed = runtimeConfigSchema.safeParse(mod);
-  if (!parsed.success) {
-    const issues = parsed.error.issues
-      .map((issue) => `${issue.path.join(".") || "<root>"} — ${issue.message}`)
-      .join("; ");
-    throw new OrionError(`orion.config.ts default export is invalid: ${issues}`, {
-      code: "CONFIG_INVALID",
-      details: { issues: parsed.error.issues.map((issue) => issue.path.join(".")) },
-      fixCommand: "Fix the default export of orion.config.ts (see OrionConfigInput).",
+  try {
+    const jiti = createJiti(import.meta.url, {
+      fsCache: false,
+      interopDefault: true,
+      moduleCache: false,
     });
-  }
+    const mod = (await jiti.import(stagedPath, { default: true })) as unknown;
 
-  return { config: parsed.data as RuntimeOrionConfig, configPath };
+    const parsed = runtimeConfigSchema.safeParse(mod);
+    if (!parsed.success) {
+      const issues = parsed.error.issues
+        .map((issue) => `${issue.path.join(".") || "<root>"} — ${issue.message}`)
+        .join("; ");
+      throw new OrionError(`orion.config.ts default export is invalid: ${issues}`, {
+        code: "CONFIG_INVALID",
+        details: { issues: parsed.error.issues.map((issue) => issue.path.join(".")) },
+        fixCommand: "Fix the default export of orion.config.ts (see OrionConfigInput).",
+      });
+    }
+
+    return { config: parsed.data as RuntimeOrionConfig, configPath };
+  } finally {
+    // The staged copy is disposable — the user's real config is never touched.
+    rmSync(dirname(stagedPath), { force: true, recursive: true });
+  }
 }
 
 /**
@@ -174,7 +179,17 @@ function stageRewrittenConfig(configPath: string, projectRoot: string): string {
     }
   }
 
-  const stageDir = mkdtempSync(join(tmpdir(), "orion-config-"));
+  // Stage INSIDE the project (under machine-owned `.orion/cache`) so any
+  // unrewritten bare specifier (zod, plugin packages, ...) still resolves
+  // through the app's own node_modules via normal walk-up. /tmp staging
+  // cannot see the app's installs and breaks published-CLI runs.
+  const stageDir = join(
+    projectRoot,
+    ".orion",
+    "cache",
+    `orion-config-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
+  mkdirSync(stageDir, { recursive: true });
   const stagedPath = join(stageDir, "orion.config.ts");
   writeFileSync(stagedPath, sourceFile.getFullText(), "utf8");
   return stagedPath;
@@ -201,21 +216,14 @@ function resolveSrcAlias(srcDir: string, aliasPath: string): string | null {
   return null;
 }
 
-/** Resolves an Orion workspace package entry from the project, else from here. */
+/** Resolves an Orion workspace package ENTRY from the project, else from here. */
 function resolvePackage(packageName: string, projectRoot: string): string | null {
   const probes = [projectRoot, dirname(fileUrlToPathSafe(import.meta.url))];
   for (const probe of probes) {
     try {
+      // Exports maps forbid "./package.json" subpaths — resolve the ENTRY.
       const requireFrom = createRequire(pathToFileURL(`${probe}/package.json`));
-      const packageJsonPath = requireFrom.resolve(`${packageName}/package.json`);
-      const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
-        exports?: Record<string, { default?: string }>;
-        main?: string;
-      };
-      const entry = packageJson.exports?.["."]?.default ?? packageJson.main;
-      if (typeof entry === "string") {
-        return join(dirname(packageJsonPath), entry);
-      }
+      return requireFrom.resolve(packageName);
     } catch {
       // try the next probe root
     }

@@ -1,5 +1,5 @@
 import { ORION_MCP_SPEC_VERSION } from "@orionstack/core";
-import { todoToolDescriptors } from "@/features/todos/mcp";
+import { mcpToolDescriptors } from "../../../../.orion/generated/mcp-registry";
 
 /**
  * MCP discovery document (`/.well-known/mcp.json`, spec `2025-11-25`).
@@ -21,11 +21,11 @@ export function GET(): Response {
       endpoint: "/api/mcp",
       mcpVersion: ORION_MCP_SPEC_VERSION,
       server: {
-        description: "Orion reference todos MCP surface",
+        description: "Orion reference MCP surface (all synced features)",
         name: "orion-next-web",
         version: "0.1.0",
       },
-      tools: todoToolDescriptors.map((tool) => ({
+      tools: mcpToolDescriptors.map((tool) => ({
         description: tool.description,
         inputSchema: tool.inputSchemaJson,
         name: tool.name,

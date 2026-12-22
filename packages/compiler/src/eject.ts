@@ -176,6 +176,9 @@ const KERNEL_SUBSET = `/**
  */
 
 /** Process exit codes used by every Orion CLI command and harness session. */
+/** MCP specification revision the generated MCP surfaces target. */
+export const ORION_MCP_SPEC_VERSION = "2025-11-25";
+
 export const EXIT_CODES = {
   ABORTED_CONFIRMATION: 3,
   OK: 0,
@@ -284,6 +287,16 @@ export interface OrionSessionInfo {
 export interface OrionSessionDto {
   readonly session: OrionSessionInfo;
   readonly user: OrionUserDto;
+}
+
+/**
+ * Auth session contract every Orion auth surface implements — identical to
+ * the \`@orionstack/core\` AuthSessionContract interface.
+ */
+export interface AuthSessionContract {
+  getSession(headers: Headers): Promise<Result<OrionSessionDto | null>>;
+  requireRole(headers: Headers, roles: readonly string[]): Promise<OrionSessionDto>;
+  requireSession(headers: Headers): Promise<OrionSessionDto>;
 }
 
 // NOTE: The squat guard blocklist is intentionally NOT inlined here — it is

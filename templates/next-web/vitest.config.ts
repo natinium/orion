@@ -24,6 +24,11 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}"],
+    // Security suites share one in-memory libsql database per process, so
+    // test FILES must not run concurrently (wipeSchema/ensureSchema would
+    // race). Sequential files keep the suites deterministic; per-test
+    // concurrency inside a file is untouched.
+    fileParallelism: false,
     env: {
       NODE_ENV: "test",
       DATABASE_URL: "file::memory:?cache=shared",

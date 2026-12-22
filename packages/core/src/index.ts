@@ -16,6 +16,9 @@ export * from "./errors";
 // Guards
 export * from "./utils/squat-guard";
 
+// Agent context (pure environment detection)
+export * from "./utils/agent-context";
+
 // Types
 export * from "./types/context";
 export * from "./types/infer";

@@ -72,6 +72,7 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
   rewriteOrionConfig(vfs, projectName, options.preset);
   writeEnvFile(vfs, ".env", secret, options.preset, projectName);
   writeEnvFile(vfs, ".env.example", exampleSecret, options.preset, projectName);
+  rewriteStandaloneTsconfig(vfs);
 
   const pluginIds = collectTemplatePluginIds(vfs.readFile("orion.config.ts"));
   const features = collectTemplateFeatures(templateRoot);
@@ -144,6 +145,51 @@ function rewriteWorkspaceDeps(deps: unknown): Record<string, string> {
     rewritten[name] = version;
   }
   return rewritten;
+}
+
+/**
+ * Base compiler options inlined into every scaffolded app. The template
+ * tsconfig `extends` the monorepo's `tsconfig.base.json`, which does not
+ * exist outside the repository — scaffolded apps must be fully standalone.
+ * Keep in sync with the root `tsconfig.base.json`.
+ */
+const STANDALONE_APP_COMPILER_OPTIONS: Record<string, unknown> = {
+  target: "ES2022",
+  lib: ["ES2022"],
+  module: "ESNext",
+  moduleResolution: "bundler",
+  moduleDetection: "force",
+  strict: true,
+  noUncheckedIndexedAccess: true,
+  verbatimModuleSyntax: true,
+  isolatedModules: true,
+  esModuleInterop: true,
+  skipLibCheck: true,
+  forceConsistentCasingInFileNames: true,
+  resolveJsonModule: true,
+  declaration: true,
+  noEmit: true,
+  noUnusedLocals: true,
+  noUnusedParameters: true,
+  noFallthroughCasesInSwitch: true,
+};
+
+/**
+ * Replaces the template tsconfig's monorepo-relative `extends` with the
+ * inlined standalone base options (template options win on conflicts).
+ */
+function rewriteStandaloneTsconfig(vfs: VirtualFileSystem): void {
+  if (!vfs.listFiles().includes("tsconfig.json")) {
+    return;
+  }
+  const tsconfig = JSON.parse(vfs.readFile("tsconfig.json")) as {
+    extends?: string;
+    compilerOptions?: Record<string, unknown>;
+  };
+  const templateOptions = tsconfig.compilerOptions ?? {};
+  delete tsconfig.extends;
+  tsconfig.compilerOptions = { ...STANDALONE_APP_COMPILER_OPTIONS, ...templateOptions };
+  vfs.writeFile("tsconfig.json", `${JSON.stringify(tsconfig, null, 2)}\n`);
 }
 
 /** Updates `app.name`/`app.slug`/`db`/`deploy` inside the template config. */
