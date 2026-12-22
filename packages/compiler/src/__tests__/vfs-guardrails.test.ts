@@ -149,9 +149,9 @@ describe("flushVfsWithGuardrails", () => {
 
   it("dry-run touches zero disk files while reporting planned writes", async () => {
     const vfs = createVfs();
-    vfs.writeFile("src/new.ts", "export const fresh = true;\n", "utf8");
-    vfs.writeFile("src/diff.ts", "export const b = 2;\n", "utf8");
-    vfs.writeFile(".env", "BETTER_AUTH_SECRET=existing-secret\nNEW_KEY=1\n", "utf8");
+    vfs.writeFile("src/new.ts", "export const fresh = true;\n");
+    vfs.writeFile("src/diff.ts", "export const b = 2;\n");
+    vfs.writeFile(".env", "BETTER_AUTH_SECRET=existing-secret\nNEW_KEY=1\n");
 
     const markerBefore = readFileSync(join(root, "src", "diff.ts"), "utf8");
     const result = await flushVfsWithGuardrails({
@@ -174,7 +174,7 @@ describe("flushVfsWithGuardrails", () => {
 
   it("non-TTY conflicts abort before writing with exit code 2", async () => {
     const vfs = createVfs();
-    vfs.writeFile("src/diff.ts", "export const b = 2;\n", "utf8");
+    vfs.writeFile("src/diff.ts", "export const b = 2;\n");
 
     const attempt = flushVfsWithGuardrails({ projectRoot: root, vfs, isTTY: false });
     await expect(attempt).rejects.toMatchObject({
@@ -186,8 +186,8 @@ describe("flushVfsWithGuardrails", () => {
 
   it("TTY prompt decisions route overwrite/skip/abort correctly", async () => {
     const vfs = createVfs();
-    vfs.writeFile("src/diff.ts", "export const b = 2;\n", "utf8");
-    vfs.writeFile("src/other.ts", "export const c = 1;\n", "utf8");
+    vfs.writeFile("src/diff.ts", "export const b = 2;\n");
+    vfs.writeFile("src/other.ts", "export const c = 1;\n");
 
     // overwrite (src/other.ts is a NEW file → written; src/diff.ts conflicts → overwritten)
     const overwritten = await flushVfsWithGuardrails({
@@ -201,7 +201,7 @@ describe("flushVfsWithGuardrails", () => {
     expect(readFileSync(join(root, "src", "diff.ts"), "utf8")).toBe("export const b = 2;\n");
 
     // skip
-    vfs.writeFile("src/diff.ts", "export const b = 3;\n", "utf8");
+    vfs.writeFile("src/diff.ts", "export const b = 3;\n");
     const skipped = await flushVfsWithGuardrails({
       isTTY: true,
       projectRoot: root,
@@ -212,7 +212,7 @@ describe("flushVfsWithGuardrails", () => {
     expect(readFileSync(join(root, "src", "diff.ts"), "utf8")).toBe("export const b = 2;\n");
 
     // abort
-    vfs.writeFile("src/diff.ts", "export const b = 4;\n", "utf8");
+    vfs.writeFile("src/diff.ts", "export const b = 4;\n");
     const aborted = flushVfsWithGuardrails({
       isTTY: true,
       projectRoot: root,
@@ -228,8 +228,8 @@ describe("flushVfsWithGuardrails", () => {
 
   it("updates machine-owned files and merges env files on real writes", async () => {
     const vfs = createVfs();
-    vfs.writeFile(".orion/generated/mcp-registry.ts", "new registry\n", "utf8");
-    vfs.writeFile(".env", "BETTER_AUTH_SECRET=existing-secret\nADDED_KEY=1\n", "utf8");
+    vfs.writeFile(".orion/generated/mcp-registry.ts", "new registry\n");
+    vfs.writeFile(".env", "BETTER_AUTH_SECRET=existing-secret\nADDED_KEY=1\n");
 
     const result = await flushVfsWithGuardrails({ projectRoot: root, vfs, isTTY: false });
 
@@ -245,7 +245,7 @@ describe("flushVfsWithGuardrails", () => {
 
   it("diff mode implies dry-run and records unified diffs", async () => {
     const vfs = createVfs();
-    vfs.writeFile("src/diff.ts", "export const b = 99;\n", "utf8");
+    vfs.writeFile("src/diff.ts", "export const b = 99;\n");
     const result = await flushVfsWithGuardrails({
       diff: true,
       projectRoot: root,
