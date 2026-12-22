@@ -219,7 +219,13 @@ describe("template resolution edges", () => {
   it("honors ORION_TEMPLATE_DIR and reports bundled fallbacks", async () => {
     const templatesLoader = await import("../templates-loader");
     expect(templatesLoader.TEMPLATE_COPY_EXCLUDES).toContain("node_modules");
-    expect(templatesLoader.resolveWorkspaceRoot()).toContain("orion-live");
+    // Environment-independent: the workspace root carries the manifest and
+    // the template/next packages (CI checkouts are not named `orion-live`).
+    const workspaceRoot = templatesLoader.resolveWorkspaceRoot();
+    expect(workspaceRoot).not.toBeNull();
+    expect(existsSync(`${workspaceRoot}/pnpm-workspace.yaml`)).toBe(true);
+    expect(existsSync(`${workspaceRoot}/templates/next-web/package.json`)).toBe(true);
+    expect(existsSync(`${workspaceRoot}/packages/next/src`)).toBe(true);
     const custom = mkdtempSync(join(tmpdir(), "orion-custom-template-"));
     try {
       writeFileSync(join(custom, "package.json"), "{}\n", "utf8");
