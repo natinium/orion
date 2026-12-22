@@ -1,0 +1,9 @@
+{
+  "name": "@orionstack/fixture-security-negative",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Intentionally vulnerable scenario trees for Orion's static security rules. Scenario code is INERT in-repo (excluded from lint/typecheck); tests materialize each scenario into a temp dir and assert runOrionCheck() fails with the exact ruleIds.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false
+}

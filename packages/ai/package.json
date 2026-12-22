@@ -1,8 +1,11 @@
 {
   "name": "@orionstack/ai",
   "version": "0.1.0",
-  "description": "Orion decision model funnel and generative UI starter.",
+  "description": "Orion decision layer: DecisionModelV4 resolver, init/ui pruners, safety gate, blueprint planning.",
   "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -14,10 +17,22 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.125",
+    "@ai-sdk/openai": "4.0.141",
+    "@ai-sdk/provider": "4.0.43",
+    "@orionstack/core": "workspace:*",
+    "@orionstack/registry": "workspace:*",
+    "@orionstack/testing": "workspace:*",
+    "ai": "7.1.15",
+    "ai-sdk-ollama": "4.7.1",
+    "minisearch": "7.2.0",
+    "zod": "4.6.7"
+  },
   "devDependencies": {
+    "@types/node": "24.19.5",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

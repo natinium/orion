@@ -67,7 +67,7 @@ export { compileUiCard, compileUiTable } from "./compilers/ui-compiler";
 export type { UiCompileOptions, UiCompileResult } from "./compilers/ui-compiler";
 
 // Sync & eject
-export { runSync } from "./sync";
+export { extractFeatureToolDescriptors, runSync } from "./sync";
 export type { DrizzleUnsafeChange, SyncOptions, SyncResult } from "./sync";
 export { runEject } from "./eject";
 export type { EjectOptions, EjectResult } from "./eject";

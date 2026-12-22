@@ -22,6 +22,9 @@ export default defineConfig({
       "packages/registry/vitest.config.ts",
       "packages/compiler/vitest.config.ts",
       "packages/cli/vitest.config.ts",
+      "packages/testing/vitest.config.ts",
+      "packages/security/vitest.config.ts",
+      "packages/ai/vitest.config.ts",
       "templates/*/vitest.config.ts",
     ],
     coverage: {
@@ -33,6 +36,9 @@ export default defineConfig({
         "packages/registry/src/**",
         "packages/compiler/src/**",
         "packages/cli/src/**",
+        "packages/testing/src/**",
+        "packages/security/src/**",
+        "packages/ai/src/**",
       ],
       exclude: [
         "**/node_modules/**",
@@ -44,6 +50,10 @@ export default defineConfig({
         "**/*.test.tsx",
         // Process-level entry: covered by the packed-tarball E2E smoke job.
         "packages/cli/src/bin.ts",
+        // Re-export barrels: v8 cannot attribute executed exports to lines.
+        "packages/testing/src/index.ts",
+        "packages/security/src/index.ts",
+        "packages/ai/src/index.ts",
       ],
       thresholds: {
         lines: 85,

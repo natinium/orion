@@ -17,5 +17,6 @@
         "src/app/**/route.ts"
       ]
     }
-  }
+  },
+  "ignore": ["fixtures/security-negative-app/**"]
 }

@@ -1,4 +1,7 @@
-/** Orion decision model funnel and generative UI starter. */
-export const ORION_PACKAGE_NAME = "@orionstack/ai";
-
-export const ORION_VERSION = "0.1.0";
+/**
+ * @orionstack/ai — DecisionModelV4 resolver, init/ui decision flows,
+ * safety gate, and System 2 blueprint planning. Implementation lands in
+ * the same commit series as Task 06; the scaffold resolves the root
+ * vitest projects list.
+ */
+export {};

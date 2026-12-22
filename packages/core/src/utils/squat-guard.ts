@@ -4,7 +4,7 @@ import { err, ok, OrionError } from "../errors";
 import type { Result } from "../errors";
 
 /** Actionable, squat-safe replacement guidance for every blocked package. */
-const SQUAT_SUGGESTIONS: Record<SquatPackageName, string> = {
+export const SQUAT_SUGGESTIONS: Record<SquatPackageName, string> = {
   "@useautumn/autumn": "Use autumn-js instead of impersonator package @useautumn/autumn",
   autumn: "Use autumn-js instead of squat package autumn",
   "chapa-node": "Use the Chapa REST API instead of stub package chapa-node",

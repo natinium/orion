@@ -203,6 +203,34 @@ export async function runSync(options: SyncOptions): Promise<SyncResult> {
 // ── Descriptor extraction (jiti runtime load with staged rewrites) ────
 
 /**
+ * Extracts the live MCP tool descriptors for EVERY feature under
+ * `src/features/*` using the same jiti staged-rewrite loader the sync
+ * engine uses. Standalone export consumed by `@orionstack/security`'s
+ * lockfile-integrity stage — one implementation, zero drift.
+ */
+export async function extractFeatureToolDescriptors(
+  projectRoot: string,
+): Promise<{ feature: string; descriptors: OrionToolDescriptor[] }[]> {
+  const featuresDir = join(projectRoot, "src", "features");
+  const features = existsSync(featuresDir)
+    ? readdirSync(featuresDir, { withFileTypes: true })
+        .filter(
+          (dirent) => dirent.isDirectory() && existsSync(join(featuresDir, dirent.name, "mcp.ts")),
+        )
+        .map((dirent) => dirent.name)
+        .sort()
+    : [];
+  const extracted: { feature: string; descriptors: OrionToolDescriptor[] }[] = [];
+  for (const feature of features) {
+    extracted.push({
+      descriptors: await extractDescriptors(join(featuresDir, feature, "mcp.ts"), projectRoot),
+      feature,
+    });
+  }
+  return extracted;
+}
+
+/**
  * Loads a feature's `mcp.ts` via jiti after rewriting its specifiers:
  * `./dal` (and any sibling module importing server infrastructure) is
  * stubbed, `zod`/`@orionstack/next` resolve from the project (or compiler

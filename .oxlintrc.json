@@ -8,6 +8,7 @@
     "**/.turbo",
     "**/.source",
     "**/coverage",
-    "**/next-env.d.ts"
+    "**/next-env.d.ts",
+    "fixtures/security-negative-app/scenarios/**"
   ]
 }
