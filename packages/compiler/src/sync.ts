@@ -626,7 +626,12 @@ function parseDrizzleTables(projectRoot: string): Record<string, Record<string, 
         if (!assignment) {
           continue;
         }
-        columns[assignment.getName()] = assignment.getInitializer()?.getText().slice(0, 80) ?? "";
+        // Normalize CRLF → LF so snapshots stay platform-independent: git
+        // autocrlf on Windows checks out schema sources with CRLF, and an
+        // un-normalized multi-line initializer would report phantom
+        // `type-changed` unsafe changes on every re-sync.
+        columns[assignment.getName()] =
+          assignment.getInitializer()?.getText().replace(/\r\n?/g, "\n").slice(0, 80) ?? "";
       }
       tables[nameLiteral.getLiteralText()] = columns;
     }

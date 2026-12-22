@@ -298,6 +298,93 @@ describe("runSync (todos + invoices lockfile acceptance)", () => {
   });
 });
 
+// ── CRLF regression: snapshots must be line-ending independent ─────────
+
+const TODOS_DRIZZLE_MULTILINE = `import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { user } from "./auth";
+export const todos = sqliteTable("todos", {
+  id: text("id").primaryKey(),
+  userId: text("user_id", {
+    length: 280,
+  }).notNull().references(() => user.id, { onDelete: "cascade" }),
+  title: text("title", {
+    length: 280,
+  }).notNull(),
+  completed: integer("completed", {
+    mode: "boolean",
+  }).notNull().default(false),
+  createdAt: integer("created_at", {
+    mode: "timestamp",
+  }).notNull(),
+  updatedAt: integer("updated_at", {
+    mode: "timestamp",
+  }).notNull(),
+}, (table) => [index("todos_user_id_idx").on(table.userId)]);
+`;
+
+describe("runSync (CRLF independence)", () => {
+  let projectRoot = "";
+
+  beforeAll(async () => {
+    projectRoot = mkdtempSync(join(tmpdir(), "orion-sync-crlf-"));
+    const manifest = OrionManifestSchema.parse({
+      createdAt: new Date().toISOString(),
+      db: "libsql",
+      deploy: "vercel",
+      features: ["todos"],
+      framework: "next",
+      orionVersion: "0.1.0",
+      plugins: ["auth", "mcp"],
+      preset: "a0",
+      projectName: "sync-crlf-fixture",
+      reproducibleCommand: "pnpm dlx @orionstack/cli@0.1.0 init sync-crlf-fixture",
+      updatedAt: new Date().toISOString(),
+      version: "1",
+    });
+    writeFileSync(
+      join(projectRoot, "orion.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+      "utf8",
+    );
+    mkdirs(join(projectRoot, "src/features/todos"));
+    writeFileSync(join(projectRoot, "src/features/todos/mcp.ts"), dedent(TODOS_MCP), "utf8");
+    writeFileSync(join(projectRoot, "src/features/todos/schema.ts"), dedent(TODOS_SCHEMA), "utf8");
+    writeFileSync(join(projectRoot, "src/features/todos/dal.ts"), dedent(`export {};`), "utf8");
+    writeFileSync(join(projectRoot, "src/features/todos/api.ts"), dedent(TODOS_API), "utf8");
+    mkdirs(join(projectRoot, "src/db/schema"));
+    writeFileSync(join(projectRoot, "src/db/schema/auth.ts"), dedent(AUTH_DRIZZLE), "utf8");
+    // Multi-line column initializers — the shape oxfmt emits in the template.
+    writeFileSync(join(projectRoot, "src/db/schema/todos.ts"), TODOS_DRIZZLE_MULTILINE, "utf8");
+  });
+
+  afterAll(() => {
+    rmSync(projectRoot, { force: true, recursive: true });
+  });
+
+  it("baselines the snapshot from LF sources", async () => {
+    const result = await runSync({ projectRoot, isTTY: false });
+    expect(result.unsafeChanges).toEqual([]);
+    // Stored initializer texts keep LF newlines regardless of the OS that ran sync.
+    const snapshot = JSON.parse(
+      readFileSync(join(projectRoot, ".orion/schema-snapshot.json"), "utf8"),
+    ) as Record<string, Record<string, string>>;
+    expect(snapshot.todos?.completed).toBe(
+      'integer("completed", {\n    mode: "boolean",\n  }).notNull().default(false)',
+    );
+  });
+
+  it("reports zero unsafe changes when schema sources are checked out with CRLF", async () => {
+    // Simulate git autocrlf on Windows: identical content, CRLF line endings.
+    writeFileSync(
+      join(projectRoot, "src/db/schema/todos.ts"),
+      TODOS_DRIZZLE_MULTILINE.replace(/\n/g, "\r\n"),
+      "utf8",
+    );
+    const result = await runSync({ projectRoot, isTTY: false });
+    expect(result.unsafeChanges).toEqual([]);
+  });
+});
+
 // ── helpers ───────────────────────────────────────────────────────────
 
 function mkdirs(dir: string): void {
