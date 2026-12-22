@@ -50,17 +50,17 @@ export function validateCompatibility(input: CompatibilityInput): CompatibilityR
   const warnings: string[] = [];
   const blocked: { package: string; reason: string }[] = [];
 
-  for (const [scope, map] of [
+  const dependencyMaps: readonly (readonly [string, CompatibilityDependencyMap])[] = [
     ["dependencies", input.dependencies ?? {}],
     ["devDependencies", input.devDependencies ?? {}],
-  ] as const) {
+  ];
+  for (const [, map] of dependencyMaps) {
     for (const packageName of Object.keys(map)) {
       const verdict = checkBlockedPackageName(packageName);
       if (!verdict.ok) {
         blocked.push({ package: packageName, reason: verdict.error.message });
       }
     }
-    void scope;
   }
 
   if (blocked.length > 0) {

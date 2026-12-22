@@ -107,7 +107,7 @@ export async function flushVfsWithGuardrails(options: FlushOptions): Promise<Flu
   const dryRun = options.dryRun === true || options.diff === true;
   const isTTY = options.isTTY ?? process.stdout.isTTY ?? false;
   const machineOwnedUpdate = options.machineOwnedUpdate ?? true;
-  const root = resolve(options.projectRoot);
+  const root = resolveRoot(options.projectRoot);
 
   // Pass 1 — classify every entry (no writes; unsafe paths abort here).
   const actions = new Map<string, FlushAction>();
@@ -237,6 +237,16 @@ export async function flushVfsWithGuardrails(options: FlushOptions): Promise<Flu
   }
 
   return { conflicts, dryRun, merged, skipped, updated, written };
+}
+
+/** Validates and resolves the project root up front. */
+function resolveRoot(projectRoot: string): string {
+  if (projectRoot.trim() === "") {
+    throw new OrionError("projectRoot must be a non-empty directory.", {
+      code: "CONFIG_INVALID",
+    });
+  }
+  return resolve(projectRoot);
 }
 
 function unifiedDiff(relPath: string, diskContent: string, intendedContent: string): string {

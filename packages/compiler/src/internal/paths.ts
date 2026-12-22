@@ -22,8 +22,3 @@ export function posixJoin(...segments: string[]): string {
   }
   return joined.join("/");
 }
-
-/** POSIX basename of a project-relative path. */
-export function posixBasename(filePath: string): string {
-  return filePath.split("/").pop() ?? filePath;
-}

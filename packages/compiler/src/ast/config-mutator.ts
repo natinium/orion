@@ -119,19 +119,34 @@ function resolveArrayLiteral(
   sourceFile: SourceFile,
   pluginsProperty: Node,
 ): ArrayLiteralExpression | undefined {
-  const initializer = pluginsProperty.asKindOrThrow(SyntaxKind.PropertyAssignment).getInitializer();
-  if (!initializer) {
+  const propertyAssignment = pluginsProperty.asKind(SyntaxKind.PropertyAssignment);
+  const shorthand = pluginsProperty.asKind(SyntaxKind.ShorthandPropertyAssignment);
+  const name = propertyAssignment?.getName() ?? shorthand?.getName();
+  if (!name) {
     return undefined;
   }
-  const direct = initializer.asKind(SyntaxKind.ArrayLiteralExpression);
+
+  // Inline array literal (`plugins: [ ... ]`), possibly `as const`-wrapped.
+  const direct = unwrapArrayLiteral(propertyAssignment?.getInitializer());
   if (direct) {
     return direct;
   }
-  // Identifier reference (`plugins: plugins`): resolve the const declaration.
-  const identifier = initializer.asKind(SyntaxKind.Identifier);
-  if (!identifier) {
+  // Identifier / shorthand reference (`plugins: plugins` or `plugins,`):
+  // resolve the const declaration.
+  const declaration = sourceFile.getVariableDeclaration(name);
+  return unwrapArrayLiteral(declaration?.getInitializer());
+}
+
+/** Unwraps `[...]` or `[...] as const` into the array literal node. */
+function unwrapArrayLiteral(initializer: Node | undefined): ArrayLiteralExpression | undefined {
+  if (!initializer) {
     return undefined;
   }
-  const declaration = sourceFile.getVariableDeclaration(identifier.getText());
-  return declaration?.getInitializer()?.asKind(SyntaxKind.ArrayLiteralExpression);
+  return (
+    initializer.asKind(SyntaxKind.ArrayLiteralExpression) ??
+    initializer
+      .asKind(SyntaxKind.AsExpression)
+      ?.getExpression()
+      ?.asKind(SyntaxKind.ArrayLiteralExpression)
+  );
 }

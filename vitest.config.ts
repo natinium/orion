@@ -17,12 +17,18 @@ export default defineConfig({
       "packages/core/vitest.config.ts",
       "packages/next/vitest.config.ts",
       "packages/registry/vitest.config.ts",
+      "packages/compiler/vitest.config.ts",
       "templates/*/vitest.config.ts",
     ],
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary"],
-      include: ["packages/core/src/**", "packages/next/src/**"],
+      include: [
+        "packages/core/src/**",
+        "packages/next/src/**",
+        "packages/registry/src/**",
+        "packages/compiler/src/**",
+      ],
       exclude: [
         "**/node_modules/**",
         "**/dist/**",

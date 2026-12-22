@@ -58,5 +58,19 @@ export {
 } from "./templates-loader";
 export { formatPathsWithOxfmt } from "./format";
 
+// Compilers
+export { compileInit } from "./compilers/init-compiler";
+export type { InitOptions, InitResult } from "./compilers/init-compiler";
+export { compileFeature } from "./compilers/feature-compiler";
+export type { FeatureCompileOptions, FeatureCompileResult } from "./compilers/feature-compiler";
+export { compileUiCard, compileUiTable } from "./compilers/ui-compiler";
+export type { UiCompileOptions, UiCompileResult } from "./compilers/ui-compiler";
+
+// Sync & eject
+export { runSync } from "./sync";
+export type { DrizzleUnsafeChange, SyncOptions, SyncResult } from "./sync";
+export { runEject } from "./eject";
+export type { EjectOptions, EjectResult } from "./eject";
+
 // Package identity
 export { ORION_PACKAGE_NAME, ORION_VERSION } from "./identity";
