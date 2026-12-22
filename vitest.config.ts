@@ -16,6 +16,7 @@ export default defineConfig({
     projects: [
       "packages/core/vitest.config.ts",
       "packages/next/vitest.config.ts",
+      "packages/registry/vitest.config.ts",
       "templates/*/vitest.config.ts",
     ],
     coverage: {

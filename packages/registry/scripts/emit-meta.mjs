@@ -1,0 +1,20 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Build-time emit step for the registry meta manifest. Runs AFTER `tsdown`
+ * (see `package.json#build`): imports the freshly built `dist/index.mjs`,
+ * serializes the pure {@link buildRegistryMeta} payload, and writes
+ * `dist/_meta/commands.json` + `dist/_meta/schemas.json`. Keeping the logic
+ * in `src/build-meta.ts` (tested) makes this script a trivial file writer.
+ */
+const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
+
+const { buildRegistryMeta } = await import(`${distDir}index.mjs`);
+
+const meta = buildRegistryMeta();
+const metaDir = `${distDir}_meta/`;
+mkdirSync(metaDir, { recursive: true });
+writeFileSync(`${metaDir}commands.json`, `${JSON.stringify(meta.commands, null, 2)}\n`, "utf8");
+writeFileSync(`${metaDir}schemas.json`, `${JSON.stringify(meta.schemas, null, 2)}\n`, "utf8");
+console.log("registry meta: wrote dist/_meta/commands.json and dist/_meta/schemas.json");
