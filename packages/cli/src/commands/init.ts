@@ -316,6 +316,14 @@ async function finishInit(
       : {}),
   });
 
+  // Parent-workspace isolation notice (Task 08 D3.2) — stderr, never stdout
+  // (stdout stays reserved for --json data).
+  if (result.parentWorkspace !== undefined) {
+    io.stderr(
+      `⚠ target sits inside the pnpm workspace at ${result.parentWorkspace} — an isolated pnpm-workspace.yaml (packages: []) was written so installs stay local to the app.\n`,
+    );
+  }
+
   // Best-effort post-format with the project's own oxfmt binary.
   formatPathsWithOxfmt(projectRoot, [...result.flush.written, ...result.flush.updated]);
 
@@ -344,6 +352,7 @@ async function finishInit(
       written: result.flush.written,
     },
     install: installOutcome === null ? ("skipped" as const) : ("ran" as const),
+    ...(result.parentWorkspace === undefined ? {} : { parentWorkspace: result.parentWorkspace }),
     path: projectRoot,
     preset: result.preset,
     projectName,

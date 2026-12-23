@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { OrionError, OrionManifestSchema, ORION_VERSION, PINNED_VERSIONS } from "@orionstack/core";
 import { encodePreset } from "@orionstack/registry";
 import type { PresetSelection } from "@orionstack/registry";
@@ -31,22 +31,39 @@ export interface InitOptions extends Omit<FlushOptions, "vfs"> {
   readonly projectName: string;
   /** Full preset selection (validated by the registry preset packer). */
   readonly preset: PresetSelection;
-  /** Skip the template's git-sensitive dev files (`AGENTS.md`, `CLAUDE.md`). */
-  readonly includeAgentDocs?: boolean;
 }
 
 /** Result of {@link compileInit}. */
 export interface InitResult {
   /** Guarded flush outcome. */
   readonly flush: FlushResult;
+  /**
+   * Set when the target sits inside an ancestor pnpm workspace: the nearest
+   * ancestor directory containing `pnpm-workspace.yaml`. An isolated child
+   * `pnpm-workspace.yaml` was written into the scaffold so installs stay
+   * local to the app (Task 08 D3.2).
+   */
+  readonly parentWorkspace?: string;
   /** Encoded preset string (version char + base62 payload). */
   readonly preset: string;
   /** Fresh `BETTER_AUTH_SECRET` written into `.env` (exposed once, for logs). */
   readonly secret: string;
 }
 
-/** Files excluded from the copy in addition to build/cache directories. */
-const TEMPLATE_FILE_EXCLUDES = new Set(["AGENTS.md", "CLAUDE.md"]);
+/** Files excluded from the template copy (never shipped into a scaffold). */
+const TEMPLATE_FILE_EXCLUDES = new Set([".gitkeep"]);
+
+/**
+ * Isolated child workspace file written ONLY when a parent workspace was
+ * detected (see {@link detectParentWorkspace}).
+ */
+const ISOLATED_WORKSPACE_FILE = [
+  "# Orion scaffold isolation (written by `orion init`):",
+  "# the scaffold sits inside a parent pnpm workspace — making this app its",
+  "# own (empty) workspace root keeps `pnpm install` local to the app.",
+  "packages: []",
+  "",
+].join("\n");
 
 /**
  * Composes the init file set and flushes it with guardrails. In a fresh
@@ -55,12 +72,23 @@ const TEMPLATE_FILE_EXCLUDES = new Set(["AGENTS.md", "CLAUDE.md"]);
  */
 export async function compileInit(options: InitOptions): Promise<InitResult> {
   const templateRoot = resolveTemplateRoot();
-  const vfs = copyTemplateIntoVfs(templateRoot, options.includeAgentDocs ?? false);
+  const vfs = copyTemplateIntoVfs(templateRoot);
 
   const projectName = normalizeProjectName(options.projectName);
   const secret = randomBytes(32).toString("hex");
   const exampleSecret = randomBytes(32).toString("hex");
   const preset = encodePreset(options.preset);
+
+  // Task 08 D3.2: scaffolding inside an ancestor pnpm workspace made
+  // `pnpm install` in the new app resolve to the PARENT monorepo (empirically
+  // verified with pnpm 10 — the child install runs the whole parent graph).
+  // An isolated `packages: []` child workspace file makes the app its own
+  // workspace root so installs stay local. Only written when a parent
+  // workspace exists — templates/next-web inside Orion itself is untouched.
+  const parentWorkspace = detectParentWorkspace(options.projectRoot);
+  if (parentWorkspace !== undefined) {
+    vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);
+  }
 
   const packageJson = JSON.parse(vfs.readFile("package.json")) as Record<string, unknown>;
   packageJson["name"] = projectName;
@@ -104,17 +132,40 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
   });
 
   const flush = await flushVfsWithGuardrails({ ...options, vfs });
-  return { flush, preset, secret };
+  return {
+    flush,
+    preset,
+    secret,
+    ...(parentWorkspace === undefined ? {} : { parentWorkspace }),
+  };
 }
 
-/** Copies the sanitized template tree into the VFS. */
-function copyTemplateIntoVfs(templateRoot: string, includeAgentDocs: boolean): VirtualFileSystem {
+/**
+ * Walks upward from the target root (excluding the target itself) to find
+ * the nearest ancestor directory containing `pnpm-workspace.yaml`.
+ */
+function detectParentWorkspace(projectRoot: string): string | undefined {
+  let current = dirname(projectRoot);
+  for (;;) {
+    if (existsSync(join(current, "pnpm-workspace.yaml"))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return undefined; // filesystem root reached
+    }
+    current = parent;
+  }
+}
+
+/** Copies the template tree into the VFS — agent docs included, .gitkeep dropped. */
+function copyTemplateIntoVfs(templateRoot: string): VirtualFileSystem {
   const vfs = createVfs();
   for (const absolutePath of walkRealDirectory(templateRoot, {
     excludeSegments: TEMPLATE_COPY_EXCLUDES,
   })) {
     const relPath = normalizeRelPath(absolutePath.slice(templateRoot.length + 1));
-    if (!includeAgentDocs && TEMPLATE_FILE_EXCLUDES.has(relPath)) {
+    if (TEMPLATE_FILE_EXCLUDES.has(relPath)) {
       continue;
     }
     vfs.writeFile(relPath, readFileSync(absolutePath, "utf8"));

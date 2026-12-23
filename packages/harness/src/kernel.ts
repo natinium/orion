@@ -573,7 +573,11 @@ export class HarnessKernel {
       summary: `${result.flush.written.length} file(s) → ${projectName}/`,
     });
     this.say(
-      `Scaffolded ${projectName}/ with ${result.flush.written.length} files (db ${db}, deploy ${deploy}). Next: pnpm install && pnpm dev inside it.`,
+      `Scaffolded ${projectName}/ with ${result.flush.written.length} files (db ${db}, deploy ${deploy}). Next: pnpm install && pnpm dev inside it.${
+        result.parentWorkspace === undefined
+          ? ""
+          : `\nNote: parent pnpm workspace detected at ${result.parentWorkspace} — an isolated pnpm-workspace.yaml was written so installs stay local to the app.`
+      }`,
     );
   }
 
