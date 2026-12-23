@@ -41,7 +41,13 @@ jobs:
       - name: Check dependencies (knip)
         run: pnpm check:deps
       - name: Validate PR commits (commitlint)
-        if: ${{ github.event_name == 'pull_request' }}
+        # commitlint validates the NEW commits a PR introduces (base..head).
+        # Promotion PRs dev -> main replay history that was already validated
+        # at the original PRs into dev; their GitHub squash-generated messages
+        # (PR-description bodies, historical subjects) are immutable, so they
+        # are exempt here — every feature PR into dev stays fully strict
+        # (type/scope enums, header length, subject case, body line length).
+        if: ${{ github.event_name == 'pull_request' && github.head_ref != 'dev' }}
         run: pnpm exec commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}"
 
   build-and-test:
