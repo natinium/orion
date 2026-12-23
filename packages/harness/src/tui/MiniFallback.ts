@@ -62,6 +62,7 @@ function createLinePump(
 ): { nextLine: () => Promise<string | null> } {
   const queue: string[] = [];
   let pending: ((value: string | null) => void) | undefined;
+  let closed = false;
   rl.on("line", (line: string) => {
     if (pending !== undefined) {
       const resolve = pending;
@@ -72,10 +73,11 @@ function createLinePump(
     queue.push(line);
   });
   rl.on("close", () => {
+    closed = true;
     if (pending !== undefined) {
       const resolve = pending;
       pending = undefined;
-      resolve(null);
+      resolve(queue.length > 0 ? (queue.shift() ?? null) : null);
     }
     onEof();
   });
@@ -85,6 +87,10 @@ function createLinePump(
         const queued = queue.shift();
         if (queued !== undefined) {
           resolve(queued);
+          return;
+        }
+        if (closed) {
+          resolve(null);
           return;
         }
         pending = resolve;

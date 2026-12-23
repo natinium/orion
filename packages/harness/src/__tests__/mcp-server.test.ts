@@ -16,6 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 const tempRoot = mkdtempSync(join(tmpdir(), "orion-mcp-"));
 const projectRoot = join(tempRoot, "sample-app");
+const bareRoot = join(tempRoot, "bare-app");
 
 /** Parses the first text content block of a tool result as JSON. */
 function payload(result: CallToolResult): Record<string, unknown> {
@@ -180,19 +181,37 @@ describe("orion mcp server", () => {
   });
 
   it("orion_check returns the full security report", async () => {
-    const result = await client.callTool({ name: "orion_check", arguments: { skipTests: true } });
-    // A freshly scaffolded project has no node_modules — lint/type stages
-    // degrade, so the gate may fail here; the CONTRACT is a complete report.
-    const data = payload(result as CallToolResult);
-    const report = data.report as {
-      readonly ok: boolean;
-      readonly exitCode: number;
-      readonly stages: readonly { readonly id: string }[];
-    };
-    expect([0, 1, 4]).toContain(data.exitCode);
-    expect(report.exitCode).toBe(data.exitCode);
-    expect(report.stages.map((stage) => stage.id)).toContain("static-security");
-    expect(result.isError === true).toBe(!report.ok);
+    // Run against a bare project (no features): integrity passes trivially
+    // and the tool stages resolve as unavailable-warn — fully deterministic
+    // under any machine load (spawn-heavy paths are covered by the security
+    // suite and the CLI scaffold E2E job).
+    const { server: bareServer } = createOrionMcpServer({ cwd: bareRoot, version: "0.1.0-test" });
+    const bareClient = new Client({ name: "orion-test-bare", version: "0.0.0" });
+    const [bareClientTransport, bareServerTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      bareClient.connect(bareClientTransport),
+      bareServer.connect(bareServerTransport),
+    ]);
+    try {
+      const result = await bareClient.callTool({
+        name: "orion_check",
+        arguments: { skipTests: true },
+      });
+      const data = payload(result as CallToolResult);
+      const report = data.report as {
+        readonly ok: boolean;
+        readonly exitCode: number;
+        readonly stages: readonly { readonly id: string }[];
+      };
+      expect(data.exitCode).toBe(0);
+      expect(report.exitCode).toBe(0);
+      expect(report.ok).toBe(true);
+      expect(report.stages.map((stage) => stage.id)).toContain("static-security");
+      expect(result.isError === true).toBe(!report.ok);
+    } finally {
+      await bareClient.close();
+      await bareServer.close();
+    }
   });
 
   it("invalid blueprint input fails schema validation (never compiles)", async () => {

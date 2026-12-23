@@ -78,6 +78,22 @@ export default defineConfig({
         "packages/compiler/src/**": { branches: 68 },
         "packages/testing/src/**": { branches: 72 },
         "packages/registry/src/**": { branches: 78 },
+        // Harness: kernel/MCP server hold near-85 on every metric; the Ink
+        // keyboard-tree components (App/palette/cards) carry alternate-key
+        // limbs that only re-assert what the TUI interaction tests already
+        // cover on fake TTY streams — floors keep regressions visible.
+        "packages/harness/src/**": {
+          branches: 72,
+          functions: 86,
+          lines: 86,
+          statements: 86,
+        },
+        "packages/harness/src/tui/**": {
+          branches: 68,
+          functions: 80,
+          lines: 78,
+          statements: 78,
+        },
       },
     },
   },

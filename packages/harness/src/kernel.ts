@@ -17,9 +17,10 @@ import {
 } from "@orionstack/compiler";
 import { EXIT_CODES, OrionError, OrionBlueprintSchema } from "@orionstack/core";
 import type { OrionBlueprint } from "@orionstack/core";
-import { searchCapabilities } from "@orionstack/registry";
+import { PRESET_DBS, PRESET_DEPLOYS, searchCapabilities } from "@orionstack/registry";
 import type { PresetSelection } from "@orionstack/registry";
 import { runOrionCheck } from "@orionstack/security";
+import type { CheckExec } from "@orionstack/security";
 import type { LanguageModel } from "ai";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -132,6 +133,8 @@ export interface KernelDeps {
   readonly isExternalAgent?: boolean;
   /** Env map for model resolution (defaults to process.env). */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Injectable check-runner exec (tests stub this to stay spawn-free). */
+  readonly checkExec?: CheckExec;
 }
 
 /** Deterministic init preset equivalent to `decodePreset("a")`. */
@@ -504,7 +507,7 @@ export class HarnessKernel {
       db = (await this.ask({
         id: "init.db",
         question: "Database engine?",
-        choices: [...["libsql", "postgres"]],
+        choices: [...PRESET_DBS],
         defaultValue: "libsql",
       })) as "libsql" | "postgres";
     }
@@ -513,7 +516,7 @@ export class HarnessKernel {
       deploy = (await this.ask({
         id: "init.deploy",
         question: "Deploy target?",
-        choices: [...["vercel", "docker"]],
+        choices: [...PRESET_DEPLOYS],
         defaultValue: "vercel",
       })) as "vercel" | "docker";
     }
@@ -620,7 +623,11 @@ export class HarnessKernel {
 
   private async runCheckFlow(): Promise<void> {
     this.emit({ type: "tool_started", tool: "runOrionCheck", detail: this.deps.cwd });
-    const report = await runOrionCheck({ projectRoot: this.deps.cwd, skipTests: true });
+    const report = await runOrionCheck({
+      projectRoot: this.deps.cwd,
+      skipTests: true,
+      ...(this.deps.checkExec === undefined ? {} : { exec: this.deps.checkExec }),
+    });
     const failed = report.stages.filter((stage) => stage.status === "fail");
     const findings = report.stages.reduce(
       (count, stage) => count + (stage.findings?.length ?? 0),

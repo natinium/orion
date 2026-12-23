@@ -76,7 +76,7 @@ describe("slash commands", () => {
   });
 
   it("reports the injected mock decision model on /model", async () => {
-    const model = createMockDecisionModel([{ probe: { choice: "libsql" } }]);
+    const model = createMockDecisionModel([{ probe: { choice: "libsql", type: "choice" } }]);
     const kernel = new HarnessKernel({ cwd: tempRoot, decisionModel: model });
     await kernel.submit("/model");
     const decision = ofKind(kernel.events, "decision_made").at(-1);
@@ -193,7 +193,13 @@ describe("ui flow", () => {
 
 describe("check / sync / eject flows", () => {
   it("runs the check gate and reports stages", async () => {
-    const kernel = new HarnessKernel({ cwd: projectRoot });
+    // Spawn-free exec stub: lint/format/typecheck stages pass deterministically
+    // regardless of machine load (the real spawn path is covered by the
+    // security package + the CLI scaffold E2E job).
+    const kernel = new HarnessKernel({
+      checkExec: () => ({ status: 0, stderr: "", stdout: "" }),
+      cwd: projectRoot,
+    });
     await kernel.submit("/check");
     const finished = ofKind(kernel.events, "tool_finished").at(-1);
     expect(finished?.tool).toBe("runOrionCheck");
