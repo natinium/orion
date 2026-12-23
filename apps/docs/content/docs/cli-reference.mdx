@@ -1,0 +1,48 @@
+---
+title: CLI Reference
+description: Every orion command, flag, and exit code.
+---
+
+# CLI Reference
+
+`orion` (npm: `@orionstack/cli`) ships two binaries: `orion` and `create-orion` (shorthand for
+`orion init`). All heavy machinery loads lazily per command — `orion --version` never pays for
+ts-morph or postcss.
+
+## Commands
+
+| Command                    | Description                                                                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `orion init [name]`        | Scaffold a complete app from the next-web reference template. Flags: `--db libsql\\                                                                                         | postgres`, `--deploy vercel\\ | docker`, `--preset <code>`, `--prompt <text>`, `--yes`, `--no-install`, guardrails (`--dry-run --diff --overwrite --json`). |
+| `orion g feature <name>`   | Full CRUD vertical slice. Flags: `--fields "name:type,…"`, `--roles`, `--tenant`, `--no-form --no-table --no-mcp`, guardrails.                                              |
+| `orion ui table <name>`    | Server-paginated TanStack table. Flags: `--columns`, `--preset vercel-mono\\                                                                                                | admin-bulk-crud\\             | compact-list`, `--csv --bulk --row-actions`, `--prompt <text>`, guardrails.                                                 |
+| `orion ui card <name>`     | Styled card surface. Flags: `--preset vercel-mono\\                                                                                                                         | apple-editorial\\             | linear-dark`, `--gradient`, `--font`, `--radius`, `--media-aspect`, `--actions`, `--prompt <text>`, guardrails.             |
+| `orion sync`               | Regenerate `.orion` registries, repin the MCP lockfile, diff the drizzle schema snapshot.                                                                                   |
+| `orion check [path]`       | Security + quality gate: 7 static rules, dep audit, MCP lock integrity, oxlint/oxfmt, tsc, vitest. Flags: `--json --skip-lint --skip-typecheck --skip-tests --e2e --quiet`. |
+| `orion schema <id>`        | Dump the exact JSON Schema input contract for one capability.                                                                                                               |
+| `orion cli search [query]` | Ranked offline capability search — run before guessing flags.                                                                                                               |
+| `orion doctor`             | Diagnose environment and project health. `--json` supported.                                                                                                                |
+| `orion eject`              | Inline Orion runtime helpers into `src/lib/orion` and rewrite imports. `--yes` skips confirmation.                                                                          |
+| `orion mcp`                | stdio MCP server exposing 6 deterministic tools. stdout carries only JSON-RPC.                                                                                              |
+| `orion` (bare)             | Interactive Ink TUI session (Plan/Build modes, `/` palette, question & approval cards). `orion --mini` forces the readline session.                                         |
+
+## Stream contract
+
+`stdout` carries only explicitly requested data (`--json` envelopes, search/schema dumps,
+`--help`/`--version` text). Everything else — banners, summaries, prompts, diagnostics — goes to
+`stderr`. With `--json`, `JSON.parse(stdout)` always succeeds.
+
+## Exit codes
+
+| Code | Meaning                                                                    |
+| ---- | -------------------------------------------------------------------------- |
+| `0`  | Success.                                                                   |
+| `1`  | Runtime error / quality-gate failure (lint, typecheck, tests).             |
+| `2`  | Validation error (missing flags, invalid values).                          |
+| `3`  | Interactive prompt aborted.                                                |
+| `4`  | Security violation (`orion check` findings, dep audit, MCP lock mismatch). |
+
+## `orion mcp` tools
+
+`orion_search` · `orion_schema` · `orion_inspect` · `orion_compile_blueprint` (dryRun by default) ·
+`orion_sync` · `orion_check` — all deterministic, none call an LLM.

@@ -1,13 +1,22 @@
 # Orion
 
 > Orion is a deterministic, schema-driven full-stack TypeScript application platform with a
-> composable CLI compiler and an AI-native control plane.
-
-Orion is in early development (`v0.1.0`). The source lives at
-https://github.com/natinium/orion and packages publish under the `@orionstack` npm scope.
+> composable CLI compiler and an AI-native control plane. Source:
+> https://github.com/natinium/orion — packages publish under the `@orionstack` npm scope (v0.1.0).
 
 ## Docs
 
-- [Welcome to Orion](/docs): What Orion is and how the platform fits together.
-- [Getting Started](/docs/getting-started): Bootstrap the Orion workspace and run every
-  verification gate.
+- [Welcome to Orion](/docs): The five layers and how the platform fits together.
+- [Getting Started](/docs/getting-started): Scaffold an app, grow it, and run every verification gate.
+- [CLI Reference](/docs/cli-reference): Every command, flag, stream contract, and exit code.
+- [Security](/docs/security): The orion check gate — 7 static rules, dep audit, MCP lock integrity.
+
+## Quick facts
+
+- Scaffold: `npx create-orion@latest my-app` (or `orion init my-app --db libsql --deploy vercel`).
+- Grow: `orion g feature <name> --fields "name:type,..."`, `orion ui card|table <name>`, `orion sync`.
+- Verify: `orion check --skip-tests --json` — exit 0 clean, 1 quality, 4 security violation.
+- Agents: `orion mcp` (stdio, 6 deterministic tools) + `orion cli search` + `orion schema <id>`;
+  AGENTS.md discovery adapts output for 19 harnesses; external sessions never wake System 2 planning.
+- Interactive: `orion` (Ink TUI, Plan/Build modes) and `orion --mini` (readline fallback).
+- Offline guarantee: every AI surface has a deterministic offline-heuristic fallback — no API keys required.

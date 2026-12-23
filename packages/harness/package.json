@@ -1,8 +1,18 @@
 {
   "name": "@orionstack/harness",
   "version": "0.1.0",
-  "description": "Orion headless kernel, terminal UI, and stdio MCP server.",
+  "description": "Orion harness: headless kernel, pure-JS Ink TUI, mini readline fallback, and the stdio `orion mcp` server.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/harness"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -10,6 +20,10 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsdown",

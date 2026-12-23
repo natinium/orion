@@ -1,10 +1,17 @@
 {
   "name": "@orionstack/next",
   "version": "0.1.0",
-  "description": "Runtime helpers for Orion-generated Next.js applications: query hydration, anti-null-swallowing DAL session guards, and 2025-11-25 MCP bearer auth with tool descriptor lockfile pinning.",
+  "description": "Orion Next.js runtime layer: MCP tool helpers, auth DAL primitives, TanStack query clients.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/next"
+  },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "type": "module",
   "sideEffects": [
@@ -22,6 +29,10 @@
       "types": "./dist/client.d.mts",
       "default": "./dist/client.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsdown",

@@ -1,14 +1,21 @@
 {
   "name": "@orionstack/cli",
   "version": "0.1.0",
-  "description": "The orion and create-orion command-line binaries.",
+  "description": "Orion CLI: `orion` + `create-orion` binaries, Tier 1 commands, `orion check`, interactive harness, stdio MCP server.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/cli"
+  },
   "bin": {
     "create-orion": "./dist/bin.mjs",
     "orion": "./dist/bin.mjs"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -17,6 +24,10 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsdown",

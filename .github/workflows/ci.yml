@@ -52,6 +52,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22, 24]
+        # macOS free runners are the scarcest resource in the fleet and the
+        # chronic infra-cancel victim; Node 22 coverage stays on ubuntu+windows
+        # while macOS covers the Node 24 LTS track (3 OS × both LTS overall).
+        exclude:
+          - os: macos-latest
+            node: 22
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
