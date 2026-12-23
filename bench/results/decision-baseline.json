@@ -1,0 +1,38 @@
+{
+  "commit": "c10bad0",
+  "cpus": 1,
+  "generatedAt": "2026-12-23T09:44:40.586Z",
+  "model": "MockDecisionModelV4 (@orionstack/testing) + offline heuristic",
+  "node": "v24.23.0",
+  "os": "linux x64",
+  "results": {
+    "routing": {
+      "taskCount": 10,
+      "mock": {
+        "accuracy": 1,
+        "p50": 0.18,
+        "p95": 20.87
+      },
+      "offline": {
+        "accuracy": 1,
+        "p50": 0.03,
+        "p95": 0.18
+      }
+    },
+    "uiConfig": {
+      "taskCount": 30,
+      "mock": {
+        "accuracy": 1,
+        "p50": 0.31,
+        "p95": 1.28
+      },
+      "offline": {
+        "accuracy": 1,
+        "p50": 0.17,
+        "p95": 0.5
+      }
+    }
+  },
+  "taskCount": 40,
+  "tool": "run-decision-eval"
+}
