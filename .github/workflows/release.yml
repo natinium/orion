@@ -63,20 +63,56 @@ jobs:
           path: sbom.cdx.json
           retention-days: 90
 
+      # Publish-mode gate: real npm publish only happens when publish
+      # credentials exist (NPM_TOKEN secret) or OIDC trusted publishing is
+      # explicitly enabled via the ENABLE_OIDC_TRUSTED_PUBLISHING repository
+      # variable, AND the run is not an explicit dry run. Without credentials
+      # the pipeline stays a fully verified dry run (build, typecheck, tests,
+      # release:audit, SBOM) and main CI must not fail — no accidental or
+      # premature publish, no premature public GitHub release.
+      - name: Resolve publish mode (token / OIDC repo var / dry-run fallback)
+        id: publish_mode
+        env:
+          HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+          HAS_OIDC_TRUSTED_PUBLISHING: ${{ vars.ENABLE_OIDC_TRUSTED_PUBLISHING == 'true' }}
+        run: |
+          set -e
+          summary_line() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            summary_line "Publish mode: **dry run** (explicit workflow_dispatch dry_run input) — publish skipped"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_NPM_TOKEN" = "true" ]; then
+            summary_line "Publish mode: **publish** (NPM_TOKEN secret present)"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_OIDC_TRUSTED_PUBLISHING" = "true" ]; then
+            summary_line "Publish mode: **publish** (OIDC trusted publishing enabled via ENABLE_OIDC_TRUSTED_PUBLISHING repo var)"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            summary_line "Publish mode: **dry run** (no NPM_TOKEN secret, OIDC trusted publishing not enabled) — publish skipped; build, typecheck, tests, release:audit and SBOM all green"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Version + publish (Changesets, provenance)
         id: changesets
+        if: steps.publish_mode.outputs.publish == 'true'
         uses: changesets/action@v1
         with:
           publish: pnpm changeset publish
           version: pnpm changeset version
+          # GitHub releases are cut manually for now — publishing to npm must
+          # never auto-create a public GitHub release on our behalf.
+          createGithubReleases: false
         env:
           NPM_CONFIG_PROVENANCE: "true"
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # The publish step only runs when the pipeline is fully green and
-        # the run is not a dry run; workflow_dispatch defaults to dry_run.
-        if: ${{ inputs.dry_run != true }}
 
       - name: Dry-run summary
-        if: ${{ inputs.dry_run == true }}
-        run: echo "dry run — build, typecheck, tests, release:audit and SBOM all green; publish skipped"
+        if: steps.publish_mode.outputs.publish != 'true'
+        run: |
+          set -e
+          {
+            echo "Dry run: build, typecheck, tests, release:audit and SBOM all green; publish skipped."
+            echo "npm publish stays disabled until the NPM_TOKEN repository secret is set (or OIDC trusted publishing is enabled via the ENABLE_OIDC_TRUSTED_PUBLISHING repository variable)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Dry run — build, typecheck, tests, release:audit and SBOM all green; publish skipped (no NPM_TOKEN secret set, OIDC trusted publishing not enabled)."
