@@ -21,7 +21,11 @@
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "check:deps": "knip",
-    "changeset": "changeset"
+    "changeset": "changeset",
+    "bench:cli": "node bench/run-cli-bench.mjs --compare",
+    "bench:decision": "node bench/run-decision-eval.mjs",
+    "bench:all": "node bench/run-decision-eval.mjs && node bench/run-cli-bench.mjs --compare",
+    "release:audit": "node scripts/release-audit.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "2.31.1",

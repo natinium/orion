@@ -1,16 +1,30 @@
 ---
 title: Welcome to Orion
-description: Deterministic full-stack TypeScript application platform.
+description: Deterministic full-stack TypeScript with an AI-native control plane.
 ---
 
 # Welcome to Orion
 
-Orion is a deterministic full-stack TypeScript application platform. It compiles opinionated,
-composable blueprints into reproducible Next.js applications, verifies them with a built-in
-security engine, and exposes a CLI, terminal harness, and MCP surface that work equally well for
-human developers and external coding agents.
+Orion compiles opinionated, composable blueprints into reproducible Next.js applications, verifies
+them with a built-in security engine, and exposes a CLI, a terminal harness, and an MCP surface that
+work equally well for human developers and external coding agents.
+
+Everything user-facing rides on a **closed capability registry**: a fixed set of capabilities
+(`feature.crud`, `ui.table`, `ui.card`) with exact JSON Schema input contracts, an offline ranked
+search, and base62 presets that pack six design decisions into one short code. The deterministic
+compiler turns validated blueprints into code; the AI layer accelerates through a bounded decide
+flow but can never bypass the schema gate.
+
+## The five layers
+
+1. **`@orionstack/core`** — blueprint/manifest schemas, errors, exit codes, agent-context detection.
+2. **`@orionstack/registry`** — capability schemas, offline MiniSearch, presets, meta-manifest codegen.
+3. **`@orionstack/compiler`** — VFS composition, guardrails, init/feature/ui codegen, sync, eject.
+4. **`@orionstack/security`** — seven AST static rules, dependency audit, MCP lockfile integrity, `runOrionCheck()`.
+5. **`@orionstack/ai` + `@orionstack/harness`** — the DecisionModelV4 resolver, the System 2 planner, the Ink TUI, and the `orion mcp` server.
 
 ## Where to go next
 
-- Follow [Getting Started](/docs/getting-started) to bootstrap the Orion monorepo.
-- Browse the source at [github.com/natinium/orion](https://github.com/natinium/orion).
+- [Getting Started](/docs/getting-started) — bootstrap the workspace and scaffold an app.
+- [CLI Reference](/docs/cli-reference) — every command, flag, and exit code.
+- [Security](/docs/security) — the static rules, dep audit, and lockfile integrity behind `orion check`.

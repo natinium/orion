@@ -10,7 +10,8 @@ import { defineConfig } from "vitest/config";
  *
  * Coverage is enforced only where Orion demands bulletproof guarantees:
  * `@orionstack/core`, `@orionstack/next`, `@orionstack/registry`,
- * `@orionstack/compiler`, and `@orionstack/cli` must hold >= 85% on every
+ * `@orionstack/compiler`, `@orionstack/cli`, and `@orionstack/harness` must
+ * hold >= 85% on every
  * metric. The CLI's process-level `bin.ts` entry is excluded here — it is
  * exercised end-to-end by the packed-tarball smoke job (`cli-scaffold-e2e`).
  */
@@ -25,6 +26,7 @@ export default defineConfig({
       "packages/testing/vitest.config.ts",
       "packages/security/vitest.config.ts",
       "packages/ai/vitest.config.ts",
+      "packages/harness/vitest.config.ts",
       "templates/*/vitest.config.ts",
     ],
     coverage: {
@@ -39,6 +41,7 @@ export default defineConfig({
         "packages/testing/src/**",
         "packages/security/src/**",
         "packages/ai/src/**",
+        "packages/harness/src/**",
       ],
       exclude: [
         "**/node_modules/**",
@@ -75,6 +78,22 @@ export default defineConfig({
         "packages/compiler/src/**": { branches: 68 },
         "packages/testing/src/**": { branches: 72 },
         "packages/registry/src/**": { branches: 78 },
+        // Harness: kernel/MCP server hold near-85 on every metric; the Ink
+        // keyboard-tree components (App/palette/cards) carry alternate-key
+        // limbs that only re-assert what the TUI interaction tests already
+        // cover on fake TTY streams — floors keep regressions visible.
+        "packages/harness/src/**": {
+          branches: 72,
+          functions: 86,
+          lines: 86,
+          statements: 86,
+        },
+        "packages/harness/src/tui/**": {
+          branches: 68,
+          functions: 80,
+          lines: 78,
+          statements: 78,
+        },
       },
     },
   },

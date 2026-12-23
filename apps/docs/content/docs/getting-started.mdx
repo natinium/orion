@@ -1,37 +1,60 @@
 ---
 title: Getting Started
-description: Bootstrap the Orion workspace and run every verification gate.
+description: Scaffold an Orion app and run every verification gate.
 ---
 
 # Getting Started
 
-Orion is in early development. The `orion` CLI and its `init`, `g`, `ui`, `sync`, and `check`
-commands land with `@orionstack/cli` `v0.1.0`.
-
 ## Requirements
 
 - Node `^22.12.0 || ^24.0.0 || >=26.0.0`
-- pnpm `10.x`
+- pnpm `10.x` (workspace development)
 
-## From source
-
-Clone the monorepo and bootstrap the workspace:
+## Scaffold an app
 
 ```sh
-git clone https://github.com/natinium/orion
-cd orion
-pnpm install
-pnpm build
+# Deterministic defaults (libsql + vercel)
+npx create-orion@latest my-app
+
+# Natural-language prefill — DecisionModelV4 when a key is present,
+# deterministic offline heuristics otherwise
+npx @orionstack/cli@latest init my-saas --prompt "postgres docker app" --yes
 ```
 
-## Verification gates
-
-The workspace enforces the same gates in local development and CI:
+Then:
 
 ```sh
-pnpm lint         # oxlint with type-aware rules
-pnpm format:check # oxfmt formatting check
-pnpm typecheck    # strict TypeScript across packages and apps
-pnpm test         # vitest suites
-pnpm check:deps   # knip: no unused dependencies or dead exports
+cd my-app
+pnpm install
+pnpm dev
+```
+
+## Grow the app
+
+```sh
+orion g feature invoices --fields "title:text,amountCents:integer,status:enum(open|paid)"
+orion ui card spotlight --prompt "apple style warm glass gradient"
+orion ui table shipments --preset admin-bulk-crud --csv --bulk
+orion sync   # regenerate registries, repin .orion/mcp-lock.json, diff schema
+orion eject  # inline the runtime helpers — zero lock-in
+```
+
+## Interactive + agent front-ends
+
+```sh
+orion         # Ink TUI: Plan/Build modes, / commands, question & approval cards
+orion --mini  # readline session for terminals without raw mode
+orion mcp     # stdio MCP server — 6 deterministic tools, stdout is JSON-RPC only
+```
+
+## Verification gates (workspace development)
+
+```sh
+git clone https://github.com/natinium/orion && cd orion
+pnpm install && pnpm build
+pnpm lint && pnpm format:check && pnpm typecheck && pnpm test
+pnpm test:coverage   # >=85% thresholds on all enforced packages
+pnpm test:cli-smoke  # packed-tarball E2E: init -> feature -> ui -> sync -> build -> eject
+pnpm bench:all       # decision eval + latency benchmarks vs committed baselines
+pnpm release:audit   # pack all 9 tarballs, verify, install, run packed binaries
 ```

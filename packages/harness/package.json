@@ -1,8 +1,18 @@
 {
   "name": "@orionstack/harness",
   "version": "0.1.0",
-  "description": "Orion headless kernel, terminal UI, and stdio MCP server.",
+  "description": "Orion harness: headless kernel, pure-JS Ink TUI, mini readline fallback, and the stdio `orion mcp` server.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/harness"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -11,13 +21,32 @@
       "default": "./dist/index.mjs"
     }
   },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@ai-sdk/provider": "4.0.43",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@orionstack/ai": "workspace:*",
+    "@orionstack/compiler": "workspace:*",
+    "@orionstack/core": "workspace:*",
+    "@orionstack/registry": "workspace:*",
+    "@orionstack/security": "workspace:*",
+    "ai": "7.1.15",
+    "ink": "8.0.0",
+    "react": "19.3.1",
+    "zod": "4.6.7"
+  },
   "devDependencies": {
+    "@orionstack/testing": "workspace:*",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

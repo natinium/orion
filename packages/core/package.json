@@ -1,10 +1,17 @@
 {
   "name": "@orionstack/core",
   "version": "0.1.0",
-  "description": "Orion contracts, schemas, and shared types.",
+  "description": "Orion kernel contracts: blueprint schemas, errors, exit codes, agent-context detection, adapter question gates.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/core"
+  },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -13,6 +20,10 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsdown",

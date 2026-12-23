@@ -1,0 +1,39 @@
+---
+title: Security
+description: The orion check gate — static rules, dep audit, MCP lock integrity.
+---
+
+# Security
+
+`orion check` is the whole security story in one command: exit `0` clean, `1` quality failure,
+`4` security violation. Every finding carries a stable `ruleId`, severity, file, line, message,
+and a copy-pasteable fix hint.
+
+## Static rules (AST, ts-morph)
+
+| Rule                                 | Grounding                                                                                                                  |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `orion/no-proxy-authz`               | Auth or session checks inside `src/proxy.ts` / `src/middleware.ts` — the Next.js middleware-bypass class (CVE-2025-29927). |
+| `orion/no-db-outside-dal`            | `@/db` / `drizzle-orm` imports outside `src/db/**`, the auth DAL, or feature `dal.ts` files.                               |
+| `orion/no-raw-mcp-registration`      | Raw `new McpServer` / unguarded tool registration outside the framework path.                                              |
+| `orion/no-distdir-or-server-secrets` | Custom `distDir` in `next.config.*` (GHSA-rq6j-fh97-5944) + secret literals in `'use server'` code.                        |
+| `orion/no-cookie-in-use-cache`       | `cookies()` / `headers()` / auth reads inside `"use cache"` scopes.                                                        |
+| `orion/no-auth-header-passthrough`   | Authorization headers forwarded into outbound `fetch` calls (MCP confused-deputy).                                         |
+| `orion/no-unbounded-retry`           | Unbounded `while (true)` retry loops around `fetch` or AI SDK calls without a bound.                                       |
+
+## Dependency audit
+
+- **Squat blocklist** — `autumn`, `useautumn`, `@useautumn/autumn`, `chapa`, `chapa-node`, `paystack`, `wasp` are rejected outright.
+- **Minimum safe floors** — `next >= 16.5.2` (or `15.5.31` on 15.x), `react >= 19.3.1` / `19.2.3`, `@modelcontextprotocol/sdk >= 1.32.3`. Vulnerable pins fail the gate.
+
+## MCP lockfile integrity
+
+`.orion/mcp-lock.json` pins the SHA-256 of every generated feature's MCP tool descriptors. `orion
+check` (and `orion sync`) re-extract the live descriptors and fail on any drift — a tampered
+tool surface cannot run silently.
+
+## Proven by fixtures
+
+`fixtures/security-negative-app` materializes ten intentionally vulnerable scenarios into temp
+dirs and asserts that `runOrionCheck()` exits `4` with the exact expected `ruleId`s — the
+negative suite runs on every CI pass. The reference template must always yield **0 violations**.

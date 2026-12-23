@@ -1,10 +1,17 @@
 {
   "name": "@orionstack/security",
   "version": "0.1.0",
-  "description": "Orion static security rules, dependency audit, and runtime checks.",
+  "description": "Orion security gate: 7 AST static rules, dependency/CVE audit, MCP lockfile integrity, `runOrionCheck()`.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/security"
+  },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -13,6 +20,10 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsdown",

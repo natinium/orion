@@ -1,10 +1,17 @@
 {
   "name": "@orionstack/ai",
   "version": "0.1.0",
-  "description": "Orion decision layer: DecisionModelV4 resolver, init/ui pruners, safety gate, blueprint planning.",
+  "description": "Orion AI control plane: 3-tier DecisionModelV4 resolver, bounded UI configurator, safety gate, System 2 blueprint planner.",
+  "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/ai"
+  },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -13,6 +20,10 @@
       "types": "./dist/index.d.mts",
       "default": "./dist/index.mjs"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsdown",

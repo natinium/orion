@@ -45,13 +45,18 @@ jobs:
         run: pnpm exec commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}"
 
   build-and-test:
-    name: Build & Test (${{ matrix.os }}, Node ${{ matrix.node }})
+    name: Build & Test (Node ${{ matrix.node }})
     needs: lint-and-format
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest]
         node: [22, 24]
+        # Pre-1.0 scope decision: keep runner spend on the core. Linux-only
+        # (ubuntu × Node 22/24) until the framework matures; macOS/Windows
+        # matrices return once the platform API surface is frozen. The code
+        # base stays portable (portable paths, CRLF normalization in the
+        # compiler/vfs) so re-enabling other OSes is a matrix edit only.
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
