@@ -200,6 +200,9 @@ importers:
       '@orionstack/core':
         specifier: workspace:*
         version: link:../core
+      '@orionstack/harness':
+        specifier: workspace:*
+        version: link:../harness
       '@orionstack/registry':
         specifier: workspace:*
         version: link:../registry

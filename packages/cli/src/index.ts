@@ -29,6 +29,8 @@ export interface RunCliOptions {
   readonly cwd?: string;
   /** Stream contract override (defaults to the real process streams). */
   readonly io?: CliIo;
+  /** Harness launcher override (tests stub these; production lazy-imports). */
+  readonly harness?: HarnessLaunchers;
 }
 
 /** Top-level commands recognized for bin-name routing and unknown-command triage. */
@@ -41,26 +43,30 @@ export const KNOWN_COMMANDS: readonly string[] = [
   "generate",
   "help",
   "init",
+  "mcp",
   "schema",
   "sync",
   "ui",
 ];
 
-/** Interactive bare-invocation banner (stderr — stdout stays data-only). */
-const BANNER = `
-◆  Orion v${ORION_VERSION} — deterministic full-stack TypeScript application platform
+/** Injectable harness launchers (tests pass stubs; production lazy-imports). */
+export interface HarnessLaunchers {
+  /** Starts the Ink TUI (raw-mode interactive terminal). */
+  readonly startTui: (deps: HarnessSessionDeps) => Promise<void>;
+  /** Starts the readline mini session (no raw mode / `--mini`). */
+  readonly startMini: (deps: HarnessSessionDeps) => Promise<void>;
+  /** Starts the stdio MCP server (`orion mcp`). */
+  readonly startMcp: (cwd: string, version: string) => Promise<void>;
+  /** Raw-mode probe deciding TUI vs mini (defaults to the harness check). */
+  readonly supportsRawMode?: () => boolean;
+}
 
-   Quick commands:
-     orion init my-app          scaffold a production-ready app
-     orion g feature <name>     generate a CRUD vertical slice
-     orion ui table|card        generate styled UI surfaces
-     orion sync                 refresh registries + MCP lockfile
-     orion check                security + quality gate (rules, deps, lock, lint, tsc, tests)
-     orion doctor               diagnose environment & project health
-
-   Interactive TUI harness lands in Sprint 4 (@orionstack/harness).
-   Run \`orion --help\` for the full command list.
-`;
+/** Kernel deps the CLI can derive from its own context. */
+export interface HarnessSessionDeps {
+  readonly cwd: string;
+  readonly env: Record<string, string | undefined>;
+  readonly isExternalAgent: boolean;
+}
 
 /** Builds the full commander program (commands registered, nothing run). */
 function buildProgram(options: {
@@ -68,6 +74,7 @@ function buildProgram(options: {
   commandContext: CommandContext;
   exitCode: { current: number };
   externalAgent: boolean;
+  harness?: HarnessLaunchers;
 }): Command {
   const { binName, commandContext, exitCode, externalAgent } = options;
   const program = new Command();
@@ -363,6 +370,20 @@ function buildProgram(options: {
     );
   });
 
+  // ── orion mcp ───────────────────────────────────────────────────────
+  const mcp = withHelp(
+    program
+      .command("mcp")
+      .description(
+        "Run the Orion MCP server over stdio: 6 deterministic tools (search, schema, inspect, compile, sync, check). stdout carries ONLY JSON-RPC frames.",
+      ),
+  );
+  mcp.action(async () => {
+    const launchers = options.harness ?? (await resolveHarness(commandContext.cwd, ORION_VERSION));
+    await launchers.startMcp(commandContext.cwd, ORION_VERSION);
+    exitCode.current = EXIT_CODES.OK;
+  });
+
   // ── orion doctor ────────────────────────────────────────────────────
   const doctor = withHelp(
     program
@@ -399,6 +420,28 @@ function buildProgram(options: {
   });
 
   return program;
+}
+
+/** Lazily resolves the real harness launchers (importable injectable). */
+async function resolveHarness(cwd: string, version: string): Promise<HarnessLaunchers> {
+  const harness = await import("@orionstack/harness");
+  void cwd;
+  void version;
+  return {
+    supportsRawMode: () => harness.supportsRawMode(),
+    startMcp: async (sessionCwd, sessionVersion) => {
+      await harness.startOrionMcpStdio({
+        cwd: sessionCwd,
+        ...(sessionVersion === undefined ? {} : { version: sessionVersion }),
+      });
+    },
+    startMini: async (deps) => {
+      await harness.launchMini(deps);
+    },
+    startTui: async (deps) => {
+      await harness.launchTui({ deps });
+    },
+  };
 }
 
 /** Maps CommanderError codes to Orion exit codes with the stream contract. */
@@ -438,6 +481,9 @@ export async function runCli(
   const ctx = detectAgentContext(io.env, io.isTTY);
 
   let argvList = [...argv];
+  // `orion --mini` forces the readline session; strip it before parsing.
+  const miniRequested = argvList.includes("--mini");
+  argvList = argvList.filter((arg) => arg !== "--mini");
   if (binName === "create-orion") {
     const first = argvList[0];
     if (first === undefined || !KNOWN_COMMANDS.includes(first)) {
@@ -461,6 +507,7 @@ export async function runCli(
     commandContext,
     exitCode,
     externalAgent: ctx.isExternalAgent,
+    harness: options.harness,
   });
 
   const first = argvList[0];
@@ -475,11 +522,21 @@ export async function runCli(
       program.outputHelp();
       return EXIT_CODES.OK;
     }
+    const launchers = options.harness ?? (await resolveHarness(cwd, ORION_VERSION));
+    const sessionDeps: HarnessSessionDeps = {
+      cwd,
+      env: io.env,
+      isExternalAgent: ctx.isExternalAgent,
+    };
+    if (miniRequested) {
+      await launchers.startMini(sessionDeps);
+      return EXIT_CODES.OK;
+    }
     if (!ctx.isInteractive) {
       const error = missingFlags(
         binName === "create-orion"
           ? "create-orion requires a project name."
-          : "No command provided. Non-interactive callers must pass an explicit command.",
+          : "No command provided. Non-interactive callers must pass an explicit command (or run `orion mcp` for agent sessions).",
         {
           agentId: ctx.agentId,
           suggestedCommand: "orion --help",
@@ -488,7 +545,13 @@ export async function runCli(
       );
       return emitFailure(io, { error, interactive: ctx.isInteractive, jsonRequested });
     }
-    io.stderr(BANNER);
+    const probe =
+      launchers.supportsRawMode ?? (await import("@orionstack/harness")).supportsRawMode;
+    if (probe()) {
+      await launchers.startTui(sessionDeps);
+    } else {
+      await launchers.startMini(sessionDeps);
+    }
     return EXIT_CODES.OK;
   }
   if (!KNOWN_COMMANDS.includes(first)) {

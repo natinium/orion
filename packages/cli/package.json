@@ -28,6 +28,7 @@
     "@orionstack/ai": "workspace:*",
     "@orionstack/compiler": "workspace:*",
     "@orionstack/core": "workspace:*",
+    "@orionstack/harness": "workspace:*",
     "@orionstack/registry": "workspace:*",
     "@orionstack/security": "workspace:*",
     "commander": "15.1.0"
