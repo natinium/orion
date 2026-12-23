@@ -24,7 +24,7 @@ Scaffold production-ready Next.js apps, generate schema-driven vertical slices, 
 
 Most AI-native frameworks make the model guess. Orion inverts that: a **closed registry** of capabilities (CRUD features, UI surfaces, presets) with exact JSON Schema input contracts, a **deterministic compiler** that turns validated blueprints into code, and an AI layer that can _accelerate_ — but never bypass — the schema gate.
 
-- **Deterministic by construction.** Same inputs, same bytes: scaffold → feature → sync produces identical trees across Linux, Windows, and macOS (proven byte-for-byte by CI).
+- **Deterministic by construction.** Same inputs, same bytes: scaffold → feature → sync produces identical trees, run over run — pinned toolchain, byte-identical lockfiles, verified in CI on every push.
 - **AI is a controlled accelerant.** `DecisionModelV4` resolves through 3 tiers (native providers → adapter models → offline heuristics). No keys? Everything still works, deterministically.
 - **Security is a gate, not a review.** Seven AST static rules grounded in real CVEs, a dependency squat-blocklist, and MCP lockfile integrity — one command: `orion check`.
 - **Agents are first-class.** `orion mcp` exposes six tools over stdio; `AGENTS.md` discovery adapts output for 19 harnesses; external agents never trigger System 2 planning.
