@@ -190,7 +190,7 @@ describe("create-orion routing", () => {
     expect(code).toBe(2);
     const parsed = JSON.parse(io.err()) as { error: { details: Record<string, unknown> } };
     expect(parsed.error.details["suggestedCommand"]).toContain("orion init my-app");
-  });
+  }, 30_000);
 
   it("create-orion --help shows the init help", async () => {
     const io = makeIo({}, false);

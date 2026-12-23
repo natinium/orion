@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Orion static security rules, dependency audit, and runtime checks.",
   "license": "MIT",
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -14,10 +17,17 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@orionstack/compiler": "workspace:*",
+    "@orionstack/core": "workspace:*",
+    "@orionstack/next": "workspace:*",
+    "@orionstack/testing": "workspace:*",
+    "ts-morph": "29.0.1"
+  },
   "devDependencies": {
+    "@types/node": "24.19.5",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

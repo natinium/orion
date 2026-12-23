@@ -271,6 +271,24 @@ function main() {
     "mcp-lock.json must pin invoices tools",
   );
 
+  // ── 8.5. orion check on the scaffolded app (0 security violations) ──
+  step("8.5. orion check (static rules + dep audit + MCP lock on the fresh app)");
+  const check = run(
+    "orion check",
+    process.execPath,
+    [bin, "check", appDir, "--skip-lint", "--skip-typecheck", "--skip-tests", "--json"],
+    { cwd: workspaceRoot },
+  );
+  must(check.ok, "orion check failed on the scaffolded app", check.stderr.slice(-4000));
+  const checkEnvelope = JSON.parse(check.stdout);
+  must(checkEnvelope.ok === true, "check envelope must be ok:true", check.stdout.slice(0, 500));
+  const failedStages = checkEnvelope.data.stages.filter((entry) => entry.status === "fail");
+  must(
+    failedStages.length === 0,
+    "check must report zero failing stages",
+    JSON.stringify(failedStages),
+  );
+
   // ── 9. The scaffolded app must build and pass its own tests ─────────
   step("9. pnpm typecheck && pnpm build && pnpm test (scaffolded app)");
   must(

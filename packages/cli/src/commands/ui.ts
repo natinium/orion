@@ -1,5 +1,6 @@
 import { EXIT_CODES, OrionError } from "@orionstack/core";
 import { OrionUiCardBlueprintSchema, OrionUiTableBlueprintSchema } from "@orionstack/core";
+import type { OrionUiCardBlueprint, OrionUiTableBlueprint } from "@orionstack/core";
 import { compileUiCard, compileUiTable, formatPathsWithOxfmt } from "@orionstack/compiler";
 import { isJsonRequested, missingFlags } from "../command-context";
 import type { CommandContext, GuardrailFlags } from "../command-context";
@@ -23,6 +24,8 @@ export interface UiCommandOptions extends GuardrailFlags {
   readonly mediaAspect?: string;
   readonly noPagination?: boolean;
   readonly preset?: string;
+  /** Natural-language configuration (AI when keyed, offline otherwise). */
+  readonly prompt?: string;
   readonly radius?: string;
   readonly rowActions?: string;
 }
@@ -168,6 +171,51 @@ export async function runUi(
   }
   const componentName = uiName(name, surface);
 
+  // --prompt path: bounded 2-stage AI configuration (offline heuristic for
+  // external agents / keyless runs). The AI result is already Zod-parsed.
+  let promptBlueprint: OrionUiCardBlueprint | OrionUiTableBlueprint | undefined;
+  let promptMode: "decision-model" | "offline-heuristic" | undefined;
+  let promptArchetype: string | undefined;
+  if (options.prompt !== undefined && options.prompt.trim() !== "") {
+    const { configureUiComponent, resolveDecisionModel } = await import("@orionstack/ai");
+    const resolution = (
+      command.ctx.isExternalAgent
+        ? { source: "none", tier: "offline" }
+        : await resolveDecisionModel()
+    ) as import("@orionstack/ai").DecisionModelResolution;
+    const configured = await configureUiComponent({
+      flags: {
+        ...(options.actions === undefined
+          ? {}
+          : { actions: csvList(options.actions, CARD_ACTIONS, "actions") }),
+        ...(options.font === undefined ? {} : { font: options.font }),
+        ...(options.gradient === undefined ? {} : { gradient: options.gradient }),
+        ...(options.mediaAspect === undefined ? {} : { mediaAspect: options.mediaAspect }),
+        ...(options.preset === undefined ? {} : { preset: options.preset }),
+        ...(options.radius === undefined ? {} : { radius: options.radius }),
+        ...(options.csv === undefined ? {} : { csvExport: options.csv }),
+        ...(options.bulk === undefined ? {} : { bulkActions: options.bulk }),
+        ...(options.columns === undefined ? {} : { columns: parseColumns(options.columns) }),
+        ...(options.rowActions === undefined
+          ? {}
+          : { rowActions: csvList(options.rowActions, ROW_ACTIONS, "row-actions") }),
+        ...(options.noPagination === undefined
+          ? {}
+          : { serverPagination: options.noPagination !== true }),
+      },
+      name: componentName,
+      prompt: options.prompt,
+      ...(resolution.tier === "offline" ? {} : { resolution }),
+      surface: surface === "card" ? "card" : "table",
+    });
+    promptBlueprint = configured.blueprint;
+    promptMode = configured.mode;
+    promptArchetype = configured.archetype;
+    io.stderr(
+      `◆ --prompt resolved (${configured.mode}): archetype=${configured.archetype} overrides=${configured.overridesApplied}\n`,
+    );
+  }
+
   const guardrailOptions = {
     diff: options.diff,
     dryRun: options.dryRun,
@@ -182,7 +230,20 @@ export async function runUi(
 
   let result;
   let commandLabel: string;
-  if (surface === "table") {
+  if (promptBlueprint !== undefined) {
+    // Blueprint already validated by @orionstack/ai's Zod gate.
+    commandLabel = `ui ${surface}`;
+    result =
+      surface === "card"
+        ? await compileUiCard({
+            ...guardrailOptions,
+            blueprint: promptBlueprint as OrionUiCardBlueprint,
+          })
+        : await compileUiTable({
+            ...guardrailOptions,
+            blueprint: promptBlueprint as OrionUiTableBlueprint,
+          });
+  } else if (surface === "table") {
     const preset = enumOption(options.preset, "vercel-mono", TABLE_PRESETS, "preset", "table");
     const columns = parseColumns(options.columns);
     if (columns.length === 0) {
@@ -263,6 +324,9 @@ export async function runUi(
       written: result.flush.written,
     },
     name: componentName,
+    ...(promptMode === undefined
+      ? {}
+      : { prompt: { archetype: promptArchetype, mode: promptMode } }),
     surface,
     tokens: result.tokens,
   };

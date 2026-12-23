@@ -33,6 +33,7 @@ export interface RunCliOptions {
 
 /** Top-level commands recognized for bin-name routing and unknown-command triage. */
 export const KNOWN_COMMANDS: readonly string[] = [
+  "check",
   "cli",
   "doctor",
   "eject",
@@ -54,6 +55,7 @@ const BANNER = `
      orion g feature <name>     generate a CRUD vertical slice
      orion ui table|card        generate styled UI surfaces
      orion sync                 refresh registries + MCP lockfile
+     orion check                security + quality gate (rules, deps, lock, lint, tsc, tests)
      orion doctor               diagnose environment & project health
 
    Interactive TUI harness lands in Sprint 4 (@orionstack/harness).
@@ -114,6 +116,10 @@ function buildProgram(options: {
         "--preset <code>",
         "Base62 preset code (decodes db, deploy, style, theme, font, radius)",
       )
+      .option(
+        "--prompt <text>",
+        "Natural-language prefill (DecisionModelV4 when keyed, deterministic offline otherwise)",
+      )
       .option("--yes", "Accept defaults without interactive prompts", false)
       .option("--no-install", "Skip `pnpm install` after scaffolding"),
   );
@@ -130,6 +136,7 @@ function buildProgram(options: {
         noInstall: opts["install"] === false,
         overwrite: opts["overwrite"] === true,
         preset: opts["preset"] as string | undefined,
+        prompt: opts["prompt"] as string | undefined,
         yes: opts["yes"] === true,
       },
       commandContext,
@@ -194,7 +201,11 @@ function buildProgram(options: {
       .option("--csv", "Add CSV export", false)
       .option("--bulk", "Add bulk row selection", false)
       .option("--row-actions <actions>", "Comma-separated row actions: view, edit, delete")
-      .option("--no-pagination", "Disable server pagination"),
+      .option("--no-pagination", "Disable server pagination")
+      .option(
+        "--prompt <text>",
+        "Natural-language configuration (archetype search + bounded decide, offline fallback)",
+      ),
   );
   uiTable.action(async (name: string, opts: Record<string, unknown>) => {
     const mod = await import("./commands/ui.js");
@@ -211,6 +222,7 @@ function buildProgram(options: {
         noPagination: opts["pagination"] === false,
         overwrite: opts["overwrite"] === true,
         preset: opts["preset"] as string | undefined,
+        prompt: opts["prompt"] as string | undefined,
         rowActions: opts["rowActions"] as string | undefined,
       },
       commandContext,
@@ -227,7 +239,11 @@ function buildProgram(options: {
       .option("--font <font>", "Font pairing: geist | inter-tight | mono")
       .option("--radius <radius>", "Corner radius token: md | lg | xl | 2xl")
       .option("--media-aspect <aspect>", "Media aspect: none | 16:9 | 4:3 | 1:1")
-      .option("--actions <actions>", "Comma-separated actions: bookmark, share, read-more, edit"),
+      .option("--actions <actions>", "Comma-separated actions: bookmark, share, read-more, edit")
+      .option(
+        "--prompt <text>",
+        "Natural-language configuration (archetype search + bounded decide, offline fallback)",
+      ),
   );
   uiCard.action(async (name: string, opts: Record<string, unknown>) => {
     const mod = await import("./commands/ui.js");
@@ -244,6 +260,7 @@ function buildProgram(options: {
         mediaAspect: opts["mediaAspect"] as string | undefined,
         overwrite: opts["overwrite"] === true,
         preset: opts["preset"] as string | undefined,
+        prompt: opts["prompt"] as string | undefined,
         radius: opts["radius"] as string | undefined,
       },
       commandContext,
@@ -312,6 +329,36 @@ function buildProgram(options: {
     exitCode.current = await mod.runSchema(
       String(id),
       { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+
+  // ── orion check [path] ──────────────────────────────────────────────
+  const check = withHelp(
+    program
+      .command("check [path]")
+      .description(
+        "Security + quality gate: 7 static rules, dep audit, MCP lock integrity, then oxlint/oxfmt/tsc/vitest.",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false)
+      .option("--skip-lint", "Skip oxlint + oxfmt stages", false)
+      .option("--skip-typecheck", "Skip the tsc stage", false)
+      .option("--skip-tests", "Skip the vitest stage", false)
+      .option("--e2e", "Also run the playwright stage", false)
+      .option("--quiet", "Suppress human diagnostics on stderr", false),
+  );
+  check.action(async (path: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/check.js");
+    exitCode.current = await mod.runCheck(
+      path === undefined ? undefined : String(path),
+      {
+        e2e: opts["e2e"] === true,
+        json: opts["json"] === true,
+        quiet: opts["quiet"] === true,
+        skipLint: opts["skipLint"] === true,
+        skipTests: opts["skipTests"] === true,
+        skipTypecheck: opts["skipTypecheck"] === true,
+      },
       commandContext,
     );
   });

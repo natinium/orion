@@ -40,6 +40,8 @@ export interface InitCommandOptions extends GuardrailFlags {
   readonly name?: string;
   readonly noInstall?: boolean;
   readonly preset?: string;
+  /** Natural-language prefill (DecisionModelV4 when keyed, else offline). */
+  readonly prompt?: string;
   readonly yes?: boolean;
 }
 
@@ -143,6 +145,33 @@ export async function runInit(
   const { ctx, io, prompts } = command;
   const interactive = ctx.isInteractive;
   const getPrompts = async (): Promise<InteractivePrompts> => deps.prompts ?? prompts.get();
+
+  // --prompt prefill: external agents get the deterministic offline
+  // heuristic (no model wake-up); humans get the resolved DecisionModelV4
+  // when a key exists. Explicit flags ALWAYS win (pruner enforces this).
+  if (options.prompt !== undefined && options.prompt.trim() !== "") {
+    const { pruneInitQuestions, resolveDecisionModel } = await import("@orionstack/ai");
+    const resolution = (
+      ctx.isExternalAgent ? { source: "none", tier: "offline" } : await resolveDecisionModel()
+    ) as import("@orionstack/ai").DecisionModelResolution;
+    const pruned = await pruneInitQuestions({
+      flags: { db: options.db, deploy: options.deploy, name: options.name },
+      prompt: options.prompt,
+      ...(resolution.tier === "offline" ? {} : { resolution }),
+    });
+    io.stderr(
+      `◆ --prompt resolved (${pruned.mode}): db=${pruned.db ?? "prompt-unspecified"} deploy=${pruned.deploy ?? "prompt-unspecified"} name=${pruned.suggestedName ?? "unspecified"}\n`,
+    );
+    if (options.db === undefined && pruned.db !== undefined) {
+      options = { ...options, db: pruned.db };
+    }
+    if (options.deploy === undefined && pruned.deploy !== undefined) {
+      options = { ...options, deploy: pruned.deploy };
+    }
+    if (options.name === undefined && pruned.suggestedName !== undefined) {
+      options = { ...options, name: pruned.suggestedName };
+    }
+  }
 
   const { db, deploy, presetSelection } = resolveDbDeploy(options);
   let name = options.name;
