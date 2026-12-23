@@ -88,7 +88,9 @@ describe("slash commands", () => {
     const kernel = new HarnessKernel({ cwd: tempRoot });
     await kernel.submit("/exit");
     expect(kernel.isDone()).toBe(true);
-    expect(ofKind(kernel.events, "assistant_message").at(-1)?.text).toContain("session closed");
+    // The goodbye moved to the launchers (EXIT_GOODBYE, printed after
+    // unmount) — the kernel transcript stays free of it.
+    expect(ofKind(kernel.events, "assistant_message")).toHaveLength(0);
 
     const fresh = new HarnessKernel({ cwd: tempRoot });
     await fresh.submit("/new");
@@ -148,6 +150,26 @@ describe("init flow", () => {
     expect(answers).toContain("init.db");
     expect(answers).toContain("init.deploy");
     expect(existsSync(join(tempRoot, "questioned-app"))).toBe(true);
+  });
+
+  it("gates init behind approval in BUILD mode (Task 08 D2.2) and writes nothing on decline", async () => {
+    const kernel = new HarnessKernel({ cwd: tempRoot, askApproval: async () => false });
+    await kernel.submit("create a postgres docker app named declined-init");
+    const approval = ofKind(kernel.events, "approval_requested").at(-1);
+    expect(approval?.action).toBe("compileInit");
+    // The approval reason shows the exact target path and command.
+    expect(approval?.reason).toContain("declined-init");
+    expect(approval?.reason).toContain("--db postgres");
+    expect(approval?.reason).toContain("--deploy docker");
+    expect(existsSync(join(tempRoot, "declined-init"))).toBe(false);
+    const finished = ofKind(kernel.events, "tool_finished").at(-1);
+    expect(finished?.summary).toBe("declined by operator");
+  });
+
+  it("scaffolds after an explicit init approval", async () => {
+    const kernel = new HarnessKernel({ cwd: tempRoot, askApproval: async () => true });
+    await kernel.submit("create a libsql vercel app named approved-init");
+    expect(existsSync(join(tempRoot, "approved-init", "orion.json"))).toBe(true);
   });
 });
 

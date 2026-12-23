@@ -1,6 +1,7 @@
 import { Box, Text, render, useApp, useInput } from "ink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  EXIT_GOODBYE,
   HarnessKernel,
   ORION_VERSION,
   type KernelApproval,
@@ -26,6 +27,9 @@ const ORION_BANNER: readonly string[] = [
   "| |_| |/ __|  _ <| |_| | |\\  |",
   " \\___/|____/_| \\_\\\\___/|_| \\_|",
 ];
+
+/** Tip shown under the banner when no live AI tier is available. */
+const OFFLINE_TIP = "Set OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_BASE_URL for live AI routing";
 
 /** One transcript line. */
 export interface TranscriptEntry {
@@ -105,16 +109,19 @@ function Spinner({
 export interface OrionAppProps {
   /** Kernel injectables (models, cwd, external-agent flag). */
   readonly deps: Omit<KernelDeps, "askApproval" | "askQuestion" | "onEvent">;
+  /** Active AI tier from the 3-tier resolver (banner status; absent = offline). */
+  readonly aiTier?: string;
   /** Called when the session should end (— /exit or Ctrl+C). */
   readonly onExit?: () => void;
 }
 
 /** Full-screen (inline) Orion TUI application. */
-export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
+export function OrionApp({ deps, aiTier, onExit }: OrionAppProps): React.ReactElement {
   const { exit } = useApp();
   const [messages, setMessages] = useState<TranscriptEntry[]>([]);
   const [mode, setMode] = useState<KernelMode>("BUILD");
   const [busy, setBusy] = useState(0);
+  const [busyTool, setBusyTool] = useState<string | undefined>(undefined);
   const [pendingQuestion, setPendingQuestion] = useState<{
     question: KernelQuestion;
     resolve: (value: string) => void;
@@ -163,10 +170,14 @@ export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
         if (event.type === "tool_started") {
           busyRef.current += 1;
           setBusy(busyRef.current);
+          setBusyTool(event.tool);
         }
         if (event.type === "tool_finished") {
           busyRef.current = Math.max(busyRef.current - 1, 0);
           setBusy(busyRef.current);
+          if (busyRef.current === 0) {
+            setBusyTool(undefined);
+          }
         }
         pushEntry(eventToEntry(event, (idRef.current += 1)));
       },
@@ -174,15 +185,39 @@ export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
   }
   const kernel = kernelRef.current;
 
+  // Closing paints one last frame WITHOUT the prompt row, then unmounts.
+  // This is the Windows PowerShell fix (Task 08 D2.4): the exit banner is
+  // printed by the launcher AFTER unmount, so no `[BUILD] ❯ █` frame can
+  // ever survive underneath it.
+  const [closing, setClosing] = useState(false);
   const finishSession = useCallback(() => {
+    setClosing(true);
+  }, []);
+  useEffect(() => {
+    if (!closing) {
+      return undefined;
+    }
     onExit?.();
     exit();
-  }, [exit, onExit]);
+    return undefined;
+  }, [closing, exit, onExit]);
 
   useInput(
     (value, key) => {
       if (key.ctrl && value === "c") {
         finishSession();
+        return;
+      }
+      const currentInput = inputRef.current;
+      if (key.tab && currentInput.startsWith("/")) {
+        // With the palette open Tab autocompletes the highlighted command;
+        // only with the palette closed does Tab toggle Plan/Build.
+        const items = filterSlashCommands(currentInput);
+        const highlighted =
+          items[Math.min(paletteIndexRef.current, Math.max(items.length - 1, 0))]?.command;
+        if (highlighted !== undefined) {
+          updateInput(highlighted);
+        }
         return;
       }
       if (key.tab) {
@@ -191,7 +226,6 @@ export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
         setMode(next);
         return;
       }
-      const currentInput = inputRef.current;
       const paletteOpen = currentInput.startsWith("/");
       if (paletteOpen && (key.upArrow || key.downArrow)) {
         updatePaletteIndex(
@@ -234,11 +268,11 @@ export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
         updatePaletteIndex(0);
       }
     },
-    { isActive: pendingQuestion === null && pendingApproval === null },
+    { isActive: pendingQuestion === null && pendingApproval === null && !closing },
   );
 
   const paletteVisible =
-    input.startsWith("/") && pendingQuestion === null && pendingApproval === null;
+    input.startsWith("/") && pendingQuestion === null && pendingApproval === null && !closing;
 
   return (
     <Box flexDirection="column" height="100%">
@@ -254,6 +288,13 @@ export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
             <Text bold>Orion v{ORION_VERSION}</Text>
             <Text dimColor>deterministic full-stack TypeScript, in your terminal</Text>
             <Text> </Text>
+            <Text color={aiTier === undefined || aiTier === "offline" ? "yellow" : "green"}>
+              tier {aiTier ?? "offline"}
+            </Text>
+            {aiTier === undefined || aiTier === "offline" ? (
+              <Text dimColor>{OFFLINE_TIP}</Text>
+            ) : null}
+            <Text> </Text>
             <Text dimColor>Tab Plan/Build · / commands · /exit quits</Text>
           </Box>
         </Box>
@@ -267,37 +308,42 @@ export function OrionApp({ deps, onExit }: OrionAppProps): React.ReactElement {
         </Box>
       )}
 
-      <Box flexDirection="column">
-        <Spinner active={busy > 0 && pendingQuestion === null && pendingApproval === null} />
-        {pendingApproval !== null ? (
-          <ApprovalCard
-            approval={pendingApproval.approval}
-            onAnswer={(yes) => {
-              const resolve = pendingApproval.resolve;
-              setPendingApproval(null);
-              resolve(yes);
-            }}
+      {!closing ? (
+        <Box flexDirection="column">
+          <Spinner
+            active={busy > 0 && pendingQuestion === null && pendingApproval === null}
+            label={busyTool === undefined ? undefined : `${busyTool} — compiling…`}
           />
-        ) : null}
-        {pendingQuestion !== null ? (
-          <QuestionCard
-            question={pendingQuestion.question}
-            onAnswer={(answer) => {
-              const resolve = pendingQuestion.resolve;
-              setPendingQuestion(null);
-              resolve(answer);
-            }}
-          />
-        ) : null}
-        {paletteVisible ? <SlashPalette query={input} activeIndex={paletteIndex} /> : null}
-        <Box>
-          <Text color={mode === "PLAN" ? "yellow" : "green"}>[{mode}]</Text>
-          <Text> </Text>
-          <Text bold>❯</Text>
-          <Text> {input}</Text>
-          {pendingQuestion === null && pendingApproval === null ? <Text dimColor>█</Text> : null}
+          {pendingApproval !== null ? (
+            <ApprovalCard
+              approval={pendingApproval.approval}
+              onAnswer={(yes) => {
+                const resolve = pendingApproval.resolve;
+                setPendingApproval(null);
+                resolve(yes);
+              }}
+            />
+          ) : null}
+          {pendingQuestion !== null ? (
+            <QuestionCard
+              question={pendingQuestion.question}
+              onAnswer={(answer) => {
+                const resolve = pendingQuestion.resolve;
+                setPendingQuestion(null);
+                resolve(answer);
+              }}
+            />
+          ) : null}
+          {paletteVisible ? <SlashPalette query={input} activeIndex={paletteIndex} /> : null}
+          <Box>
+            <Text color={mode === "PLAN" ? "yellow" : "green"}>[{mode}]</Text>
+            <Text> </Text>
+            <Text bold>❯</Text>
+            <Text> {input}</Text>
+            {pendingQuestion === null && pendingApproval === null ? <Text dimColor>█</Text> : null}
+          </Box>
         </Box>
-      </Box>
+      ) : null}
     </Box>
   );
 }
@@ -341,12 +387,31 @@ export interface TuiLaunchOptions {
   readonly deps: Omit<KernelDeps, "askApproval" | "askQuestion" | "onEvent">;
 }
 
+/** Resolves the active AI tier for the banner (never throws — offline fallback). */
+async function resolveBannerTier(
+  deps: Omit<KernelDeps, "askApproval" | "askQuestion" | "onEvent">,
+): Promise<string> {
+  try {
+    const { resolveDecisionModel } = await import("@orionstack/ai");
+    const resolution = await resolveDecisionModel({
+      ...(deps.decisionModel === undefined ? {} : { explicitModel: deps.decisionModel }),
+      ...(deps.env === undefined ? {} : { env: deps.env }),
+    });
+    return resolution.tier;
+  } catch {
+    return "offline";
+  }
+}
+
 /**
  * Renders the Ink TUI against the real stdout/stdin and resolves on exit
- * with a clean exit code of 0 (— /exit or Ctrl+C).
+ * with a clean exit code of 0 (— /exit or Ctrl+C). The goodbye line prints
+ * AFTER the frame unmounts so it is always the last thing on screen.
  */
 export async function launchTui(options: TuiLaunchOptions): Promise<void> {
-  const instance = render(<OrionApp deps={options.deps} />);
+  const aiTier = await resolveBannerTier(options.deps);
+  const instance = render(<OrionApp aiTier={aiTier} deps={options.deps} />);
   await instance.waitUntilExit();
+  process.stdout.write(`${EXIT_GOODBYE}\n`);
   process.exitCode = 0;
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrionManifestSchema } from "@orionstack/core";
@@ -88,6 +88,84 @@ describe("compileInit", () => {
     expect(configSource).toContain('name: "Acme Web"');
     expect(configSource).toContain('db: "libsql"');
     expect(configSource).toContain('deploy: "vercel"');
+  });
+
+  it("ships AGENTS.md + CLAUDE.md + llms.txt + .mcp.json and drops .gitkeep (Task 08 D3.1)", async () => {
+    const agentRoot = mkdtempSync(join(tmpdir(), "orion-init-agents-"));
+    try {
+      const result = await compileInit({
+        projectRoot: agentRoot,
+        projectName: "agent-docs-app",
+        preset: {
+          db: "libsql",
+          deploy: "vercel",
+          font: "geist",
+          radius: "md",
+          style: "nova",
+          theme: "neutral",
+        },
+      });
+      expect(result.flush.written).toContain("AGENTS.md");
+      expect(result.flush.written).toContain("CLAUDE.md");
+      expect(existsSync(join(agentRoot, "AGENTS.md"))).toBe(true);
+      expect(existsSync(join(agentRoot, "CLAUDE.md"))).toBe(true);
+      expect(existsSync(join(agentRoot, "public", "llms.txt"))).toBe(true);
+      expect(existsSync(join(agentRoot, ".mcp.json"))).toBe(true);
+      expect(result.flush.written).not.toContain(".gitkeep");
+    } finally {
+      rmSync(agentRoot, { force: true, recursive: true });
+    }
+  });
+
+  it("detects an ancestor pnpm workspace and writes an isolated child workspace file (Task 08 D3.2)", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "orion-ws-parent-"));
+    const child = join(parent, "apps", "inside-ws");
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(parent, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
+    try {
+      const result = await compileInit({
+        projectRoot: child,
+        projectName: "inside-ws",
+        preset: {
+          db: "libsql",
+          deploy: "vercel",
+          font: "geist",
+          radius: "md",
+          style: "nova",
+          theme: "neutral",
+        },
+      });
+      expect(result.parentWorkspace).toBe(parent);
+      const workspaceFile = readFileSync(join(child, "pnpm-workspace.yaml"), "utf8");
+      expect(workspaceFile).toContain("packages: []");
+      // Isolation never trades away the agent docs.
+      expect(existsSync(join(child, "AGENTS.md"))).toBe(true);
+      expect(existsSync(join(child, "CLAUDE.md"))).toBe(true);
+    } finally {
+      rmSync(parent, { force: true, recursive: true });
+    }
+  });
+
+  it("writes NO workspace file when no ancestor workspace exists", async () => {
+    const plain = mkdtempSync(join(tmpdir(), "orion-init-plain-"));
+    try {
+      const result = await compileInit({
+        projectRoot: plain,
+        projectName: "plain-app",
+        preset: {
+          db: "libsql",
+          deploy: "vercel",
+          font: "geist",
+          radius: "md",
+          style: "nova",
+          theme: "neutral",
+        },
+      });
+      expect(result.parentWorkspace).toBeUndefined();
+      expect(existsSync(join(plain, "pnpm-workspace.yaml"))).toBe(false);
+    } finally {
+      rmSync(plain, { force: true, recursive: true });
+    }
   });
 
   it("produces an orion.config.ts that loads cleanly via loadOrionConfig", async () => {

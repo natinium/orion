@@ -19,9 +19,30 @@ import { env } from "@/env";
  *   through the same session store — cookies are still never accepted there
  *   (see `withOrionMcpAuth`).
  */
+/**
+ * `next build` prerenders the static shell with NODE_ENV=production and
+ * NEXT_PHASE=phase-production-build, before any real env file is in play.
+ * Better Auth refuses its well-known default secret in production — which
+ * is correct — but that refusal spammed `next build` stderr (6×
+ * `[BetterAuthError]: You are using the default secret…`, Task 08 D3.3).
+ *
+ * Resolution matrix (secret passed to `betterAuth`):
+ * - BETTER_AUTH_SECRET set (any env)      → the real secret
+ * - dev/test or the BUILD phase           → the validated env default
+ *   (`orion-local-development-secret-00001` — NOT a value Better Auth
+ *   rejects; `orion init` writes a fresh random secret into .env anyway)
+ * - production RUNTIME without the env var → NO secret passed: Better Auth
+ *   then fails loudly at boot instead of silently running on a fallback.
+ */
+const IS_PRODUCTION_RUNTIME =
+  env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build";
+const HAS_CONFIGURED_SECRET =
+  process.env.BETTER_AUTH_SECRET !== undefined && process.env.BETTER_AUTH_SECRET.trim() !== "";
+
 export const auth = betterAuth({
   baseURL: env.NEXT_PUBLIC_APP_URL,
   trustedOrigins: [env.NEXT_PUBLIC_APP_URL],
+  ...(IS_PRODUCTION_RUNTIME && !HAS_CONFIGURED_SECRET ? {} : { secret: env.BETTER_AUTH_SECRET }),
   database: drizzleAdapter(db, { provider: "sqlite", schema: dbSchema }),
   emailAndPassword: { enabled: true },
   rateLimit: {

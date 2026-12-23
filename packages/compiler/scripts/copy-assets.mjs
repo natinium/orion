@@ -9,8 +9,9 @@
  *
  * `resolveTemplateRoot()` / `resolveOrionNextSrc()` already probe these
  * candidate paths; this script guarantees they exist after `pnpm build`.
- * Excluded directories/files mirror `TEMPLATE_COPY_EXCLUDES` plus the
- * git-sensitive agent docs the init compiler skips by default.
+ * Agent docs (`AGENTS.md`, `CLAUDE.md`) ship in the published template
+ * (Task 08 D3.1 — every `orion init` project gets them) and `.gitkeep`
+ * files are dropped from the copy.
  */
 
 import {
@@ -41,7 +42,7 @@ const EXCLUDED_DIRS = new Set([
   "playwright-report",
   "test-results",
 ]);
-const EXCLUDED_FILES = new Set(["AGENTS.md", "CLAUDE.md"]);
+const EXCLUDED_FILES = new Set([".gitkeep"]);
 
 /** Recursively copies `from` → `to` skipping excluded names and symlinks. */
 function copyTree(from, to) {

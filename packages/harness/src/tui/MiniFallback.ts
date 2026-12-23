@@ -1,4 +1,4 @@
-import { HarnessKernel, ORION_VERSION } from "../kernel";
+import { EXIT_GOODBYE, HarnessKernel, ORION_VERSION } from "../kernel";
 import type { KernelDeps, KernelEvent } from "../kernel";
 
 /**
@@ -149,6 +149,9 @@ async function runLoopWithReadline(
   } finally {
     kernel.unsubscribe(onEvent);
     rl.close();
+    // Same contract as the Ink TUI: the goodbye is the LAST line written,
+    // after every transcript event has drained (no prompt row under it).
+    output.write(`${EXIT_GOODBYE}\n`);
   }
 }
 

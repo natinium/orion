@@ -9,7 +9,7 @@ import { eventToEntry } from "../tui/App";
 import { HarnessKernel, type KernelEvent } from "../kernel";
 import { PassThrough } from "node:stream";
 import { compileInit } from "@orionstack/compiler";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -139,6 +139,35 @@ describe("Ink TUI", () => {
     await instance.waitUntilExit();
   });
 
+  it("shows the active AI tier + offline tip on the startup banner (Task 08 D2.1)", async () => {
+    const stdin = createTestStdin();
+    const stdout = createTestStdout();
+    const instance = await renderApp(
+      <OrionAppHost aiTier="offline" deps={{ cwd: tempRoot }} />,
+      stdin,
+      stdout.stream,
+    );
+    await waitForText(stdout.text, "Orion v");
+    expect(stdout.text()).toContain("tier offline");
+    expect(stdout.text()).toContain("Set OPENAI_API_KEY, ANTHROPIC_API_KEY, or OLLAMA_BASE_URL");
+    instance.unmount();
+    await instance.waitUntilExit();
+  });
+
+  it("shows a live tier without the offline tip", async () => {
+    const stdin = createTestStdin();
+    const stdout = createTestStdout();
+    const instance = await renderApp(
+      <OrionAppHost aiTier="native" deps={{ cwd: tempRoot }} />,
+      stdin,
+      stdout.stream,
+    );
+    await waitForText(stdout.text, "tier native");
+    expect(stdout.text()).not.toContain("Set OPENAI_API_KEY");
+    instance.unmount();
+    await instance.waitUntilExit();
+  });
+
   it("routes typed input through the kernel (/help lists commands)", async () => {
     const stdin = createTestStdin();
     const stdout = createTestStdout();
@@ -222,6 +251,54 @@ describe("Ink TUI", () => {
     await instance.waitUntilExit();
   });
 
+  it("gates BUILD-mode init behind an ApprovalCard and writes nothing on decline (Task 08 D2.2)", async () => {
+    const stdin = createTestStdin();
+    const stdout = createTestStdout();
+    const instance = await renderApp(
+      <OrionAppHost deps={{ cwd: tempRoot }} />,
+      stdin,
+      stdout.stream,
+    );
+    await waitForText(stdout.text, "❯");
+    await typeLine(stdin, "create an app named gate-init");
+    await waitForText(stdout.text, "? Project name");
+    await typeLine(stdin, "gate-init");
+    await waitForText(stdout.text, "? Database engine?");
+    await pressKey(stdin, "\r");
+    await waitForText(stdout.text, "? Deploy target?");
+    await pressKey(stdin, "\r");
+    await waitForText(stdout.text, "compileInit");
+    expect(stdout.text()).toContain("Allow?");
+    // The card shows the exact target path and command.
+    expect(stdout.text()).toContain("--db libsql");
+    expect(stdout.text()).toContain("gate-init");
+    await pressKey(stdin, "n");
+    await waitForText(stdout.text, "nothing was written");
+    expect(existsSync(join(tempRoot, "gate-init"))).toBe(false);
+    instance.unmount();
+    await instance.waitUntilExit();
+  }, 30_000);
+
+  it("autocompletes the highlighted palette command on Tab (Task 08 D2.3)", async () => {
+    const stdin = createTestStdin();
+    const stdout = createTestStdout();
+    const instance = await renderApp(
+      <OrionAppHost deps={{ cwd: tempRoot }} />,
+      stdin,
+      stdout.stream,
+    );
+    await waitForText(stdout.text, "❯");
+    await pressKey(stdin, "/");
+    await waitForText(stdout.text, "/init");
+    await pressKey(stdin, "p");
+    await pressKey(stdin, "l");
+    await waitForText(stdout.text, "❯ /pl");
+    await pressKey(stdin, "\t");
+    await waitForText(stdout.text, "❯ /plan");
+    instance.unmount();
+    await instance.waitUntilExit();
+  }, 30_000);
+
   it("exits cleanly on Ctrl+C", async () => {
     const stdin = createTestStdin();
     const stdout = createTestStdout();
@@ -236,6 +313,25 @@ describe("Ink TUI", () => {
     await instance.waitUntilExit();
     expect(exited).toBe(true);
   });
+
+  it("keeps the goodbye out of the Ink frame — launchers print it after unmount (Task 08 D2.4)", async () => {
+    const stdin = createTestStdin();
+    const stdout = createTestStdout();
+    let exited = false;
+    const instance = await renderApp(
+      <OrionAppHost deps={{ cwd: tempRoot }} onExit={() => (exited = true)} />,
+      stdin,
+      stdout.stream,
+    );
+    await waitForText(stdout.text, "❯");
+    await typeLine(stdin, "/exit");
+    await instance.waitUntilExit();
+    expect(exited).toBe(true);
+    // The transcript must NOT contain the goodbye: it is printed by the
+    // launcher after unmount, so no trailing `[BUILD] ❯ █` frame can ever
+    // render underneath it (Windows PowerShell fix).
+    expect(stdout.text()).not.toContain("Orion session closed");
+  });
 });
 
 /** Test harness component: builds the real OrionApp with fresh streams. */
@@ -243,10 +339,17 @@ import { OrionApp } from "../tui/App";
 import type { KernelDeps } from "../kernel";
 
 function OrionAppHost(props: {
+  aiTier?: string;
   deps: Omit<KernelDeps, "askApproval" | "askQuestion" | "onEvent">;
   onExit?: () => void;
 }): ReactNode {
-  return <OrionApp deps={props.deps} onExit={props.onExit} />;
+  return (
+    <OrionApp
+      {...(props.aiTier === undefined ? {} : { aiTier: props.aiTier })}
+      deps={props.deps}
+      onExit={props.onExit}
+    />
+  );
 }
 
 describe("MiniFallback", () => {
