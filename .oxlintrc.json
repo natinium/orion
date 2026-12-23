@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": [
+    "**/node_modules",
+    "**/dist",
+    "**/dist-types",
+    "**/.next",
+    "**/.turbo",
+    "**/.source",
+    "**/coverage",
+    "**/next-env.d.ts",
+    "fixtures/security-negative-app/scenarios/**"
+  ]
+}

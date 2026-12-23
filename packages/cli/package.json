@@ -1,0 +1,58 @@
+{
+  "name": "@orionstack/cli",
+  "version": "0.1.0",
+  "description": "Orion CLI: `orion` + `create-orion` binaries, Tier 1 commands, `orion check`, interactive harness, stdio MCP server.",
+  "homepage": "https://github.com/natinium/orion#readme",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "create-orion": "./dist/bin.mjs",
+    "orion": "./dist/bin.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0",
+    "@orionstack/ai": "workspace:*",
+    "@orionstack/compiler": "workspace:*",
+    "@orionstack/core": "workspace:*",
+    "@orionstack/harness": "workspace:*",
+    "@orionstack/registry": "workspace:*",
+    "@orionstack/security": "workspace:*",
+    "commander": "15.1.0"
+  },
+  "devDependencies": {
+    "@orionstack/next": "workspace:*",
+    "@types/node": "24.19.5",
+    "tsdown": "0.23.11",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  }
+}

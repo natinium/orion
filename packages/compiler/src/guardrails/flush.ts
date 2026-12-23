@@ -1,0 +1,261 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
+import { createTwoFilesPatch } from "diff";
+import { EXIT_CODES, OrionError } from "@orionstack/core";
+import { assertSafeWritePath, ensureRealDir } from "../vfs";
+import type { VirtualFileSystem } from "../vfs";
+import { isContentSame } from "./compare";
+import { mergeEnvFile } from "./env-merge";
+
+/**
+ * The ONLY writer allowed to touch real disk. Every compiler surface (init,
+ * feature, ui, sync, eject) composes its intended file set in a VFS, then
+ * flushes through these guardrails — the same mutation discipline as
+ * shadcn-grade scaffolding tools, with Orion's explicit fail-fast semantics.
+ */
+
+/** A user-owned file whose disk content differs from the intended content. */
+export interface FlushConflict {
+  /** Project-relative path. */
+  readonly path: string;
+  /** Unified diff (existing → intended). */
+  readonly diff: string;
+}
+
+/** Full outcome of a guarded flush. */
+export interface FlushResult {
+  /** Files created (or planned, under `--dry-run`/`--diff`). */
+  readonly written: readonly string[];
+  /** Files already identical on disk (no write needed). */
+  readonly skipped: readonly string[];
+  /** `.env*` files whose missing keys were appended (secrets preserved). */
+  readonly merged: readonly { readonly addedKeys: readonly string[]; readonly path: string }[];
+  /** Machine-owned or explicitly `--overwrite` files updated in place. */
+  readonly updated: readonly string[];
+  /** User-owned conflicts (recorded under `--dry-run`/`--diff`). */
+  readonly conflicts: readonly FlushConflict[];
+  /** True when nothing was written because `--dry-run`/`--diff` was set. */
+  readonly dryRun: boolean;
+}
+
+/** Prompt callback decision for a conflicting user-owned file. */
+export type PromptOverwriteDecision = "abort" | "overwrite" | "skip";
+
+/** TTY-aware prompt callback injected by the CLI. */
+export type PromptOverwrite = (
+  filePath: string,
+  diffText: string,
+) => PromptOverwriteDecision | Promise<PromptOverwriteDecision>;
+
+/** Options for {@link flushVfsWithGuardrails}. */
+export interface FlushOptions {
+  /** Absolute project root every VFS path is joined onto. */
+  readonly projectRoot: string;
+  /** Composed file set (relative POSIX paths → intended UTF-8 content). */
+  readonly vfs: VirtualFileSystem;
+  /** Preview mode: touch zero disk files, still report planned writes. */
+  readonly dryRun?: boolean;
+  /** Implies `dryRun: true` and populates per-file unified diffs. */
+  readonly diff?: boolean;
+  /** Explicitly overwrite conflicting user-owned files. */
+  readonly overwrite?: boolean;
+  /** TTY probe override; defaults to `process.stdout.isTTY`. */
+  readonly isTTY?: boolean;
+  /** Interactive overwrite prompt (TTY only). */
+  readonly promptOverwrite?: PromptOverwrite;
+  /**
+   * Allow in-place updates of machine-owned files (`.orion/**`, `orion.json`).
+   * `true` for sync-style flows; user-owned files still go through conflicts.
+   */
+  readonly machineOwnedUpdate?: boolean;
+}
+
+/** Internal classification of one VFS entry against real disk. */
+type FlushAction =
+  | { readonly kind: "create" }
+  | { readonly kind: "skip" }
+  | { readonly addedKeys: readonly string[]; readonly content: string; readonly kind: "merge" }
+  | { readonly content: string; readonly kind: "machine-update" }
+  | { readonly content: string; readonly diff: string; readonly kind: "conflict" };
+
+/** Files Orion regenerates and therefore may update without prompting. */
+function isMachineOwned(relPath: string): boolean {
+  return relPath === "orion.json" || relPath.startsWith(".orion/");
+}
+
+/** Env files merge keys instead of conflicting. */
+function isEnvFile(relPath: string): boolean {
+  const base = relPath.split("/").pop() ?? relPath;
+  return base.startsWith(".env");
+}
+
+/**
+ * Flushes the VFS onto disk under the full guardrail chain:
+ *
+ * 1. `assertSafeWritePath` on every target (traversal/symlink refusal).
+ * 2. New files are written (or recorded, in dry-run).
+ * 3. Identical files are skipped.
+ * 4. `.env*` files are key-merged (existing secrets never touched).
+ * 5. Machine-owned files (`.orion/**`, `orion.json`) update in place when
+ *    `machineOwnedUpdate` is set.
+ * 6. User-owned conflicts: `--dry-run`/`--diff` records diffs; non-TTY runs
+ *    fail fast with exit code 2 listing EVERY conflicting file and an
+ *    `--overwrite` hint; TTY runs consult the `promptOverwrite` callback
+ *    (abort → exit code 3).
+ */
+export async function flushVfsWithGuardrails(options: FlushOptions): Promise<FlushResult> {
+  const dryRun = options.dryRun === true || options.diff === true;
+  const isTTY = options.isTTY ?? process.stdout.isTTY ?? false;
+  const machineOwnedUpdate = options.machineOwnedUpdate ?? true;
+  const root = resolveRoot(options.projectRoot);
+
+  // Pass 1 — classify every entry (no writes; unsafe paths abort here).
+  const actions = new Map<string, FlushAction>();
+  for (const relPath of options.vfs.listFiles()) {
+    assertSafeWritePath(root, relPath);
+    const intended = options.vfs.readFile(relPath);
+    const targetAbsolute = `${root}${sep}${relPath}`;
+    const diskExists = existsSync(targetAbsolute);
+
+    if (!diskExists) {
+      actions.set(relPath, { kind: "create" });
+      continue;
+    }
+
+    const diskContent = readFileSync(targetAbsolute, "utf8");
+    if (isContentSame(diskContent, intended, { filePath: relPath, srcDir: "src" })) {
+      actions.set(relPath, { kind: "skip" });
+      continue;
+    }
+
+    if (isEnvFile(relPath)) {
+      const mergeResult = mergeEnvFile(diskContent, intended);
+      actions.set(
+        relPath,
+        mergeResult.addedKeys.length === 0
+          ? { kind: "skip" }
+          : { content: mergeResult.content, kind: "merge", addedKeys: mergeResult.addedKeys },
+      );
+      continue;
+    }
+
+    if (isMachineOwned(relPath)) {
+      actions.set(relPath, { content: intended, kind: "machine-update" });
+      continue;
+    }
+
+    actions.set(relPath, {
+      content: intended,
+      diff: unifiedDiff(relPath, diskContent, intended),
+      kind: "conflict",
+    });
+  }
+
+  // Pass 2 — fail fast on unresolvable user-owned conflicts BEFORE writing.
+  const conflictPaths = [...actions.entries()]
+    .filter(([, action]) => action.kind === "conflict")
+    .map(([relPath]) => relPath);
+  if (conflictPaths.length > 0 && !dryRun && options.overwrite !== true) {
+    if (!isTTY || options.promptOverwrite === undefined) {
+      throw new OrionError(
+        `Refusing to overwrite user-owned file(s): ${conflictPaths.join(", ")}.`,
+        {
+          code: "MISSING_REQUIRED_FLAGS",
+          details: { conflictingFiles: conflictPaths },
+          exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+          fixCommand: "Re-run with --overwrite, or preview first with --diff.",
+        },
+      );
+    }
+  }
+
+  // Pass 3 — execute.
+  const written: string[] = [];
+  const skipped: string[] = [];
+  const merged: { addedKeys: readonly string[]; path: string }[] = [];
+  const updated: string[] = [];
+  const conflicts: FlushConflict[] = [];
+
+  for (const [relPath, action] of actions.entries()) {
+    const targetAbsolute = `${root}${sep}${relPath}`;
+    switch (action.kind) {
+      case "create": {
+        if (!dryRun) {
+          ensureRealDir(targetAbsolute);
+          writeFileSync(targetAbsolute, options.vfs.readFile(relPath), "utf8");
+        }
+        written.push(relPath);
+        continue;
+      }
+      case "skip": {
+        skipped.push(relPath);
+        continue;
+      }
+      case "merge": {
+        if (!dryRun) {
+          writeFileSync(targetAbsolute, action.content, "utf8");
+        }
+        merged.push({ addedKeys: action.addedKeys, path: relPath });
+        continue;
+      }
+      case "machine-update": {
+        if (machineOwnedUpdate && !dryRun) {
+          writeFileSync(targetAbsolute, action.content, "utf8");
+        }
+        updated.push(relPath);
+        continue;
+      }
+      case "conflict": {
+        if (dryRun) {
+          conflicts.push({ diff: action.diff, path: relPath });
+          continue;
+        }
+        if (options.overwrite === true) {
+          writeFileSync(targetAbsolute, action.content, "utf8");
+          updated.push(relPath);
+          continue;
+        }
+        // TTY + prompt callback (guaranteed by pass 2).
+        const decision = await options.promptOverwrite!(relPath, action.diff);
+        if (decision === "overwrite") {
+          writeFileSync(targetAbsolute, action.content, "utf8");
+          updated.push(relPath);
+          continue;
+        }
+        if (decision === "skip") {
+          skipped.push(relPath);
+          continue;
+        }
+        throw new OrionError(`Aborted by the user at conflicting file "${relPath}".`, {
+          code: "ABORTED",
+          details: { conflictingFiles: conflictPaths },
+          exitCode: EXIT_CODES.ABORTED_CONFIRMATION,
+          fixCommand: "Re-run with --overwrite to accept Orion's version.",
+        });
+      }
+    }
+  }
+
+  return { conflicts, dryRun, merged, skipped, updated, written };
+}
+
+/** Validates and resolves the project root up front. */
+function resolveRoot(projectRoot: string): string {
+  if (projectRoot.trim() === "") {
+    throw new OrionError("projectRoot must be a non-empty directory.", {
+      code: "CONFIG_INVALID",
+    });
+  }
+  return resolve(projectRoot);
+}
+
+function unifiedDiff(relPath: string, diskContent: string, intendedContent: string): string {
+  return createTwoFilesPatch(
+    `a/${relPath}`,
+    `b/${relPath}`,
+    diskContent,
+    intendedContent,
+    "existing",
+    "orion",
+  );
+}

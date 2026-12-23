@@ -1,0 +1,16 @@
+<svg width="120" height="120" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="orion-ring" x1="14" y1="14" x2="106" y2="106" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#22D3EE"/>
+      <stop offset="0.55" stop-color="#818CF8"/>
+      <stop offset="1" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="orion-dot" x1="46" y1="46" x2="74" y2="74" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E0F2FE"/>
+      <stop offset="1" stop-color="#A5B4FC"/>
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="60" r="44" stroke="url(#orion-ring)" stroke-width="9" stroke-linecap="round" stroke-dasharray="232 44" stroke-dashoffset="-8" transform="rotate(-32 60 60)"/>
+  <circle cx="60" cy="60" r="15" fill="url(#orion-dot)"/>
+  <circle cx="97" cy="34" r="6" fill="#22D3EE"/>
+</svg>

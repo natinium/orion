@@ -1,0 +1,150 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  lint-and-format:
+    name: Lint, Format & Deps (Node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build workspaces (type resolution for type-aware lint and knip)
+        run: pnpm build
+      - name: Lint (oxlint --type-aware)
+        run: pnpm lint
+      - name: Format check (oxfmt)
+        run: pnpm format:check
+      - name: Check dependencies (knip)
+        run: pnpm check:deps
+      - name: Validate PR commits (commitlint)
+        # commitlint validates the NEW commits a PR introduces (base..head).
+        # Promotion PRs dev -> main replay history that was already validated
+        # at the original PRs into dev; their GitHub squash-generated messages
+        # (PR-description bodies, historical subjects) are immutable, so they
+        # are exempt here — every feature PR into dev stays fully strict
+        # (type/scope enums, header length, subject case, body line length).
+        if: ${{ github.event_name == 'pull_request' && github.head_ref != 'dev' }}
+        run: pnpm exec commitlint --from "${{ github.event.pull_request.base.sha }}" --to "${{ github.event.pull_request.head.sha }}"
+
+  build-and-test:
+    name: Build & Test (Node ${{ matrix.node }})
+    needs: lint-and-format
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [22, 24]
+        # Pre-1.0 scope decision: keep runner spend on the core. Linux-only
+        # (ubuntu × Node 22/24) until the framework matures; macOS/Windows
+        # matrices return once the platform API surface is frozen. The code
+        # base stays portable (portable paths, CRLF normalization in the
+        # compiler/vfs) so re-enabling other OSes is a matrix edit only.
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck (includes fixture tsc --declaration --emitDeclarationOnly)
+        run: pnpm typecheck
+      - name: Verify declaration emit hygiene (zero .pnpm path bleed)
+        shell: bash
+        run: |
+          leaks="$(grep -rn '\.pnpm' fixtures/plugin-stress-app/dist-types --include='*.d.ts' | grep -vE ':[0-9]+:[[:space:]]*(\*|//)' || true)"
+          if [ -n "$leaks" ]; then
+            echo "::error::.pnpm path bleed detected in emitted declarations"
+            echo "$leaks"
+            exit 1
+          fi
+          echo "dist-types hygiene: OK (zero .pnpm path bleed)"
+      - name: Build
+        run: pnpm build
+      - name: Test
+        run: pnpm test
+      - name: CLI smoke test
+        run: node packages/cli/dist/bin.mjs --version
+
+  template-e2e:
+    name: Template E2E (Chromium, production build)
+    needs: lint-and-format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build workspaces (template production build included)
+        run: pnpm build
+      - name: Install Playwright Chromium (with system deps)
+        run: pnpm --filter @orionstack/template-next-web exec playwright install --with-deps chromium
+      - name: Run template E2E suite
+        run: pnpm --filter @orionstack/template-next-web test:e2e
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            templates/next-web/playwright-report/
+            templates/next-web/test-results/
+          retention-days: 7
+
+  cli-scaffold-e2e:
+    name: CLI Scaffold E2E (packed tarballs, real init → eject)
+    needs: lint-and-format
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run packed-tarball scaffold smoke (init → g feature → ui card → sync → doctor → build → test → eject)
+        run: pnpm test:cli-smoke
+      - name: orion check against the reference template (0 violations gate)
+        run: node packages/cli/dist/bin.mjs check templates/next-web --skip-tests --json

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@2/schema.json",
+  "changelog": "@changesets/cli/changelog",
+  "commit": false,
+  "access": "public",
+  "baseBranch": "dev",
+  "fixed": [["@orionstack/*"]],
+  "linked": [],
+  "ignore": [
+    "@orionstack/app-web",
+    "@orionstack/app-docs",
+    "@orionstack/template-next-web",
+    "@orionstack/fixture-plugin-stress",
+    "@orionstack/fixture-security-negative"
+  ],
+  "updateInternalDependencies": "patch"
+}
