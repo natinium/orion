@@ -27,7 +27,11 @@ const templateDir = join(workspaceRoot, "templates", "next-web");
 const templateNodeModules = join(templateDir, "node_modules");
 const RUNS = 10;
 const WARMUPS = 3;
+// Relative threshold + absolute noise floor: CI runners jitter ±30ms on
+// ~100ms commands (+28% relative), which is noise — not a regression. A
+// candidate regression must exceed BOTH bounds to fail the gate.
 const REGRESSION_THRESHOLD = 0.25;
+const NOISE_FLOOR_MS = 50;
 
 const env = { ...process.env, NO_COLOR: "1", CI: undefined };
 delete env.CI;

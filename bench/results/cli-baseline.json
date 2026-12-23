@@ -1,66 +1,66 @@
 {
-  "commit": "077d357",
+  "commit": "70f1bf3",
   "cpus": 1,
-  "generatedAt": "2026-12-23T10:37:36.303Z",
+  "generatedAt": "2026-12-23T10:59:05.736Z",
   "node": "v24.23.0",
   "os": "linux x64",
   "runs": 10,
-  "tool": "hyperfine",
+  "tool": "node-timer",
   "warmups": 3,
   "benchmarks": [
     {
       "id": "version",
       "label": "orion --version",
-      "mean": 98.68,
-      "median": 97.76,
-      "p95": 106.56,
-      "runs": 29,
-      "stddev": 5.94
+      "mean": 97.52,
+      "median": 97.87,
+      "p95": 102.35,
+      "runs": 10,
+      "stddev": 3.28
     },
     {
       "id": "search",
       "label": "orion cli search \"table\" --json",
-      "mean": 106.26,
-      "median": 104.27,
-      "p95": 118.63,
-      "runs": 30,
-      "stddev": 5.99
+      "mean": 101.87,
+      "median": 101.54,
+      "p95": 105.83,
+      "runs": 10,
+      "stddev": 1.93
     },
     {
       "id": "init",
       "label": "orion init bench-app --db libsql --deploy vercel --yes --no-install --json",
-      "mean": 581.51,
-      "median": 580.35,
-      "p95": 616.67,
+      "mean": 588.49,
+      "median": 583.6,
+      "p95": 648.64,
       "runs": 10,
-      "stddev": 25.67
+      "stddev": 32.85
     },
     {
       "id": "feature",
       "label": "orion g feature invoices --fields title:text,totalCents:integer --json",
-      "mean": 850,
-      "median": 846.79,
-      "p95": 901.65,
+      "mean": 831.75,
+      "median": 825.77,
+      "p95": 865.94,
       "runs": 10,
-      "stddev": 24.06
+      "stddev": 18.65
     },
     {
       "id": "sync",
       "label": "orion sync --json",
-      "mean": 784.2,
-      "median": 783.07,
-      "p95": 809.5,
+      "mean": 787.58,
+      "median": 790.39,
+      "p95": 817.98,
       "runs": 10,
-      "stddev": 18.05
+      "stddev": 18.47
     },
     {
       "id": "check",
       "label": "orion check --skip-tests --json (templates/next-web)",
-      "mean": 3022.37,
-      "median": 3030.08,
-      "p95": 3076.51,
+      "mean": 2977.58,
+      "median": 2964.48,
+      "p95": 3096.98,
       "runs": 10,
-      "stddev": 39.38
+      "stddev": 69.53
     }
   ]
 }
