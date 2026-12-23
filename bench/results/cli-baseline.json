@@ -1,66 +1,66 @@
 {
-  "commit": "c10bad0",
+  "commit": "077d357",
   "cpus": 1,
-  "generatedAt": "2026-12-23T09:57:14.294Z",
+  "generatedAt": "2026-12-23T10:37:36.303Z",
   "node": "v24.23.0",
   "os": "linux x64",
   "runs": 10,
-  "tool": "node-timer",
+  "tool": "hyperfine",
   "warmups": 3,
   "benchmarks": [
     {
       "id": "version",
       "label": "orion --version",
-      "mean": 110.38,
-      "median": 107.93,
-      "p95": 137.5,
-      "runs": 10,
-      "stddev": 17.68
+      "mean": 98.68,
+      "median": 97.76,
+      "p95": 106.56,
+      "runs": 29,
+      "stddev": 5.94
     },
     {
       "id": "search",
       "label": "orion cli search \"table\" --json",
-      "mean": 111.6,
-      "median": 107.76,
-      "p95": 130.66,
-      "runs": 10,
-      "stddev": 9.21
+      "mean": 106.26,
+      "median": 104.27,
+      "p95": 118.63,
+      "runs": 30,
+      "stddev": 5.99
     },
     {
       "id": "init",
       "label": "orion init bench-app --db libsql --deploy vercel --yes --no-install --json",
-      "mean": 586.2,
-      "median": 595.79,
-      "p95": 604.54,
+      "mean": 581.51,
+      "median": 580.35,
+      "p95": 616.67,
       "runs": 10,
-      "stddev": 16.99
+      "stddev": 25.67
     },
     {
       "id": "feature",
       "label": "orion g feature invoices --fields title:text,totalCents:integer --json",
-      "mean": 863.16,
-      "median": 865.41,
-      "p95": 899.13,
+      "mean": 850,
+      "median": 846.79,
+      "p95": 901.65,
       "runs": 10,
-      "stddev": 22.8
+      "stddev": 24.06
     },
     {
       "id": "sync",
       "label": "orion sync --json",
-      "mean": 805.8,
-      "median": 805.32,
-      "p95": 833.52,
+      "mean": 784.2,
+      "median": 783.07,
+      "p95": 809.5,
       "runs": 10,
-      "stddev": 16.31
+      "stddev": 18.05
     },
     {
       "id": "check",
       "label": "orion check --skip-tests --json (templates/next-web)",
-      "mean": 3026.18,
-      "median": 3021.42,
-      "p95": 3200.47,
+      "mean": 3022.37,
+      "median": 3030.08,
+      "p95": 3076.51,
       "runs": 10,
-      "stddev": 71.31
+      "stddev": 39.38
     }
   ]
 }

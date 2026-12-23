@@ -62,7 +62,7 @@ function stats(samples) {
   };
 }
 
-/** The benchmark commands. `cwdKind` picks the working directory. */
+/** The benchmark commands. cwdKind picks the measured working directory. */
 function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
   const bin = JSON.stringify(binPath);
   const argv = (args) => [binPath, ...args];
@@ -93,7 +93,10 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
         "--no-install",
         "--json",
       ]),
-      command: `${bin} init bench-app --db libsql --deploy vercel --yes --no-install --json`,
+      command: `cd ${JSON.stringify(scratchDir)} && ${bin} init bench-app --db libsql --deploy vercel --yes --no-install --json`,
+      // hyperfine must sit in a STABLE directory: its --prepare deletes the
+      // measured cwd, and a deleted cwd poisons every run after the first.
+      benchCwdKind: "workspaceRoot",
       cwdKind: "scratchDir",
       id: "init",
       label: "orion init bench-app --db libsql --deploy vercel --yes --no-install --json",
@@ -108,7 +111,8 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
         "title:text,totalCents:integer",
         "--json",
       ]),
-      command: `${bin} g feature invoices --fields title:text,totalCents:integer --json`,
+      command: `cd ${JSON.stringify(scaffoldDir)} && ${bin} g feature invoices --fields title:text,totalCents:integer --json`,
+      benchCwdKind: "workspaceRoot",
       cwdKind: "scaffold",
       id: "feature",
       label: "orion g feature invoices --fields title:text,totalCents:integer --json",
@@ -117,7 +121,8 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
     },
     {
       argv: argv(["sync", "--json"]),
-      command: `${bin} sync --json`,
+      command: `cd ${JSON.stringify(scaffoldDir)} && ${bin} sync --json`,
+      benchCwdKind: "workspaceRoot",
       cwdKind: "scaffold",
       id: "sync",
       label: "orion sync --json",
@@ -126,6 +131,7 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
     {
       argv: argv(["check", "--skip-tests", "--json"]),
       command: `${bin} check --skip-tests --json`,
+      benchCwdKind: "template",
       cwdKind: "template",
       id: "check",
       label: "orion check --skip-tests --json (templates/next-web)",
@@ -140,6 +146,12 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
           : entry.cwdKind === "scratchDir"
             ? scratchDir
             : templateDir,
+    benchCwd:
+      entry.benchCwdKind === "workspaceRoot"
+        ? workspaceRoot
+        : entry.benchCwdKind === "template"
+          ? templateDir
+          : workspaceRoot,
   }));
 }
 
@@ -188,8 +200,6 @@ function runWithHyperfine(entry) {
     String(WARMUPS),
     "--min-runs",
     String(RUNS),
-    "--style",
-    "none",
     "--export-json",
     exportPath,
   ];
