@@ -7,7 +7,7 @@
  */
 
 // Package identity
-export { ORION_PACKAGE_NAME, ORION_VERSION } from "./kernel";
+export { EXIT_GOODBYE, ORION_PACKAGE_NAME, ORION_VERSION } from "./kernel";
 
 // Headless kernel
 export {

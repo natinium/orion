@@ -37,6 +37,13 @@ import { join } from "node:path";
 /** Version of the harness package (mirrors the workspace release). */
 export const ORION_VERSION = "0.1.0";
 
+/**
+ * Final goodbye line — printed by the launcher AFTER the Ink frame unmounts
+ * (or after the mini loop ends) so no prompt row can ever render underneath
+ * it on Windows PowerShell or any terminal whose erase path is lossy.
+ */
+export const EXIT_GOODBYE = "Orion session closed. Ship something great.";
+
 /** Package name for provenance traces and mock model providers. */
 export const ORION_PACKAGE_NAME = "@orionstack/harness";
 
@@ -356,8 +363,10 @@ export class HarnessKernel {
         this.setMode("BUILD");
         return;
       case "/exit":
+        // The goodbye is intentionally NOT a transcript entry: the launchers
+        // print it after unmount (EXIT_GOODBYE) so the exit banner is the
+        // last thing on screen — never a trailing `[BUILD] ❯ █` frame.
         this.done = true;
-        this.say("Orion session closed. Ship something great.");
         return;
       case "/clear":
         this.clearTranscript();
@@ -527,6 +536,25 @@ export class HarnessKernel {
 
     if (this.mode === "PLAN") {
       this.planOnly("compileInit", command);
+      return;
+    }
+
+    // Disk-writing flows ALWAYS gate behind the approval card (Task 08 D2.2):
+    // the card shows the exact target path and command before any file is
+    // written. Headless drivers (no askApproval wired — tests, MCP) keep the
+    // non-interactive auto-approve default.
+    const approved = await this.requestApproval({
+      action: "compileInit",
+      reason: `writes a new app "${projectName}/" into ${this.deps.cwd} — ${command}`,
+    });
+    if (!approved) {
+      this.emit({
+        type: "tool_finished",
+        tool: "compileInit",
+        ok: true,
+        summary: "declined by operator",
+      });
+      this.say("Understood — nothing was written.");
       return;
     }
 
