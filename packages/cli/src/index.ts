@@ -522,17 +522,9 @@ export async function runCli(
       program.outputHelp();
       return EXIT_CODES.OK;
     }
-    const launchers = options.harness ?? (await resolveHarness(cwd, ORION_VERSION));
-    const sessionDeps: HarnessSessionDeps = {
-      cwd,
-      env: io.env,
-      isExternalAgent: ctx.isExternalAgent,
-    };
-    if (miniRequested) {
-      await launchers.startMini(sessionDeps);
-      return EXIT_CODES.OK;
-    }
-    if (!ctx.isInteractive) {
+    // The harness lazy-import happens ONLY on the interactive paths — the
+    // non-interactive fail-fast must never pay for ink/react/WASM loading.
+    if (!miniRequested && !ctx.isInteractive) {
       const error = missingFlags(
         binName === "create-orion"
           ? "create-orion requires a project name."
@@ -544,6 +536,16 @@ export async function runCli(
         "orion --help",
       );
       return emitFailure(io, { error, interactive: ctx.isInteractive, jsonRequested });
+    }
+    const launchers = options.harness ?? (await resolveHarness(cwd, ORION_VERSION));
+    const sessionDeps: HarnessSessionDeps = {
+      cwd,
+      env: io.env,
+      isExternalAgent: ctx.isExternalAgent,
+    };
+    if (miniRequested) {
+      await launchers.startMini(sessionDeps);
+      return EXIT_CODES.OK;
     }
     const probe =
       launchers.supportsRawMode ?? (await import("@orionstack/harness")).supportsRawMode;
