@@ -190,6 +190,25 @@ function printUsage() {
   log("");
 }
 
+/**
+ * Fetch with small retries: verdaccio closes keep-alive sockets after its
+ * idle timeout, and a request landing on a just-closed socket surfaces as
+ * `TypeError: fetch failed` (observed after the ~60 s publish + npm view
+ * phase). One backoff-gapped retry is enough to land on a fresh socket.
+ */
+async function fetchWithRetry(url, attempts = 3) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fetch(url);
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, 250 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 /** Smoke checks: published metadata resolves through the local registry. */
 async function smokeVerify(tempDir) {
   const expected = (name) =>
@@ -211,7 +230,7 @@ async function smokeVerify(tempDir) {
   }
   // Raw metadata reachability for both spec-named packages.
   for (const pkg of ["cli", "core"]) {
-    const response = await fetch(`${REGISTRY_URL}/@orionstack%2f${pkg}`);
+    const response = await fetchWithRetry(`${REGISTRY_URL}/@orionstack%2f${pkg}`);
     if (!response.ok) {
       throw new Error(
         `smoke: metadata GET for @orionstack/${pkg} failed (HTTP ${response.status})`,
