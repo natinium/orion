@@ -27,16 +27,45 @@ export interface DtsPropertyOption {
 }
 
 /**
+ * Direct `node_modules` lookup used when runtime entry resolution is
+ * forbidden. Some `exports` maps declare ONLY a `types` condition
+ * (`{"." : {"types": "./index.d.ts"}}`), which makes
+ * `createRequire().resolve()` throw `ERR_PACKAGE_PATH_NOT_EXPORTED` even
+ * though the package is installed and fully inspectable. Bounded,
+ * read-only, and manifest-name verified.
+ */
+function directNodeModulesRoot(base: string, packageName: string): string | undefined {
+  const candidate = join(base, "node_modules", packageName);
+  const manifestPath = join(candidate, "package.json");
+  if (!existsSync(manifestPath)) {
+    return undefined;
+  }
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { name?: string };
+    if (manifest.name !== undefined && manifest.name !== packageName) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return candidate;
+}
+
+/**
  * Resolves the primary declaration file of an installed package. Returns
  * `undefined` when the package (or its declared types) cannot be found —
- * adapters then simply reflect nothing instead of guessing.
+ * adapters then simply reflect nothing instead of guessing. When the
+ * runtime entry cannot be resolved (types-only `exports` conditions), the
+ * direct `node_modules` layout is consulted before giving up.
  */
 export function resolvePackageTypesFile(
   projectRoot: string,
   packageName: string,
   resolveFrom?: string,
 ): string | undefined {
-  const root = resolvePackageRoot(projectRoot, packageName, resolveFrom);
+  const root =
+    resolvePackageRoot(projectRoot, packageName, resolveFrom) ??
+    directNodeModulesRoot(resolveFrom ?? projectRoot, packageName);
   if (root === undefined) {
     return undefined;
   }
@@ -192,7 +221,12 @@ function readPropertyJsdoc(property: PropertyLike): string | undefined {
   if (firstDoc === undefined) {
     return undefined;
   }
-  const text = firstDoc.getText().replaceAll("/\\*", "").replaceAll("\\*/", "").trim();
+  const text = firstDoc
+    .getText()
+    .trim()
+    .replace(/^\/\*+/, "")
+    .replace(/\*+\/$/, "")
+    .trim();
   const lines = text
     .split("\n")
     .map((line: string) => line.replace(/^\s*\*?/, "").trim())

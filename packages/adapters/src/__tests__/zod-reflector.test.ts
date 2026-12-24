@@ -137,3 +137,59 @@ describe("answersToTypedObject", () => {
     expect(typed.item_limit).toBe(1);
   });
 });
+
+describe("zod reflection edges", () => {
+  it("ignores defaulted string leaves (non-decidable)", () => {
+    const schema = z.object({ label: z.string().default("todo") });
+    const options = zodSchemaToOptions(schema, { category: "page_structure" });
+    expect(options).toEqual([]);
+  });
+
+  it("reflects optional and nullable boolean wrappers", () => {
+    const schema = z.object({
+      pinned: z.boolean().optional(),
+      archived: z.boolean().nullable(),
+    });
+    const options = zodSchemaToOptions(schema, { category: "page_structure" });
+    expect(options.map((option) => option.key)).toEqual(["pinned", "archived"]);
+    expect(options.every((option) => option.kind === "boolean")).toBe(true);
+  });
+
+  it("ignores unbounded numbers (no reflected score)", () => {
+    const schema = z.object({ weight: z.number() });
+    const options = zodSchemaToOptions(schema, { category: "region_form" });
+    expect(options).toEqual([]);
+  });
+
+  it("ignores bounded numbers whose step count exceeds the score cap", () => {
+    const schema = z.object({ huge: z.number().gt(0).lt(400) });
+    const options = zodSchemaToOptions(schema, { category: "region_form" });
+    expect(options).toEqual([]);
+  });
+
+  it("derives keys from the schema path alone when no prefix is given", () => {
+    const schema = z.object({ compact: z.enum(["on", "off"]) });
+    const options = zodSchemaToOptions(schema, { category: "theme_layout" });
+    expect(options[0]?.key).toBe("compact");
+  });
+
+  it("falls back to schema defaults for unanswered paths", () => {
+    const schema = z.object({
+      starred: z.boolean().default(false),
+      required: z.boolean(),
+    });
+    const parsed = answersToTypedObject(schema, { required: true });
+    expect(parsed).toEqual({ starred: false, required: true });
+  });
+
+  it("unflattens sibling answers into one shared nested object", () => {
+    const schema = z.object({
+      group: z.object({ first: z.boolean(), second: z.boolean() }),
+    });
+    const parsed = answersToTypedObject(schema, {
+      group__first: true,
+      group__second: false,
+    });
+    expect(parsed).toEqual({ group: { first: true, second: false } });
+  });
+});

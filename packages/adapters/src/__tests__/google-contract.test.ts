@@ -207,3 +207,20 @@ describe("serialization", () => {
     expect(() => serializeOptionsForGoogleDecisions([option({ key: "bad.key" })])).toThrowError();
   });
 });
+
+describe("score contract edges", () => {
+  it("rejects a score option whose criteria are missing entirely", () => {
+    const scoreOption: UnifiedOption = {
+      key: "grammar__unscaled",
+      library: "grammar",
+      libraryVersion: "grammar",
+      category: "region_form",
+      kind: "score",
+      instructions: "Score the unscaled attribute on its reflected bounded scale.",
+      criteria: undefined,
+      defaultValue: 0,
+      compilerSupported: true,
+    };
+    expect(() => validateGoogleQuestion(scoreOption)).toThrowError(/score needs/);
+  });
+});

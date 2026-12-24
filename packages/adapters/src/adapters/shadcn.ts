@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { OrionError } from "@orionstack/core";
 import type { OptionAdapter, OptionCategory, UnifiedOption } from "../types";
 import { toGoogleKey } from "../google-contract";
+import { resolvePackageRoot } from "../versions";
 import {
   SHADCN_BADGE_VARIANTS,
   SHADCN_BUTTON_SIZES,
@@ -56,11 +60,14 @@ export const SHADCN_SNAPSHOT_META: ShadcnMeta = {
  */
 export async function fetchLiveShadcnMeta(): Promise<ShadcnMeta> {
   try {
-    const { createRequire } = await import("node:module");
-    const { readFileSync } = await import("node:fs");
-    const require = createRequire(import.meta.url);
-    const packageJsonPath = require.resolve("shadcn/package.json");
-    const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
+    // Task 04 Windows lesson: most `exports` maps forbid the
+    // `<pkg>/package.json` subpath — resolve the package ENTRY and walk up to
+    // the package root instead of resolving the manifest subpath directly.
+    const packageRoot = resolvePackageRoot(fileURLToPath(new URL(".", import.meta.url)), "shadcn");
+    if (packageRoot === undefined) {
+      return SHADCN_SNAPSHOT_META;
+    }
+    const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as {
       version: string;
     };
     // The preset axes live in the package's `./preset` export; import them fresh.
