@@ -128,6 +128,11 @@ export function buildDecidedUiTree(
       requiredComponents.add(component);
     }
   }
+  // A card outer surface emits real Card markup — the component must ship
+  // with it (Task 10C live fix: emitted imports must always be installable).
+  if (pass1.outerSurface === "card") {
+    requiredComponents.add("card");
+  }
   if (allAnswers["form__engine"] === "tanstack_form") {
     for (const dep of ENGINE_DEPS.tanstack_form ?? []) {
       requiredDeps.add(dep);

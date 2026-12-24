@@ -61,23 +61,37 @@ const EXTRACTION_VALUES = {
 
 function decisionAnswer(id, question) {
   const type = typeof question === "object" && question !== null ? question.type : undefined;
+  // Contract facts (AI SDK decide checks + provider response schema):
+  // - choice must be a label of the criteria map; score in [0, levels-1];
+  // - the provider schema REQUIRES `probabilities` on choice/score answers;
+  // - distributions must sum to exactly 1 (tolerance 1e-6) and a score must
+  //   equal its probability-weighted mean — degenerate distributions
+  //   (winner = 1, rest = 0) satisfy every check exactly.
   if (SCORE_OVERRIDES[id] !== undefined || type === "score") {
-    return {
-      type: "score",
-      score: SCORE_OVERRIDES[id] ?? 0,
-      probabilities: { 0: 0.9, 1: 0.06, 2: 0.04 },
-      confidence: 0.91,
-    };
+    const criteria = question?.criteria;
+    const levelCount = Math.max(
+      Array.isArray(criteria) ? criteria.length : Object.keys(criteria ?? {}).length,
+      2,
+    );
+    const score = Math.min(SCORE_OVERRIDES[id] ?? 0, levelCount - 1);
+    const probabilities = {};
+    for (let index = 0; index < levelCount; index += 1) {
+      probabilities[String(index)] = index === score ? 1 : 0;
+    }
+    return { type: "score", score, probabilities, confidence: 0.91 };
   }
   if (type === "choice" || CHOICE_OVERRIDES[id] !== undefined) {
     const criteria =
       typeof question?.criteria === "object" && question.criteria !== null
         ? question.criteria
         : { other: "fallback" };
-    const choice = CHOICE_OVERRIDES[id] ?? Object.keys(criteria)[0] ?? "other";
+    const labels = Object.keys(criteria);
+    const override = CHOICE_OVERRIDES[id];
+    const choice =
+      override !== undefined && labels.includes(override) ? override : (labels[0] ?? "other");
     const probabilities = {};
-    for (const label of Object.keys(criteria)) {
-      probabilities[label] = label === choice ? 0.9 : 0.02;
+    for (const label of labels) {
+      probabilities[label] = label === choice ? 1 : 0;
     }
     return { type: "choice", choice, probabilities, confidence: 0.92 };
   }
@@ -99,6 +113,13 @@ function readBody(request) {
 const server = createServer(async (request, response) => {
   const url = request.url ?? "";
   const body = await readBody(request);
+  if (process.env.FIXTURE_LOG === "1") {
+    console.log(`[fixture] ${request.method} ${url} (${body.length} bytes)`);
+  }
+  if (process.env.FIXTURE_DUMP === "1") {
+    const { writeFileSync: dump } = await import("node:fs");
+    dump(`/tmp/fixture-last-request.json`, body, "utf8");
+  }
 
   if (url.includes("/decisions") && request.method === "POST") {
     let parsed = {};

@@ -33,6 +33,7 @@
     "release:audit": "node scripts/release-audit.mjs"
   },
   "devDependencies": {
+    "@ai-sdk/google": "4.0.149",
     "@axe-core/playwright": "4.14.1",
     "@changesets/cli": "2.31.1",
     "@commitlint/cli": "19.8.1",

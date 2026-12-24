@@ -173,31 +173,37 @@ describe("ast config mutator (idempotent plugin/index edits)", () => {
     rmSync(mutateRoot, { force: true, recursive: true });
   });
 
-  it("adds a plugin to an inline plugins array exactly once", async () => {
-    const { addPluginToConfig } = await import("../ast/config-mutator");
-    const { writeFileSync } = await import("node:fs");
-    const configPath = join(mutateRoot, "orion.config.ts");
-    writeFileSync(
-      configPath,
-      [
-        'import { defineOrionConfig, defineOrionPlugin } from "@orionstack/core";',
-        "export default defineOrionConfig({",
-        '  app: { name: "Mutator", slug: "mutator" },',
-        '  db: "libsql",',
-        '  deploy: "vercel",',
-        '  framework: "next",',
-        "  plugins: [defineOrionPlugin({ id: 'auth', version: '1.0.0' })],",
-        "});",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    expect(addPluginToConfig(configPath, "jobs")).toBe(true);
-    const source = readFileSync(configPath, "utf8");
-    expect(source).toContain('id: "jobs"');
-    expect(addPluginToConfig(configPath, "jobs")).toBe(false);
-    expect(source.match(/id: "jobs"/g)).toHaveLength(1);
-  });
+  it(
+    "adds a plugin to an inline plugins array exactly once",
+    async () => {
+      const { addPluginToConfig } = await import("../ast/config-mutator");
+      const { writeFileSync } = await import("node:fs");
+      const configPath = join(mutateRoot, "orion.config.ts");
+      writeFileSync(
+        configPath,
+        [
+          'import { defineOrionConfig, defineOrionPlugin } from "@orionstack/core";',
+          "export default defineOrionConfig({",
+          '  app: { name: "Mutator", slug: "mutator" },',
+          '  db: "libsql",',
+          '  deploy: "vercel",',
+          '  framework: "next",',
+          "  plugins: [defineOrionPlugin({ id: 'auth', version: '1.0.0' })],",
+          "});",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      expect(addPluginToConfig(configPath, "jobs")).toBe(true);
+      const source = readFileSync(configPath, "utf8");
+      expect(source).toContain('id: "jobs"');
+      expect(addPluginToConfig(configPath, "jobs")).toBe(false);
+      expect(source.match(/id: "jobs"/g)).toHaveLength(1);
+    },
+    // The ts-morph AST round-trip is load-sensitive under the full
+    // monorepo parallel test load (cold ESM graph); give it headroom.
+    30_000,
+  );
 
   it("adds a plugin through a const-referenced plugins array and creates missing arrays", async () => {
     const { addPluginToConfig } = await import("../ast/config-mutator");

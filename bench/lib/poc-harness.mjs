@@ -20,15 +20,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
-export const WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const CLI_BIN = join(WORKSPACE_ROOT, "packages", "cli", "dist", "bin.mjs");
-export const RESULTS_DIR = join(WORKSPACE_ROOT, "bench", "results");
 
 /** Paid-tier reference price per 1M input tokens (Free Tier bills $0.00). */
-export const PAID_INPUT_PRICE_PER_MTOK = 0.1;
+const PAID_INPUT_PRICE_PER_MTOK = 0.1;
 
 /** Polite spacing between live API calls (ms) — stays far under 200 RPM. */
-export const CALL_PACING_MS = Number(process.env.ORION_BENCH_PACING_MS ?? 1500);
+const CALL_PACING_MS = Number(process.env.ORION_BENCH_PACING_MS ?? 1500);
 
 const KEEP = process.env.ORION_BENCH_KEEP === "1";
 

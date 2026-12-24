@@ -193,6 +193,7 @@ async function runControlArm(round, tempDir, port) {
       record.gates = { allOk: false, note: "no parseable FILE blocks", totalMs: 0 };
       record.compileAt1 = false;
       record.rawTextTail = result.text.slice(-600);
+      record.wallClockMs = record.aiMs;
       return record;
     }
     for (const match of parsed) {
@@ -205,6 +206,7 @@ async function runControlArm(round, tempDir, port) {
     record.aiError = String(error).slice(0, 600);
     record.compileAt1 = false;
     record.gates = { allOk: false, note: "generation failed", totalMs: 0 };
+    record.wallClockMs = record.aiMs;
     return record;
   }
 

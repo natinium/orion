@@ -15,7 +15,7 @@
  */
 
 import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   buildUnifiedOptionRegistry,
   serializeForAiSdkDecide,
@@ -243,10 +243,12 @@ async function main() {
   const outArg = process.argv.indexOf("--out");
   const outPath = outArg >= 0 ? process.argv[outArg + 1] : null;
 
-  // Reflect the REAL option registry from the base canvas (installed libs).
-  const canvasRoot = join(process.cwd(), "templates", "base");
+  // Reflect the REAL 69-option registry. `templates/next-web` is the only
+  // canvas with the full adapter library set installed (TanStack form +
+  // table + next + shadcn + tailwind); reflection is strictly read-only.
+  const canvasRoot = resolve(process.cwd(), "templates", "next-web");
   if (!existsSync(join(canvasRoot, "package.json"))) {
-    console.error(`✗ templates/base canvas not found at ${canvasRoot}`);
+    console.error(`✗ reflection canvas not found at ${canvasRoot}`);
     process.exit(2);
   }
   const snapshot = await buildUnifiedOptionRegistry({ projectRoot: canvasRoot });

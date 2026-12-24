@@ -90,6 +90,48 @@ function isEnvFile(relPath: string): boolean {
 }
 
 /**
+ * Marker inside the pristine base-canvas placeholder files ("Clean canvas:
+ * Orion's decision loop replaces this page…"). A file still carrying it has
+ * never been touched by the user, so the Decision Loop may replace it
+ * without `--overwrite` (Task 10C live fix: the documented
+ * `orion build "<prompt>"` happy path must work on a fresh canvas).
+ */
+const CANVAS_PLACEHOLDER_MARKER = "Orion's decision loop replaces this page";
+
+/** True when the on-disk file is still the untouched canvas placeholder. */
+function isPristineCanvasPlaceholder(diskContent: string): boolean {
+  return diskContent.includes(CANVAS_PLACEHOLDER_MARKER);
+}
+
+/**
+ * True when the intended package.json differs from disk ONLY by adding
+ * dependency/devDependency entries (never editing or removing existing
+ * ones) — the compiler's pinned dep merge. Additive-only merges are safe
+ * to apply without prompting; any other delta stays a user-owned conflict.
+ */
+function isAdditiveDependencyMerge(diskContent: string, intended: string): boolean {
+  try {
+    const disk = JSON.parse(diskContent) as Record<string, unknown>;
+    const next = JSON.parse(intended) as Record<string, unknown>;
+    const depBlocks = ["dependencies", "devDependencies"] as const;
+    for (const [section, block] of Object.entries(disk)) {
+      if ((depBlocks as readonly string[]).includes(section)) continue;
+      if (JSON.stringify(block) !== JSON.stringify(next[section])) return false;
+    }
+    for (const section of depBlocks) {
+      const before = (disk[section] ?? {}) as Record<string, unknown>;
+      const after = (next[section] ?? {}) as Record<string, unknown>;
+      for (const [name, version] of Object.entries(before)) {
+        if (after[name] !== version) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Flushes the VFS onto disk under the full guardrail chain:
  *
  * 1. `assertSafeWritePath` on every target (traversal/symlink refusal).
@@ -140,6 +182,16 @@ export async function flushVfsWithGuardrails(options: FlushOptions): Promise<Flu
     }
 
     if (isMachineOwned(relPath)) {
+      actions.set(relPath, { content: intended, kind: "machine-update" });
+      continue;
+    }
+
+    // The pristine canvas placeholder and additive-only dependency merges
+    // are Orion-owned by contract — replace/apply without prompting.
+    if (
+      isPristineCanvasPlaceholder(diskContent) ||
+      (relPath === "package.json" && isAdditiveDependencyMerge(diskContent, intended))
+    ) {
       actions.set(relPath, { content: intended, kind: "machine-update" });
       continue;
     }

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
@@ -148,6 +148,25 @@ export function collectMissingDependencies(
   return (payload.dependencies ?? []).filter((name) => !declared.has(name));
 }
 
+/**
+ * Sanity check for a cached payload: must carry at least one file with real
+ * component content (an export, well over a trivial stub's size). Catches
+ * poisoned/stale cache entries (e.g. a placeholder `return null` stub
+ * observed live from an earlier cache window) before they reach a project.
+ */
+function payloadLooksValid(payload: ShadcnRegistryPayload): boolean {
+  const files = payload.files ?? [];
+  if (files.length === 0) {
+    return false;
+  }
+  return files.some(
+    (file) =>
+      typeof file.content === "string" &&
+      file.content.length > 80 &&
+      /export|function|const /.test(file.content),
+  );
+}
+
 /** Local shadcn component payload cache. */
 export class ShadcnRegistryCache {
   private readonly cacheDir: string;
@@ -171,7 +190,9 @@ export class ShadcnRegistryCache {
   /**
    * Fetches one component payload: memory → disk cache → official registry.
    * Cache writes are atomic (tmp + rename) so concurrent builds never see a
-   * torn payload.
+   * torn payload. A cache-hit payload that fails the sanity check (empty or
+   * stub-like content) is discarded and re-fetched — a poisoned cache file
+   * must never ship broken components (Task 10C live fix).
    */
   async fetchComponent(name: string): Promise<ShadcnCacheFetchResult> {
     const cached = this.memory.get(name);
@@ -182,8 +203,12 @@ export class ShadcnRegistryCache {
     const path = this.cachePath(name);
     if (existsSync(path)) {
       const payload = JSON.parse(readFileSync(path, "utf8")) as ShadcnRegistryPayload;
-      this.memory.set(name, payload);
-      return { payload, cacheHit: true };
+      if (payloadLooksValid(payload)) {
+        this.memory.set(name, payload);
+        return { payload, cacheHit: true };
+      }
+      // Poisoned/stale cache entry — drop it and fall through to the network.
+      rmSync(path, { force: true });
     }
 
     const url = `${this.baseUrl}/${this.style}/${name}.json`;
