@@ -1,7 +1,7 @@
 {
   "name": "@orionstack/harness",
   "version": "0.1.0",
-  "description": "Orion headless kernel, stdio MCP server, and dev-server supervision for external coding harnesses.",
+  "description": "Orion headless kernel and dev-server supervision for external coding harnesses.",
   "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
   "repository": {
@@ -31,11 +31,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.3",
     "@orionstack/adapters": "workspace:*",
     "@orionstack/core": "workspace:*",
-    "@orionstack/security": "workspace:*",
-    "zod": "4.6.7"
+    "@orionstack/security": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

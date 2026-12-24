@@ -29,19 +29,20 @@ export interface RunCliOptions {
   readonly cwd?: string;
   /** Stream contract override (defaults to the real process streams). */
   readonly io?: CliIo;
-  /** MCP launcher override (tests stub this; production lazy-imports). */
-  readonly startMcp?: (cwd: string, version: string) => Promise<void>;
 }
 
 /** Top-level commands recognized for bin-name routing and unknown-command triage. */
 export const KNOWN_COMMANDS: readonly string[] = [
   "adapters",
+  "build",
   "check",
   "cli",
+  "decide",
+  "dev",
   "doctor",
   "help",
   "init",
-  "mcp",
+  "key",
   "schema",
 ];
 
@@ -51,7 +52,6 @@ function buildProgram(options: {
   commandContext: CommandContext;
   exitCode: { current: number };
   externalAgent: boolean;
-  startMcp?: (cwd: string, version: string) => Promise<void>;
 }): Command {
   const { binName, commandContext, exitCode, externalAgent } = options;
   const program = new Command();
@@ -182,7 +182,7 @@ function buildProgram(options: {
     program
       .command("check [path]")
       .description(
-        "Security + quality gate: static rules, dep audit, MCP lock integrity, then oxlint/oxfmt/tsc/vitest.",
+        "Security + quality gate: static rules, dep audit, then oxlint/oxfmt/tsc/vitest.",
       )
       .option("--json", "Emit the machine envelope on stdout", false)
       .option("--skip-lint", "Skip oxlint + oxfmt stages", false)
@@ -207,26 +207,154 @@ function buildProgram(options: {
     );
   });
 
-  // ── orion mcp ───────────────────────────────────────────────────────
-  const mcp = withHelp(
+  // ── orion key <set|status|remove|test> [provider] ────────────────────
+  const key = withHelp(
     program
-      .command("mcp")
+      .command("key")
       .description(
-        "Run the Orion MCP server over stdio: 4 deterministic tools (search options, option schema, inspect, check). stdout carries ONLY JSON-RPC frames.",
+        "BYOK keystore: store the decision-model API key once per machine (env → OS keychain → 0600 file).",
       ),
   );
-  mcp.action(async () => {
-    const startMcp =
-      options.startMcp ??
-      (async (sessionCwd: string, sessionVersion: string) => {
-        const harness = await import("@orionstack/harness");
-        await harness.startOrionMcpStdio({
-          cwd: sessionCwd,
-          ...(sessionVersion === undefined ? {} : { version: sessionVersion }),
-        });
-      });
-    await startMcp(commandContext.cwd, ORION_VERSION);
-    exitCode.current = EXIT_CODES.OK;
+  const keySet = withHelp(
+    key
+      .command("set [provider]")
+      .description("Store the key (masked TTY prompt or piped stdin; never echoed).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keySet.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "set",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyStatus = withHelp(
+    key
+      .command("status [provider]")
+      .description("Report keystore readiness (never prints key bytes).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyStatus.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "status",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyRemove = withHelp(
+    key
+      .command("remove [provider]")
+      .description("Remove the stored key from every persistent keystore tier.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyRemove.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "remove",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyTest = withHelp(
+    key
+      .command("test [provider]")
+      .description("Send a real 1-question noul ping to gemini-decision-2 (requires a key).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyTest.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "test",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+
+  // ── orion build [prompt] ────────────────────────────────────────────
+  const build = withHelp(
+    guardrailOptions(
+      program
+        .command("build [prompt]")
+        .description(
+          "Bounded Decision Loop build: decide → compile → verify (requires `orion key set google`).",
+        )
+        .option("--max-steps <n>", "Loop iteration bound (default 8, hard cap 10)")
+        .option("--no-install", "Skip `pnpm install` after dependency merges")
+        .option("--port <n>", "Dev-server port for --watch (default 3000)")
+        .option("--spec <jsonOrFile>", "Typed UI spec (inline JSON or file) — bypasses extraction")
+        .option("--watch", "Boot `orion dev` and health-probe every iteration", false),
+    ),
+  );
+  build.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/build.js");
+    const rawPort = opts["port"];
+    const rawSteps = opts["maxSteps"];
+    exitCode.current = await mod.runBuild(
+      prompt === undefined ? undefined : String(prompt),
+      {
+        diff: opts["diff"] === true,
+        dryRun: opts["dryRun"] === true,
+        json: opts["json"] === true,
+        maxSteps: typeof rawSteps === "string" ? Number.parseInt(rawSteps, 10) : undefined,
+        noInstall: opts["install"] === false,
+        overwrite: opts["overwrite"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+        spec: typeof opts["spec"] === "string" ? String(opts["spec"]) : undefined,
+        watch: opts["watch"] === true,
+      },
+      commandContext,
+    );
+  });
+
+  // ── orion decide [prompt] ───────────────────────────────────────────
+  const decide = withHelp(
+    program
+      .command("decide [prompt]")
+      .description("Single-pass decision query over the narrowed real options (requires a key).")
+      .option(
+        "--categories <list>",
+        "Comma-separated narrowing categories (default: all decision categories)",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false)
+      .option("--max-questions <n>", "Narrowing cap (default 25, max 35)"),
+  );
+  decide.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/decide.js");
+    const rawMax = opts["maxQuestions"];
+    exitCode.current = await mod.runDecide(
+      prompt === undefined ? undefined : String(prompt),
+      {
+        categories: typeof opts["categories"] === "string" ? String(opts["categories"]) : undefined,
+        json: opts["json"] === true,
+        maxQuestions: typeof rawMax === "string" ? Number.parseInt(rawMax, 10) : undefined,
+      },
+      commandContext,
+    );
+  });
+
+  // ── orion dev [--port 3000] ─────────────────────────────────────────
+  const dev = withHelp(
+    program
+      .command("dev")
+      .description("Boot the dev server with clean process-tree ownership (Ctrl-C stops it).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  dev.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/dev.js");
+    const rawPort = opts["port"];
+    exitCode.current = await mod.runDev(
+      {
+        json: opts["json"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+      },
+      commandContext,
+    );
   });
 
   // ── orion doctor ────────────────────────────────────────────────────
@@ -277,12 +405,12 @@ function printSessionBanner(io: CliIo, binName: string, externalAgent: boolean):
       "",
       "Quickstart:",
       `  ${binName} init my-app          Scaffold the clean Next.js base canvas`,
-      `  ${binName} build "<prompt>"     Decision-loop UI assembly (Task 10B)`,
-      `  ${binName} mcp                  Stdio MCP server for harness sessions`,
+      `  ${binName} key set google       Store the decision-model API key once (BYOK keystore)`,
+      `  ${binName} build "<prompt>"     Decision-loop UI assembly`,
       `  ${binName} cli search "<query>" Search reflected library options`,
       `  ${binName} check                Security + quality gate`,
       "",
-      "External harnesses: read AGENTS.md / .mcp.json and drive Orion via MCP or --json flags.",
+      "External harnesses: read AGENTS.md and drive Orion through shell commands with --json flags.",
       "",
     ].join("\n"),
   );
@@ -326,7 +454,6 @@ export async function runCli(
     commandContext,
     exitCode,
     externalAgent: ctx.isExternalAgent,
-    ...(options.startMcp === undefined ? {} : { startMcp: options.startMcp }),
   });
 
   const first = argvList[0];
@@ -342,7 +469,7 @@ export async function runCli(
       return EXIT_CODES.OK;
     }
     // Bare `orion`: interactive callers get the concise banner (v3 has no
-    // custom TUI — external harnesses drive Orion through MCP / --json).
+    // custom TUI — external harnesses drive Orion through --json commands).
     if (ctx.isInteractive && !jsonRequested) {
       printSessionBanner(io, binName, ctx.isExternalAgent);
       return EXIT_CODES.OK;
@@ -350,7 +477,7 @@ export async function runCli(
     const error = missingFlags(
       binName === "create-orion"
         ? "create-orion requires a project name."
-        : "No command provided. Non-interactive callers must pass an explicit command (or run `orion mcp` for agent sessions).",
+        : "No command provided. Non-interactive callers must pass an explicit command (run `orion --help` for the list).",
       {
         agentId: ctx.agentId,
         suggestedCommand: "orion --help",

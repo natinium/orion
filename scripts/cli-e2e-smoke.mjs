@@ -10,14 +10,18 @@
  *   3. `orion init smoke-base --yes --json --no-install` in a clean temp
  *      dir OUTSIDE the repo.
  *   4. Proves the canvas is zero-lock-in: zero `@orionstack/*` deps in the
- *      scaffolded package.json, agent docs shipped, no `.gitkeep`.
+ *      scaffolded package.json, agent docs shipped, no `.gitkeep`, no
+ *      `.mcp.json` (Task 10B CLI-first).
  *   5. `pnpm install` inside smoke-base (real npm deps only).
  *   6. `pnpm typecheck && pnpm lint && pnpm build && pnpm test` inside the
  *      scaffolded app (the untouched canvas compiles + its suite passes).
  *   7. `orion cli search "radius" --json` (real option reflection against
  *      the app's installed libraries).
  *   8. `orion doctor --json` (zero failing checks on the fresh canvas).
- *   9. `orion check <app> --json` (zero failing security stages).
+ *   9. `orion key status --json` (BYOK keystore surface, unkeyed on CI).
+ *  10. `orion build "..." --json` fails loudly with exit 2 MISSING_API_KEY
+ *      when unkeyed (zero offline guessing).
+ *  11. `orion check <app> --json` (zero failing security stages).
  *
  * Usage: `pnpm test:cli-smoke` (or `node scripts/cli-e2e-smoke.mjs`).
  * Env: ORION_SMOKE_KEEP=1 keeps the temp dirs for post-mortem.
@@ -166,7 +170,12 @@ function main() {
   must(!appDeps.includes("@orionstack/"), "canvas must ship ZERO @orionstack/* dependencies");
   must(existsSync(join(appDir, "AGENTS.md")), "AGENTS.md must ship");
   must(existsSync(join(appDir, "CLAUDE.md")), "CLAUDE.md must ship");
-  must(existsSync(join(appDir, ".mcp.json")), ".mcp.json must ship");
+  must(
+    !existsSync(join(appDir, ".mcp.json")),
+    ".mcp.json must NOT be emitted (Task 10B CLI-first)",
+  );
+  const agentDocs = readFileSync(join(appDir, "AGENTS.md"), "utf8");
+  must(!/\bmcp\b/i.test(agentDocs), "AGENTS.md must make zero MCP mentions");
   const keepFiles = [];
   collectFiles(appDir, keepFiles);
   must(
@@ -238,8 +247,61 @@ function main() {
   const lockInCheck = doctorEnvelope.data.checks.find((entry) => entry.id === "zero-lock-in");
   must(lockInCheck?.status === "pass", "doctor must confirm zero lock-in");
 
-  // ── 9. Security gate on the scaffolded app ──────────────────────────
-  step("9. orion check (static rules + dep audit on the fresh app)");
+  // ── 9. BYOK keystore surface on the fresh canvas ────────────────────
+  step("9. orion key status --json (unkeyed probe, zero key bytes)");
+  const keyStatus = run("orion key status", process.execPath, [bin, "key", "status", "--json"], {
+    cwd: appDir,
+    env: {
+      ...process.env,
+      HOME: appDir,
+      APPDATA: undefined,
+      GOOGLE_GENERATIVE_AI_API_KEY: "",
+      GEMINI_API_KEY: "",
+    },
+  });
+  must(keyStatus.ok, "orion key status failed", keyStatus.stderr.slice(-2000));
+  const keyEnvelope = JSON.parse(keyStatus.stdout);
+  must(keyEnvelope.ok === true, "key status envelope must be ok:true");
+  must(
+    keyEnvelope.data.provider === "google" &&
+      keyEnvelope.data.configured === false &&
+      keyEnvelope.data.source === "none",
+    "unkeyed probe reports provider=google configured=false source=none",
+    JSON.stringify(keyEnvelope.data),
+  );
+
+  // ── 10. Unkeyed build guard: exit 2, zero offline guessing ──────────
+  step("10. orion build --json fails loudly with exit 2 when unkeyed");
+  const unkeyedBuild = run(
+    "orion build unkeyed",
+    process.execPath,
+    [bin, "build", "a small todo tracker", "--json"],
+    {
+      cwd: appDir,
+      env: {
+        ...process.env,
+        HOME: appDir,
+        APPDATA: undefined,
+        GOOGLE_GENERATIVE_AI_API_KEY: "",
+        GEMINI_API_KEY: "",
+      },
+    },
+  );
+  must(
+    unkeyedBuild.status === 2,
+    "unkeyed orion build must exit 2 (MISSING_API_KEY)",
+    `exit ${unkeyedBuild.status} stderr ${unkeyedBuild.stderr.slice(-2000)}`,
+  );
+  // The failure envelope rides stdout (--json contract); stderr carries the human line.
+  const buildEnvelope = JSON.parse(unkeyedBuild.stdout);
+  must(
+    buildEnvelope.error?.code === "MISSING_API_KEY",
+    "failure envelope must carry code=MISSING_API_KEY",
+    JSON.stringify(buildEnvelope).slice(0, 400),
+  );
+
+  // ── 11. Security gate on the scaffolded app ──────────────────────────
+  step("11. orion check (static rules + dep audit on the fresh app)");
   const check = run(
     "orion check",
     process.execPath,

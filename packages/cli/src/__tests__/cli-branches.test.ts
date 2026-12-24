@@ -138,7 +138,7 @@ describe("doctor diagnostic branches", () => {
         entry.id === "provider-key",
     );
     expect(key?.status).toBe("pass");
-    expect(key?.detail).toContain("GOOGLE_GENERATIVE_AI_API_KEY");
+    expect(key?.detail).toContain("configured via the env tier");
   });
 
   it("zero-lock-in warns when @orionstack/* runtime deps are present", async () => {
@@ -235,7 +235,8 @@ describe("unknown commands", () => {
       error: { details: { available: string[] } };
     };
     expect(parsed.error.details.available).toContain("init");
-    expect(parsed.error.details.available).toContain("mcp");
+    expect(parsed.error.details.available).toContain("build");
+    expect(parsed.error.details.available).not.toContain("mcp");
     expect(parsed.error.details.available).not.toContain("generate");
     expect(parsed.error.details.available).not.toContain("eject");
   });

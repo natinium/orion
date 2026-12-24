@@ -29,5 +29,5 @@
     "templates/next-web/src/db/schema/todos.ts",
     "templates/next-web/src/features/todos/api.ts"
   ],
-  "ignoreBinaries": ["hyperfine"]
+  "ignoreBinaries": ["hyperfine", "dev"]
 }
