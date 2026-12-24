@@ -132,14 +132,14 @@ export async function compileDecidedTree(
   }
 
   // 4. Pinned dependency merge (package.json through the same guardrails).
+  //    Merges BOTH the engine deps the tree requires AND the real npm deps
+  //    the upstream shadcn payloads declare (`cn`, `radix-ui`, …) — live
+  //    new-york-v4 payloads import `cn` from the `cn` package (Task 10C fix).
   let mergedDependencies: readonly string[] = [];
   const packageJsonSource = readProjectFile(projectRoot, "package.json");
-  if (packageJsonSource !== undefined && tree.requiredNpmDeps.length > 0) {
-    const merged = mergeRequiredDependencies(
-      packageJsonSource,
-      tree.requiredNpmDeps,
-      PINNED_VERSIONS,
-    );
+  const requiredDeps = [...new Set([...tree.requiredNpmDeps, ...shadcn.missingDependencies])];
+  if (packageJsonSource !== undefined && requiredDeps.length > 0) {
+    const merged = mergeRequiredDependencies(packageJsonSource, requiredDeps, PINNED_VERSIONS);
     vfs.writeFile("package.json", merged);
     emitted.push("package.json");
     const before = JSON.parse(packageJsonSource) as { dependencies?: Record<string, string> };

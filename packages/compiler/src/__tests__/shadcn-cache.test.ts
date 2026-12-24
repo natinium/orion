@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -100,6 +100,38 @@ describe("ShadcnRegistryCache", () => {
     const hit = await second.fetchComponent("button");
     expect(hit.cacheHit).toBe(true);
     expect(hit.payload.files[0]?.content).toContain("@/registry/new-york-v4/ui/slot");
+  });
+
+  it("heals a poisoned cache entry by re-fetching real content (Task 10C)", async () => {
+    const dir = scratch();
+    const cacheDir = join(dir, "cache");
+    // Seed the cache with the stub-like payload observed live in the wild
+    // (placeholder `return null` body, under 80 chars of real content).
+    const poisoned = {
+      name: "button",
+      type: "registry:ui",
+      dependencies: [],
+      files: [
+        {
+          path: "registry/new-york-v4/ui/button.tsx",
+          type: "registry:ui",
+          content:
+            'import { cn } from "@/lib/utils";\n\nexport function button() {\n  return null;\n}\n',
+        },
+      ],
+    };
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(cacheDir, "button.json"), JSON.stringify(poisoned), "utf8");
+
+    const cache = new ShadcnRegistryCache({ cacheDir, fetchFn: fixtureFetch() });
+    const healed = await cache.fetchComponent("button");
+    expect(healed.cacheHit).toBe(false); // the poisoned entry must be re-fetched
+    expect(healed.payload.dependencies).toEqual(["cn", "radix-ui"]);
+    expect(healed.payload.files[0]?.content).toContain("@/registry/new-york-v4/ui/slot");
+    // The healed payload replaces the poisoned file on disk.
+    const hit = await cache.fetchComponent("button");
+    expect(hit.cacheHit).toBe(true);
+    expect(hit.payload.dependencies).toEqual(["cn", "radix-ui"]);
   });
 
   it("surfaces a typed error on registry 404s", async () => {

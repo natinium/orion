@@ -5,7 +5,12 @@ import type {
 import type { UnifiedOption } from "@orionstack/adapters";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
 import { guardedDecide, type DecisionCallTelemetry } from "../decide/call-guard";
-import { extractFreeformUiSpec, type FreeformUiSpec } from "../extract/freeform-extractor";
+import {
+  extractFreeformUiSpec,
+  type FreeformUiSpec,
+  type FreeformExtractTelemetry,
+  type ExtractTelemetrySink,
+} from "../extract/freeform-extractor";
 import { buildPass1Questions, buildPass2Questions, type RegionType } from "./grammar";
 import {
   buildDecidedUiTree,
@@ -89,6 +94,8 @@ export interface DecisionLoopOptions {
   readonly maxSteps?: number;
   /** Dev-server probe URL (--watch mode). */
   readonly probeUrl?: string;
+  /** Optional sink for the standalone extraction call's real usage (Task 10C). */
+  readonly onExtractTelemetry?: ExtractTelemetrySink;
   /** Sleep override for deterministic backoff in tests. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** PRNG override for deterministic jitter in tests. */
@@ -109,6 +116,8 @@ export interface DecisionLoopStepTelemetry {
     readonly structuralKeys: readonly string[];
     readonly reflectedKeys: readonly string[];
   };
+  /** Telemetry of the `is_goal_complete` completion check (every step). */
+  readonly completion?: DecisionCallTelemetry;
   readonly compile: { readonly ok: boolean; readonly files: readonly string[] };
   readonly lintOk: boolean;
   readonly tscOk: boolean;
@@ -126,6 +135,8 @@ export interface DecisionLoopResult {
   readonly files: readonly string[];
   readonly tree?: DecidedUiTree;
   readonly spec: FreeformUiSpec;
+  /** Real extraction-call usage (present ONLY in standalone mode, no --spec). */
+  readonly extractTelemetry?: FreeformExtractTelemetry;
 }
 
 /** Reads a choice answer with a hard default — never guesses silently. */
@@ -199,12 +210,13 @@ export async function runDecisionBuildLoop(
   // --spec bypasses extraction entirely (zero extract calls).
   let spec: FreeformUiSpec;
   let extracted = false;
+  let extractTelemetry: FreeformExtractTelemetry | undefined;
   if (options.spec !== undefined) {
     spec = options.spec;
   } else {
     if (options.extractModel === undefined) {
       throw new OrionError(
-        "No --spec provided and no extraction model configured — pass an explicit extractModel (gemini-2.5-flash) or a --spec file.",
+        "No --spec provided and no extraction model configured — pass an explicit extractModel (gemini-3.5-flash) or a --spec file.",
         {
           code: "MISSING_REQUIRED_FLAGS",
           exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
@@ -212,7 +224,11 @@ export async function runDecisionBuildLoop(
         },
       );
     }
-    spec = await extractFreeformUiSpec(options.prompt, options.extractModel);
+    const sink: ExtractTelemetrySink = (telemetry) => {
+      extractTelemetry = telemetry;
+      options.onExtractTelemetry?.(telemetry);
+    };
+    spec = await extractFreeformUiSpec(options.prompt, options.extractModel, sink);
     extracted = true;
   }
 
@@ -362,6 +378,7 @@ export async function runDecisionBuildLoop(
             },
           }),
       compile: { ok: compileOk, files: compile.files },
+      completion: completion.telemetry,
       lintOk,
       tscOk,
       httpOk: http === undefined ? undefined : httpOk,
@@ -373,7 +390,15 @@ export async function runDecisionBuildLoop(
     callbacks.onStep?.(entry);
 
     if (done) {
-      return { done: true, reason, steps, files, tree: lastTree, spec };
+      return {
+        done: true,
+        reason,
+        steps,
+        files,
+        tree: lastTree,
+        spec,
+        ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+      };
     }
     lastDiagnostics = diagnosticsFrom(lint, tsc, http);
   }
@@ -385,5 +410,6 @@ export async function runDecisionBuildLoop(
     files,
     tree: lastTree,
     spec,
+    ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
   };
 }

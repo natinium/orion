@@ -8,6 +8,12 @@ importers:
 
   .:
     devDependencies:
+      '@ai-sdk/google':
+        specifier: 4.0.149
+        version: 4.0.149(zod@4.6.7)
+      '@axe-core/playwright':
+        specifier: 4.14.1
+        version: 4.14.1(playwright-core@1.66.1)
       '@changesets/cli':
         specifier: 2.31.1
         version: 2.31.1(@types/node@24.19.5)
@@ -26,6 +32,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
+      ai:
+        specifier: 7.1.15
+        version: 7.1.15(zod@4.6.7)
       husky:
         specifier: 9.1.7
         version: 9.1.7
@@ -44,6 +53,9 @@ importers:
       oxlint-tsgolint:
         specifier: 7.1.2000
         version: 7.1.2000
+      playwright:
+        specifier: ^1.66.1
+        version: 1.66.1
       turbo:
         specifier: 2.11.17
         version: 2.11.17

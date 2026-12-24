@@ -23,19 +23,28 @@ afterAll(() => {
 });
 
 describe("orion init", () => {
-  it("fails fast (exit 2) on a missing name in non-interactive mode — never hangs", async () => {
-    const io = makeIo({}, false);
-    const code = await runCli(["init"], {
-      binName: "orion",
-      io,
-      cwd: scratch("orion-init-missing-"),
-    });
-    expect(code).toBe(2);
-    expect(JSON.parse(io.err())).toMatchObject({
-      ok: false,
-      error: { code: "MISSING_REQUIRED_FLAGS" },
-    });
-  });
+  it(
+    "fails fast (exit 2) on a missing name in non-interactive mode — never hangs",
+    async () => {
+      const io = makeIo({}, false);
+      const code = await runCli(["init"], {
+        binName: "orion",
+        io,
+        cwd: scratch("orion-init-missing-"),
+      });
+      expect(code).toBe(2);
+      expect(JSON.parse(io.err())).toMatchObject({
+        ok: false,
+        error: { code: "MISSING_REQUIRED_FLAGS" },
+      });
+    },
+    // "Never hangs" is about unbounded waiting, not about the default 5s:
+    // the CLI command graph is ESM-loaded in-process, and under full
+    // monorepo parallel test load that cold load alone can exceed 5s
+    // (observed 7s with 8+ concurrent vitest workers). 30s still proves a
+    // bounded fail-fast while removing the load-dependent flake.
+    30_000,
+  );
 
   it("scaffolds the clean base canvas with --json: envelope on stdout, summary on stderr", async () => {
     const cwd = scratch("orion-init-full-");

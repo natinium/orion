@@ -100,6 +100,15 @@ describe("runDecisionBuildLoop", () => {
     expect(model.calls[0]?.questionIds).toContain("layout__root_shell");
     expect(model.calls[1]?.questionIds).toContain("form__engine");
     expect(model.calls[2]?.questionIds).toEqual(["is_goal_complete"]);
+    // Regression (Task 10C): the completion call must ride the step
+    // telemetry so `--json` consumers can account for EVERY decision call's
+    // tokens — not just pass1/pass2.
+    const stepZero = result.steps[0] as {
+      completion?: { questionCount: number; modelId: string };
+    };
+    expect(stepZero.completion).toBeDefined();
+    expect(stepZero.completion?.questionCount).toBe(1);
+    expect(stepZero.completion?.modelId).toBe("gemini-decision-2");
   });
 
   it("makes ZERO extract calls when --spec is provided", async () => {

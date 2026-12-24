@@ -138,11 +138,18 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   );
 
   // ── imports (exactly the used set) ────────────────────────────────────
-  const imports: string[] = [
-    usesMemo
+  // useCallback only when a delete/toggle handler exists; useMemo only when
+  // tabs/stats/table derivations exist (unused hooks fail noUnusedLocals).
+  const usesCallback = hasDelete || hasToggle;
+  const reactImport =
+    usesMemo && usesCallback
       ? 'import { useCallback, useMemo, useState } from "react";'
-      : 'import { useCallback, useState } from "react";',
-  ];
+      : usesMemo
+        ? 'import { useMemo, useState } from "react";'
+        : usesCallback
+          ? 'import { useCallback, useState } from "react";'
+          : 'import { useState } from "react";';
+  const imports: string[] = [reactImport];
   if (useTanstackForm) {
     imports.push('import { useForm } from "@tanstack/react-form";');
     imports.push('import { z } from "zod";');
@@ -239,9 +246,13 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
       );
     }
   }
-  stateLines.push(`  const removeItem = useCallback((id: string) => {
+  // removeItem is emitted ONLY when a delete affordance is decided — an
+  // unused local fails `tsc --noEmit` (noUnusedLocals) on the canvas.
+  if (hasDelete) {
+    stateLines.push(`  const removeItem = useCallback((id: string) => {
     setItems((current) => current.filter((item) => item.id !== id));
   }, []);`);
+  }
   if (hasToggle) {
     stateLines.push(`  const toggleItem = useCallback((id: string, done: boolean) => {
     setItems((current) => current.map((item) => (item.id === id ? { ...item, done } : item)));
@@ -355,7 +366,7 @@ ${[
           fieldJsx.push(`        <form.Field name="${field.name}">
           {(field) => (
             <Select value={field.state.value} onValueChange={(value) => field.handleChange(value)}>
-              <SelectTrigger className="w-40">
+              <SelectTrigger aria-label={${label}} className="w-40">
                 <SelectValue placeholder={${label}} />
               </SelectTrigger>
               <SelectContent>
@@ -425,7 +436,7 @@ ${fieldJsx.join("\n")}
           fieldJsx.push(`        <div className="flex flex-col gap-1 text-sm">
           {${label}}
           <Select value={${field.name}} onValueChange={set${pascalCase(field.name)}}>
-            <SelectTrigger className="w-40">
+            <SelectTrigger aria-label={${label}} className="w-40">
               <SelectValue placeholder={${label}} />
             </SelectTrigger>
             <SelectContent>

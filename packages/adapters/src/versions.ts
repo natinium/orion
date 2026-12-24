@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { OrionError } from "@orionstack/core";
 
 /**
@@ -10,35 +10,26 @@ import { OrionError } from "@orionstack/core";
  */
 
 /**
- * Walks up from the resolved package entry to the package root (never
- * relying on `<pkg>/package.json` subpath resolution — many `exports` maps
- * forbid it, which broke Windows resolution in Task 04).
+ * Walks up from `base` through `node_modules` directories looking for a
+ * physically-present `packageName` (manifest name must match, or be absent).
+ * Mirrors `directNodeModulesRoot` in `dts-inspect.ts` — the same export-maps
+ * that forbid `<pkg>/package.json` subpath resolution also break
+ * `require.resolve()` for runtime-only entries (Task 10C live fix: this is
+ * what kept the tanstack-table adapter silent on real canvases).
  */
-export function resolvePackageRoot(
-  projectRoot: string,
-  packageName: string,
-  resolveFrom?: string,
-): string | undefined {
-  let require: NodeRequire;
-  try {
-    require = createRequire(join(resolveFrom ?? projectRoot, "package.json"));
-  } catch {
-    return undefined;
-  }
-  let entry: string | undefined;
-  try {
-    entry = require.resolve(packageName);
-  } catch {
-    return undefined;
-  }
-  let current = dirname(entry);
+function directNodeModulesRootWalk(base: string, packageName: string): string | undefined {
+  let current = base;
   for (;;) {
-    if (existsSync(join(current, "package.json"))) {
-      const manifest = JSON.parse(readFileSync(join(current, "package.json"), "utf8")) as {
-        name?: string;
-      };
-      if (manifest.name === packageName) {
-        return current;
+    const candidate = join(current, "node_modules", packageName);
+    const manifestPath = join(candidate, "package.json");
+    if (existsSync(manifestPath)) {
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { name?: string };
+        if (manifest.name === undefined || manifest.name === packageName) {
+          return candidate;
+        }
+      } catch {
+        // Unreadable manifest — keep walking.
       }
     }
     const parent = dirname(current);
@@ -47,6 +38,53 @@ export function resolvePackageRoot(
     }
     current = parent;
   }
+}
+
+/**
+ * Walks up from the resolved package entry to the package root (never
+ * relying on `<pkg>/package.json` subpath resolution — many `exports` maps
+ * forbid it, which broke Windows resolution in Task 04). When
+ * `require.resolve()` fails entirely (runtime-only `exports` conditions,
+ * nested `node_modules` layouts), a direct physical lookup under
+ * `node_modules` takes over before giving up.
+ */
+export function resolvePackageRoot(
+  projectRoot: string,
+  packageName: string,
+  resolveFrom?: string,
+): string | undefined {
+  // createRequire rejects relative filenames — always absolutize the base.
+  let require: NodeRequire;
+  try {
+    require = createRequire(join(resolve(resolveFrom ?? projectRoot), "package.json"));
+  } catch {
+    return undefined;
+  }
+  let entry: string | undefined;
+  try {
+    entry = require.resolve(packageName);
+  } catch {
+    // Fall through to the physical node_modules walk below.
+  }
+  if (entry !== undefined) {
+    let current = dirname(entry);
+    for (;;) {
+      if (existsSync(join(current, "package.json"))) {
+        const manifest = JSON.parse(readFileSync(join(current, "package.json"), "utf8")) as {
+          name?: string;
+        };
+        if (manifest.name === packageName) {
+          return current;
+        }
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        return undefined;
+      }
+      current = parent;
+    }
+  }
+  return directNodeModulesRootWalk(resolveFrom ?? projectRoot, packageName);
 }
 
 /** Exact installed version of `packageName`, or `undefined` when absent. */
