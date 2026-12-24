@@ -1,13 +1,13 @@
 {
-  "name": "@orionstack/registry",
+  "name": "@orionstack/adapters",
   "version": "0.1.0",
-  "description": "Orion closed capability registry: input schemas, offline MiniSearch, base62 presets, meta-manifest codegen.",
+  "description": "Orion per-library option reflectors: real shadcn / Tailwind v4 / TanStack / Next.js / Zod options reflected into one Google-Decisions-compliant registry with 2-tier MiniSearch narrowing.",
   "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/natinium/orion.git",
-    "directory": "packages/registry"
+    "directory": "packages/adapters"
   },
   "files": [
     "dist",
@@ -26,17 +26,24 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsdown && node scripts/emit-meta.mjs",
+    "build": "tsdown && node scripts/emit-options.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
     "@orionstack/core": "workspace:*",
     "minisearch": "7.2.0",
+    "postcss": "8.5.35",
+    "ts-morph": "29.0.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@tanstack/react-form": "1.33.6",
+    "@tanstack/react-table": "9.3.1",
     "@types/node": "24.19.5",
+    "next": "16.5.3",
+    "shadcn": "4.24.1",
+    "tailwindcss": "4.3.5",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
