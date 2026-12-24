@@ -207,6 +207,75 @@ function buildProgram(options: {
     );
   });
 
+  // ── orion key <set|status|remove|test> [provider] ────────────────────
+  const key = withHelp(
+    program
+      .command("key")
+      .description(
+        "BYOK keystore: store the decision-model API key once per machine (env → OS keychain → 0600 file).",
+      ),
+  );
+  const keySet = withHelp(
+    key
+      .command("set [provider]")
+      .description("Store the key (masked TTY prompt or piped stdin; never echoed).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keySet.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "set",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyStatus = withHelp(
+    key
+      .command("status [provider]")
+      .description("Report keystore readiness (never prints key bytes).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyStatus.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "status",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyRemove = withHelp(
+    key
+      .command("remove [provider]")
+      .description("Remove the stored key from every persistent keystore tier.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyRemove.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "remove",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyTest = withHelp(
+    key
+      .command("test [provider]")
+      .description("Send a real 1-question noul ping to gemini-decision-2 (requires a key).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyTest.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "test",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+
   // ── orion doctor ────────────────────────────────────────────────────
   const doctor = withHelp(
     program

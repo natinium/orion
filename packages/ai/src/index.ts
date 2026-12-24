@@ -22,3 +22,47 @@ export {
   type EvaluateSafetyGateOptions,
   type SafetyGateResult,
 } from "./decide/safety-gate";
+
+// Task 10B — BYOK keystore, real Google engine, call guard, freeform extract.
+export {
+  defaultCredentialsPath,
+  getGoogleKeyStatus,
+  removeGoogleApiKey,
+  resolveGoogleApiKey,
+  setGoogleApiKey,
+  KEYCHAIN_ACCOUNT,
+  KEYCHAIN_SERVICE,
+  type GoogleKeyResolution,
+  type GoogleKeySetResult,
+  type GoogleKeySource,
+  type GoogleKeyStatus,
+  type KeystoreOptions,
+} from "./keystore";
+export {
+  createOrionGoogleRegistry,
+  DEFAULT_DECISION_MODEL_ID,
+  DEFAULT_EXTRACT_MODEL_ID,
+  GOOGLE_DECISIONS_BASE_URL,
+  type OrionGoogleRegistry,
+  type OrionGoogleRegistryOptions,
+} from "./providers";
+export {
+  assertWithinTokenBudget,
+  estimateDecisionPayloadTokens,
+  guardedDecide,
+  FREE_TIER_TPM_CEILING,
+  LOW_CONFIDENCE_THRESHOLD,
+  PAID_INPUT_PRICE_PER_MTOK,
+  TARGET_INPUT_TOKENS_PER_PASS,
+  type CallGuardEstimate,
+  type DecisionCallTelemetry,
+  type GuardedDecideOptions,
+  type GuardedDecideOutcome,
+  type GuardedDecideResult,
+} from "./decide/call-guard";
+export {
+  extractFreeformUiSpec,
+  FreeformUiSpecSchema,
+  type FreeformUiField,
+  type FreeformUiSpec,
+} from "./extract/freeform-extractor";

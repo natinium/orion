@@ -1,4 +1,5 @@
 import { EXIT_CODES, SQUAT_BLOCKLIST } from "@orionstack/core";
+import { getGoogleKeyStatus } from "@orionstack/ai";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -122,17 +123,14 @@ export async function runDoctor(
       : check("pnpm", "fail", "pnpm is not reachable on PATH", "npm install -g pnpm@10"),
   );
 
-  // 3. Decision-provider key readiness (BYOK; never resolved here).
-  const googleKey =
-    typeof env["GOOGLE_GENERATIVE_AI_API_KEY"] === "string" &&
-    env["GOOGLE_GENERATIVE_AI_API_KEY"]!.length > 0;
-  const geminiKey = typeof env["GEMINI_API_KEY"] === "string" && env["GEMINI_API_KEY"]!.length > 0;
-  if (googleKey || geminiKey) {
+  // 3. Decision-provider key readiness (BYOK keystore; never resolved here).
+  const keyStatus = await getGoogleKeyStatus({ env });
+  if (keyStatus.configured) {
     checks.push(
       check(
         "provider-key",
         "pass",
-        `Google decision provider key present (${googleKey ? "GOOGLE_GENERATIVE_AI_API_KEY" : "GEMINI_API_KEY"}).`,
+        `Google decision provider key configured via the ${keyStatus.source} tier.`,
       ),
     );
   } else {
@@ -140,8 +138,8 @@ export async function runDoctor(
       check(
         "provider-key",
         "warn",
-        "No GOOGLE_GENERATIVE_AI_API_KEY / GEMINI_API_KEY — AI decision calls will fail loudly (exit 2) until a key is set.",
-        "export GOOGLE_GENERATIVE_AI_API_KEY=your-key",
+        "No Google decision-model key in the keystore or env — AI decision calls will fail loudly (exit 2) until a key is set.",
+        "orion key set google",
       ),
     );
   }

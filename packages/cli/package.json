@@ -37,6 +37,7 @@
   "dependencies": {
     "@clack/prompts": "1.9.0",
     "@orionstack/adapters": "workspace:*",
+    "@orionstack/ai": "workspace:*",
     "@orionstack/compiler": "workspace:*",
     "@orionstack/core": "workspace:*",
     "@orionstack/harness": "workspace:*",

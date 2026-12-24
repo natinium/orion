@@ -48,7 +48,7 @@ const DEFAULT_OLLAMA_MODEL = "llama3.2";
 /** Thrown when an AI decision call runs with no provider configured. */
 export function missingApiKeyError(): OrionError {
   return new OrionError(
-    "No decision-model provider is configured. Orion never guesses decisions: set GOOGLE_GENERATIVE_AI_API_KEY (or GEMINI_API_KEY) for the v3 gemini-decision-2 engine, or pass an explicit model instance for tests/embeddings.",
+    "No decision-model provider is configured. Orion never guesses decisions: run `orion key set google` once (BYOK keystore) or set GOOGLE_GENERATIVE_AI_API_KEY (or GEMINI_API_KEY) for the v3 gemini-decision-2 engine, or pass an explicit model instance for tests/embeddings.",
     {
       code: "MISSING_API_KEY",
       details: {
@@ -56,7 +56,7 @@ export function missingApiKeyError(): OrionError {
         setupDoc: "docs/v3/03-component-prds.md (C3-FR-1)",
       },
       exitCode: 2,
-      fixCommand: "export GOOGLE_GENERATIVE_AI_API_KEY=your-key   # or GEMINI_API_KEY",
+      fixCommand: "orion key set google",
     },
   );
 }
