@@ -22,11 +22,12 @@
     },
     "templates/base": {
       "ignoreDependencies": ["class-variance-authority", "lucide-react", "@tailwindcss/postcss"]
-    },
-    "templates/next-web": {
-      "exclude": ["exports", "types"]
     }
   },
-  "ignore": ["fixtures/security-negative-app/**"],
+  "ignore": [
+    "fixtures/security-negative-app/**",
+    "templates/next-web/src/db/schema/todos.ts",
+    "templates/next-web/src/features/todos/api.ts"
+  ],
   "ignoreBinaries": ["hyperfine"]
 }
