@@ -158,81 +158,34 @@ describe("bare-invocation semantics", () => {
     expect(io.err()).toContain("No command provided");
   });
 
-  it("bare orion interactive launches the Ink TUI and exits 0", async () => {
+  it("bare orion interactive prints the concise session banner and exits 0 (no TUI)", async () => {
     const io = makeIo({}, true);
-    const launches: string[] = [];
-    const code = await runCli([], {
-      binName: "orion",
-      io,
-      harness: {
-        startMini: async () => {
-          launches.push("mini");
-        },
-        startMcp: async () => {
-          launches.push("mcp");
-        },
-        startTui: async (deps) => {
-          launches.push(deps.isExternalAgent ? "tui-agent" : "tui");
-          expect(deps.cwd).toBeTypeOf("string");
-        },
-        supportsRawMode: () => true,
-      },
-    });
+    const code = await runCli([], { binName: "orion", io });
     expect(code).toBe(0);
-    expect(launches).toEqual(["tui"]);
     expect(io.out()).toBe("");
+    expect(io.err()).toContain("Orion v0.1.0");
+    expect(io.err()).toContain("orion init my-app");
+    expect(io.err()).toContain("orion mcp");
   });
 
-  it("orion --mini launches the readline mini session even non-TTY", async () => {
-    const io = makeIo({}, false);
-    const launches: string[] = [];
-    const code = await runCli(["--mini"], {
-      binName: "orion",
-      io,
-      harness: {
-        startMini: async () => {
-          launches.push("mini");
-        },
-        startMcp: async () => {
-          launches.push("mcp");
-        },
-        startTui: async () => {
-          launches.push("tui");
-        },
-      },
-    });
-    expect(code).toBe(0);
-    expect(launches).toEqual(["mini"]);
+  it("bare orion external agent fails fast with the agent id (agents are non-interactive)", async () => {
+    const io = makeIo({ CLAUDECODE: "1" }, true);
+    const code = await runCli([], { binName: "orion", io });
+    expect(code).toBe(2);
+    const parsed = JSON.parse(io.err()) as {
+      error: { details: { agentId: string | null } };
+    };
+    expect(parsed.error.details.agentId).toBeTruthy();
   });
 
-  it("orion mcp starts the stdio MCP server (lazy harness import)", async () => {
-    const io = makeIo({}, false);
-    const launches: string[] = [];
-    const code = await runCli(["mcp"], {
-      binName: "orion",
-      io,
-      harness: {
-        startMini: async () => {
-          launches.push("mini");
-        },
-        startMcp: async (cwd, version) => {
-          launches.push(`mcp:${version}:${typeof cwd}`);
-        },
-        startTui: async () => {
-          launches.push("tui");
-        },
-      },
-    });
-    expect(code).toBe(0);
-    expect(launches).toEqual(["mcp:0.1.0:string"]);
-  });
-
-  it("orion --help lists the interactive session and mcp command", async () => {
+  it("orion --help lists the command surface", async () => {
     const io = makeIo({}, false);
     const code = await runCli(["--help"], { binName: "orion", io });
     expect(code).toBe(0);
     expect(io.out()).toContain("mcp");
     expect(io.out()).toContain("Run the Orion MCP server over stdio");
+    expect(io.out()).toContain("adapters");
+    expect(io.out()).toContain("search");
   });
 
   it("orion --version prints the version to stdout and exits 0", async () => {

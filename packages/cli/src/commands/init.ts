@@ -1,22 +1,4 @@
-import { EXIT_CODES, OrionError } from "@orionstack/core";
-import {
-  PRESET_DBS,
-  PRESET_DEPLOYS,
-  PRESET_FONTS,
-  PRESET_RADII,
-  PRESET_STYLES,
-  PRESET_THEMES,
-  decodePreset,
-} from "@orionstack/registry";
-import type {
-  PresetDb,
-  PresetDeploy,
-  PresetFont,
-  PresetRadius,
-  PresetSelection,
-  PresetStyle,
-  PresetTheme,
-} from "@orionstack/registry";
+import { EXIT_CODES } from "@orionstack/core";
 import { spawnSync } from "node:child_process";
 import { basename, resolve } from "node:path";
 import { compileInit, formatPathsWithOxfmt } from "@orionstack/compiler";
@@ -24,24 +6,18 @@ import { isJsonRequested, missingFlags } from "../command-context";
 import type { CommandContext, GuardrailFlags } from "../command-context";
 import { writeJsonData } from "../io";
 import { createPromptOverwrite } from "../prompts";
-import type { InteractivePrompts } from "../prompts";
 
 /**
- * `orion init [name]` — scaffolds a complete Orion application from the
- * next-web reference template. Interactive humans get clack prompts on
- * stderr; agents and CI get strict fail-fast validation (exit 2, never a
- * hanging stdin read).
+ * `orion init [name]` — scaffolds the clean-room `templates/base` canvas:
+ * standard Next.js + Tailwind v4 + shadcn with ZERO `@orionstack/*` runtime
+ * dependencies. Interactive humans get clack prompts on stderr; agents and
+ * CI get strict fail-fast validation (exit 2, never a hanging stdin read).
  */
 
 /** CLI options for `orion init`. */
 export interface InitCommandOptions extends GuardrailFlags {
-  readonly db?: string;
-  readonly deploy?: string;
   readonly name?: string;
   readonly noInstall?: boolean;
-  readonly preset?: string;
-  /** Natural-language prefill (DecisionModelV4 when keyed, else offline). */
-  readonly prompt?: string;
   readonly yes?: boolean;
 }
 
@@ -55,8 +31,6 @@ interface InstallOutcome {
 export interface InitDeps {
   /** Dependency installer; defaults to `pnpm install` in the new project. */
   readonly install?: (projectRoot: string) => InstallOutcome;
-  /** Prompt surface override (defaults to clack on stderr). */
-  readonly prompts?: InteractivePrompts;
 }
 
 /** Installs dependencies with pnpm, piping all output to stderr. */
@@ -71,69 +45,6 @@ function defaultInstall(projectRoot: string): InstallOutcome {
   return { ok: result.status === 0, output };
 }
 
-function invalidValue(message: string, details: Record<string, unknown>): OrionError {
-  return missingFlags(message, details);
-}
-
-/** Resolves db/deploy from preset + flags, strictly validating values. */
-function resolveDbDeploy(options: InitCommandOptions): {
-  db: PresetDb | undefined;
-  deploy: PresetDeploy | undefined;
-  presetSelection: PresetSelection | undefined;
-} {
-  let presetSelection: PresetSelection | undefined;
-  if (options.preset !== undefined) {
-    try {
-      presetSelection = decodePreset(options.preset);
-    } catch (cause) {
-      throw new OrionError(
-        cause instanceof Error ? `Invalid --preset: ${cause.message}` : "Invalid --preset value.",
-        {
-          cause,
-          code: "CONFIG_INVALID",
-          exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
-          fixCommand: "orion init my-app --db libsql --deploy vercel --yes --json",
-        },
-      );
-    }
-  }
-
-  let db: PresetDb | undefined;
-  if (options.db !== undefined) {
-    if (!(PRESET_DBS as readonly string[]).includes(options.db)) {
-      throw invalidValue(`Invalid --db "${options.db}".`, {
-        allowed: PRESET_DBS,
-        received: options.db,
-      });
-    }
-    db = options.db as PresetDb;
-  }
-  let deploy: PresetDeploy | undefined;
-  if (options.deploy !== undefined) {
-    if (!(PRESET_DEPLOYS as readonly string[]).includes(options.deploy)) {
-      throw invalidValue(`Invalid --deploy "${options.deploy}".`, {
-        allowed: PRESET_DEPLOYS,
-        received: options.deploy,
-      });
-    }
-    deploy = options.deploy as PresetDeploy;
-  }
-  if (presetSelection !== undefined) {
-    // Explicit flags win over the packed preset; the preset supplies defaults.
-    return {
-      db: db ?? presetSelection.db,
-      deploy: deploy ?? presetSelection.deploy,
-      presetSelection,
-    };
-  }
-  return { db, deploy, presetSelection: undefined };
-}
-
-const STYLE_OPTIONS = PRESET_STYLES.map((value) => ({ label: `Style: ${value}`, value }));
-const THEME_OPTIONS = PRESET_THEMES.map((value) => ({ label: `Theme: ${value}`, value }));
-const FONT_OPTIONS = PRESET_FONTS.map((value) => ({ label: `Font: ${value}`, value }));
-const RADIUS_OPTIONS = PRESET_RADII.map((value) => ({ label: `Radius: ${value}`, value }));
-
 /**
  * Runs `orion init`. Returns the process exit code.
  */
@@ -142,163 +53,31 @@ export async function runInit(
   command: CommandContext,
   deps: InitDeps = {},
 ): Promise<number> {
-  const { ctx, io, prompts } = command;
+  const { ctx, io } = command;
   const interactive = ctx.isInteractive;
-  const getPrompts = async (): Promise<InteractivePrompts> => deps.prompts ?? prompts.get();
-
-  // --prompt prefill: external agents get the deterministic offline
-  // heuristic (no model wake-up); humans get the resolved DecisionModelV4
-  // when a key exists. Explicit flags ALWAYS win (pruner enforces this).
-  if (options.prompt !== undefined && options.prompt.trim() !== "") {
-    const { pruneInitQuestions, resolveDecisionModel } = await import("@orionstack/ai");
-    const resolution = (
-      ctx.isExternalAgent ? { source: "none", tier: "offline" } : await resolveDecisionModel()
-    ) as import("@orionstack/ai").DecisionModelResolution;
-    const pruned = await pruneInitQuestions({
-      flags: { db: options.db, deploy: options.deploy, name: options.name },
-      prompt: options.prompt,
-      ...(resolution.tier === "offline" ? {} : { resolution }),
-    });
-    io.stderr(
-      `◆ --prompt resolved (${pruned.mode}): db=${pruned.db ?? "prompt-unspecified"} deploy=${pruned.deploy ?? "prompt-unspecified"} name=${pruned.suggestedName ?? "unspecified"}\n`,
-    );
-    if (options.db === undefined && pruned.db !== undefined) {
-      options = { ...options, db: pruned.db };
-    }
-    if (options.deploy === undefined && pruned.deploy !== undefined) {
-      options = { ...options, deploy: pruned.deploy };
-    }
-    if (options.name === undefined && pruned.suggestedName !== undefined) {
-      options = { ...options, name: pruned.suggestedName };
-    }
-  }
-
-  const { db, deploy, presetSelection } = resolveDbDeploy(options);
   let name = options.name;
 
-  if (interactive) {
-    const p = await getPrompts();
-    if (name === undefined || name.trim() === "") {
-      const asked = await p.text("Project name (also the npm package name)", "my-app");
-      if (asked === null) {
-        io.stderr("✗ Init aborted.\n");
-        return EXIT_CODES.ABORTED_CONFIRMATION;
-      }
-      name = asked.trim();
+  if (interactive && name === undefined) {
+    const prompts = await command.prompts.get();
+    const asked = await prompts.text("Project name (also the npm package name)", "my-app");
+    if (asked === null) {
+      io.stderr("✗ Init aborted.\n");
+      return EXIT_CODES.ABORTED_CONFIRMATION;
     }
+    name = asked.trim();
   }
 
   if (name === undefined || name.trim() === "") {
     throw missingFlags(
       "init requires a project name when running non-interactively.",
-      { suggestedCommand: "orion init my-app --db libsql --deploy vercel --yes --json" },
-      "orion init my-app --db libsql --deploy vercel --yes --json",
+      { suggestedCommand: "orion init my-app --yes --json" },
+      "orion init my-app --yes --json",
     );
   }
-  const projectName = name.trim();
-
-  let style: PresetStyle = "nova";
-  let theme: PresetTheme = "neutral";
-  let font: PresetFont = "geist";
-  let radius: PresetRadius = "md";
-
-  if (presetSelection !== undefined) {
-    style = presetSelection.style;
-    theme = presetSelection.theme;
-    font = presetSelection.font;
-    radius = presetSelection.radius;
-  }
-
-  if (interactive) {
-    const p = await getPrompts();
-    const dbAnswer =
-      db ??
-      (await p.select<PresetDb>(
-        "Database",
-        PRESET_DBS.map((value) => ({ label: `Database: ${value}`, value })),
-        "libsql",
-      ));
-    if (dbAnswer === null) {
-      io.stderr("✗ Init aborted.\n");
-      return EXIT_CODES.ABORTED_CONFIRMATION;
-    }
-    const deployAnswer =
-      deploy ??
-      (await p.select<PresetDeploy>(
-        "Deploy target",
-        PRESET_DEPLOYS.map((value) => ({ label: `Deploy: ${value}`, value })),
-        "vercel",
-      ));
-    if (deployAnswer === null) {
-      io.stderr("✗ Init aborted.\n");
-      return EXIT_CODES.ABORTED_CONFIRMATION;
-    }
-    const styleAnswer = await p.select<PresetStyle>("Preset style", STYLE_OPTIONS, style);
-    const themeAnswer = await p.select<PresetTheme>("Preset theme", THEME_OPTIONS, theme);
-    const fontAnswer = await p.select<PresetFont>("Preset font", FONT_OPTIONS, font);
-    const radiusAnswer = await p.select<PresetRadius>("Preset radius", RADIUS_OPTIONS, radius);
-    if (
-      styleAnswer === null ||
-      themeAnswer === null ||
-      fontAnswer === null ||
-      radiusAnswer === null
-    ) {
-      io.stderr("✗ Init aborted.\n");
-      return EXIT_CODES.ABORTED_CONFIRMATION;
-    }
-    return finishInit(
-      { ...options, name: projectName },
-      command,
-      deps,
-      {
-        db: dbAnswer,
-        deploy: deployAnswer,
-        font: fontAnswer,
-        radius: radiusAnswer,
-        style: styleAnswer,
-        theme: themeAnswer,
-      },
-      projectName,
-    );
-  }
-
-  // Non-interactive: fail fast instead of hanging on stdin.
-  if (db === undefined || deploy === undefined) {
-    throw missingFlags(
-      "init requires --db and --deploy (or --preset) when running non-interactively.",
-      {
-        missing: [
-          db === undefined ? "--db" : null,
-          deploy === undefined ? "--deploy" : null,
-        ].filter((value): value is string => value !== null),
-        suggestedCommand: `orion init ${projectName} --db libsql --deploy vercel --yes --json`,
-      },
-      "orion init my-app --db libsql --deploy vercel --yes --json",
-    );
-  }
-
-  return finishInit(
-    { ...options, name: projectName },
-    command,
-    deps,
-    { db, deploy, font, radius, style, theme },
-    projectName,
-  );
-}
-
-/** Shared tail: compile → flush → optional install → report. */
-async function finishInit(
-  options: InitCommandOptions,
-  command: CommandContext,
-  deps: InitDeps,
-  preset: PresetSelection,
-  projectName: string,
-): Promise<number> {
-  const { ctx, io } = command;
-  const interactive = ctx.isInteractive;
+  const projectName = name.trim().toLowerCase().replaceAll(/\s+/g, "-");
   const projectRoot = resolve(command.cwd, projectName);
 
-  io.stderr(`◆ Scaffolding "${projectName}" (${preset.db} · ${preset.deploy})…\n`);
+  io.stderr(`◆ Scaffolding "${projectName}" from the clean base canvas…\n`);
 
   const result = await compileInit({
     diff: options.diff,
@@ -306,7 +85,6 @@ async function finishInit(
     isTTY: interactive,
     machineOwnedUpdate: false,
     overwrite: options.overwrite,
-    preset,
     projectRoot,
     projectName,
     ...(interactive
@@ -335,6 +113,7 @@ async function finishInit(
       ? null
       : (deps.install ?? defaultInstall)(projectRoot);
   if (installOutcome !== null && !installOutcome.ok) {
+    const { OrionError } = await import("@orionstack/core");
     throw new OrionError(`pnpm install failed in ${basename(projectRoot)}.`, {
       code: "INTERNAL_ERROR",
       details: { output: installOutcome.output.slice(-4000), projectRoot },
@@ -354,10 +133,7 @@ async function finishInit(
     install: installOutcome === null ? ("skipped" as const) : ("ran" as const),
     ...(result.parentWorkspace === undefined ? {} : { parentWorkspace: result.parentWorkspace }),
     path: projectRoot,
-    preset: result.preset,
     projectName,
-    selection: preset,
-    secret: result.secret,
   };
 
   if (isJsonRequested(options)) {
@@ -370,6 +146,6 @@ async function finishInit(
     ? `Dry run complete — ${data.files.written.length} file(s) would be created.`
     : `✔ ${projectName} ready — ${data.files.written.length} file(s) written.`;
   io.stderr(`${summary}\n`);
-  io.stderr(`  preset: ${result.preset}\n  next:   cd ${projectName} && pnpm dev\n`);
+  io.stderr(`  next:   cd ${projectName} && pnpm dev\n`);
   return EXIT_CODES.OK;
 }

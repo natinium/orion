@@ -4,13 +4,13 @@ import { fileURLToPath } from "node:url";
 import { OrionError } from "@orionstack/core";
 
 /**
- * Resolves Orion's copy assets (the next-web template and the `@orionstack/next`
- * helper sources) in BOTH worlds:
+ * Resolves Orion's copy asset (the clean-room `templates/base` canvas) in
+ * BOTH worlds:
  *
- * 1. Monorepo development/tests — everything lives next to the workspace root.
+ * 1. Monorepo development/tests — the template lives next to the workspace
+ *    root.
  * 2. Published npm package — a sanitized copy ships inside `dist/`
- *    (`template-next-web/`, `orion-next/`), so consumers never depend on a
- *    checkout of the Orion repository.
+ *    (`template-base/`), so consumers never depend on a repository checkout.
  */
 
 /** Directory names never copied from the template into a project. */
@@ -55,7 +55,7 @@ export function resolveWorkspaceRoot(): string | null {
   return findUp(compilerPackageRoot(), (dir) => existsSync(`${dir}/pnpm-workspace.yaml`));
 }
 
-/** Candidate list for the next-web template directory. */
+/** Candidate list for the base template directory. */
 function templateCandidates(): string[] {
   const candidates: string[] = [];
   if (process.env.ORION_TEMPLATE_DIR) {
@@ -63,15 +63,15 @@ function templateCandidates(): string[] {
   }
   const workspaceRoot = resolveWorkspaceRoot();
   if (workspaceRoot) {
-    candidates.push(`${workspaceRoot}/templates/next-web`);
+    candidates.push(`${workspaceRoot}/templates/base`);
   }
-  candidates.push(`${compilerPackageRoot()}/dist/template-next-web`);
-  candidates.push(`${compilerPackageRoot()}/template-next-web`);
+  candidates.push(`${compilerPackageRoot()}/dist/template-base`);
+  candidates.push(`${compilerPackageRoot()}/template-base`);
   return candidates;
 }
 
 /**
- * Absolute path of the `templates/next-web` reference application.
+ * Absolute path of the `templates/base` clean-room canvas.
  * Precedence: `$ORION_TEMPLATE_DIR` → monorepo workspace → bundled copy.
  */
 export function resolveTemplateRoot(): string {
@@ -80,38 +80,9 @@ export function resolveTemplateRoot(): string {
       return candidate;
     }
   }
-  throw new OrionError("Could not locate the next-web template directory.", {
+  throw new OrionError("Could not locate the base template directory.", {
     code: "CONFIG_INVALID",
     details: { candidates: templateCandidates() },
-    fixCommand: "Set ORION_TEMPLATE_DIR to a checkout of templates/next-web.",
-  });
-}
-
-/** Candidate list for the @orionstack/next helper sources. */
-function orionNextCandidates(): string[] {
-  const candidates: string[] = [];
-  const workspaceRoot = resolveWorkspaceRoot();
-  if (workspaceRoot) {
-    candidates.push(`${workspaceRoot}/packages/next/src`);
-  }
-  candidates.push(`${compilerPackageRoot()}/dist/orion-next`);
-  candidates.push(`${compilerPackageRoot()}/orion-next`);
-  return candidates;
-}
-
-/**
- * Absolute path of the `@orionstack/next` TypeScript sources used by
- * `orion eject`. Precedence: monorepo workspace → bundled copy.
- */
-export function resolveOrionNextSrc(): string {
-  for (const candidate of orionNextCandidates()) {
-    if (existsSync(`${candidate}/index.ts`) || existsSync(`${candidate}/index.mjs`)) {
-      return candidate;
-    }
-  }
-  throw new OrionError("Could not locate @orionstack/next sources for eject.", {
-    code: "CONFIG_INVALID",
-    details: { candidates: orionNextCandidates() },
-    fixCommand: "Install @orionstack/next, or run eject inside the Orion monorepo.",
+    fixCommand: "Set ORION_TEMPLATE_DIR to a checkout of templates/base.",
   });
 }

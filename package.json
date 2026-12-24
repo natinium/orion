@@ -25,8 +25,7 @@
     "dev:registry": "node scripts/local-registry.mjs",
     "test:local-registry": "node scripts/local-registry.mjs --smoke",
     "bench:cli": "node bench/run-cli-bench.mjs --compare",
-    "bench:decision": "node bench/run-decision-eval.mjs",
-    "bench:all": "node bench/run-decision-eval.mjs && node bench/run-cli-bench.mjs --compare",
+    "bench:all": "node bench/run-cli-bench.mjs --compare",
     "release:audit": "node scripts/release-audit.mjs"
   },
   "devDependencies": {

@@ -1,75 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { createClackPrompts, createPromptOverwrite } from "../prompts";
-import { parseFields } from "../internal/fields";
 import { isNodeVersionAtLeast } from "../version";
-import { OrionError, EXIT_CODES } from "@orionstack/core";
 import { makeIo } from "./agent-context.test";
 
-describe("parseFields grammar", () => {
-  it("parses the full spec example with enum values", () => {
-    expect(parseFields("title:text,amountCents:integer,status:enum(open|paid)")).toEqual([
-      { name: "title", required: true, type: "text" },
-      { name: "amountCents", required: true, type: "integer" },
-      { enumValues: ["open", "paid"], name: "status", required: true, type: "enum" },
-    ]);
-  });
-
-  it("supports optional markers, booleans, timestamps, and whitespace", () => {
-    expect(parseFields(" nickname:text? , done:boolean, dueAt:timestamp ")).toEqual([
-      { name: "nickname", required: false, type: "text" },
-      { name: "done", required: true, type: "boolean" },
-      { name: "dueAt", required: true, type: "timestamp" },
-    ]);
-  });
-
-  it("returns [] for missing or blank specs", () => {
-    expect(parseFields(undefined)).toEqual([]);
-    expect(parseFields("")).toEqual([]);
-    expect(parseFields("  ,  ")).toEqual([]);
-  });
-
-  it("rejects enum fields without values", () => {
-    expect(() => parseFields("status:enum")).toThrow(OrionError);
-    expect(() => parseFields("status:enum()")).toThrow(/declare values/);
-  });
-
-  it("rejects unknown types, bad names, and stray value lists", () => {
-    expect(() => parseFields("x:varchar")).toThrow(/unknown type/);
-    expect(() => parseFields("2cool:text")).toThrow(/snake_case or camelCase/);
-    expect(() => parseFields("amount:integer(2)")).toThrow(/only enum fields/);
-    expect(() => parseFields("justname")).toThrow(/missing ':<type>'/);
-  });
-
-  it("exit codes on grammar errors are caller-fixable (2)", () => {
-    try {
-      parseFields("x:varchar");
-      expect.unreachable();
-    } catch (error) {
-      expect(error).toBeInstanceOf(OrionError);
-      expect((error as OrionError).exitCode).toBe(EXIT_CODES.VALIDATION_OR_MISSING_FLAGS);
-    }
-  });
-});
-
-/** Minimal fake of @clack/prompts for the wrapper tests. */
-function fakeClack(responses: unknown[]) {
-  const cancel = Symbol("clack:cancel");
-  const queue = [...responses];
+/** Minimal fake of the clack prompt module surface used by createClackPrompts. */
+function fakeClack(answers: unknown[]) {
+  let index = 0;
+  const next = () => answers[index++];
   return {
-    cancel,
-    confirm: async (): Promise<boolean | symbol> => {
-      const value = queue.shift();
-      return (value ?? cancel) as boolean | symbol;
-    },
-    isCancel: (value: unknown): boolean => value === cancel,
-    select: async (): Promise<string | symbol> => {
-      const value = queue.shift();
-      return (value ?? cancel) as string | symbol;
-    },
-    text: async (): Promise<string | symbol> => {
-      const value = queue.shift();
-      return (value ?? cancel) as string | symbol;
-    },
+    confirm: async () => next(),
+    isCancel: (value: unknown): boolean => value === null || value === undefined,
+    select: async () => next(),
+    text: async () => next(),
   };
 }
 

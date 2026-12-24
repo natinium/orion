@@ -1,3 +1,3 @@
 {
-  "list_ledgers": "0000000000000000000000000000000000000000000000000000000000000000"
+  "list_ledgers": "tampered-digest-not-a-valid-sha256-hex-value"
 }

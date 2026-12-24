@@ -43,9 +43,6 @@ jobs:
       - name: Install hyperfine
         run: sudo apt-get update -qq && sudo apt-get install -y -qq hyperfine
 
-      - name: Decision eval (40 tasks, mock + offline)
-        run: pnpm bench:decision
-
       - name: CLI latency benchmark + p95 regression gate (>25%)
         run: pnpm bench:cli
 
