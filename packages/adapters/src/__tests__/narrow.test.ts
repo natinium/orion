@@ -150,3 +150,27 @@ describe("narrowOptionsForTask", () => {
     expect(result.tier2Count).toBeGreaterThan(0);
   });
 });
+
+describe("narrowOptionsForTask edges", () => {
+  it("indexes options without criteria for ranking", () => {
+    const bare = option("grammar__bare_flag", "page_structure", { criteria: undefined });
+    const result = narrowOptionsForTask({
+      options: [bare, ...CORPUS.slice(0, 2)],
+      categories: ["page_structure", "theme_layout"],
+      prompt: "bare flag",
+    });
+    expect(result.options.some((entry) => entry.key === "grammar__bare_flag")).toBe(true);
+  });
+
+  it("ignores anchor keys that do not exist in the corpus", () => {
+    const result = narrowOptionsForTask({
+      options: CORPUS,
+      categories: ["theme_layout"],
+      prompt: "unrelated gibberish",
+      alwaysIncludeKeys: ["ghost__missing_key"],
+      maxQuestions: 3,
+    });
+    expect(result.options.every((entry) => entry.key !== "ghost__missing_key")).toBe(true);
+    expect(result.options.length).toBeLessThanOrEqual(3);
+  });
+});
