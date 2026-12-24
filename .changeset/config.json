@@ -10,6 +10,7 @@
     "@orionstack/app-web",
     "@orionstack/app-docs",
     "@orionstack/template-next-web",
+    "@orionstack/template-base",
     "@orionstack/fixture-plugin-stress",
     "@orionstack/fixture-security-negative"
   ],

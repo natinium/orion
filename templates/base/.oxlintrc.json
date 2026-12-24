@@ -1,0 +1,4 @@
+{
+  "$schema": "https://unpkg.com/oxlint@1.98.0/configuration_schema.json",
+  "ignorePatterns": ["node_modules", ".next", "coverage", "next-env.d.ts"]
+}

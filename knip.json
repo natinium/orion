@@ -16,6 +16,12 @@
         "src/app/**/layout.tsx",
         "src/app/**/route.ts"
       ]
+    },
+    "packages/adapters": {
+      "ignoreDependencies": ["tailwindcss", "@tanstack/react-form", "@tanstack/react-table", "next"]
+    },
+    "templates/base": {
+      "ignoreDependencies": ["class-variance-authority", "lucide-react", "@tailwindcss/postcss"]
     }
   },
   "ignore": ["fixtures/security-negative-app/**"],
