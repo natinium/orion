@@ -1,15 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OrionError } from "@orionstack/core";
-import { verifyMcpLockfile } from "@orionstack/next";
-import type { OrionToolDescriptor } from "@orionstack/next";
-import { extractFeatureToolDescriptors } from "@orionstack/compiler";
 import type { SecurityFinding } from "./types";
 
 /**
- * MCP lockfile integrity stage: proves the live `src/features/<id>/mcp.ts`
- * descriptor sets still match the SHA-256 digests pinned in
- * `.orion/mcp-lock.json` — the reviewed-tool-surface contract.
+ * MCP lockfile integrity stage (v3).
+ *
+ * The v0.1 full-stack generator pinned per-feature descriptor digests and
+ * verified them against live `src/features/<id>/mcp.ts` sources. The v3
+ * UI-only POC ships no generated features, so the stage verifies lockfile
+ * SHAPE only when a `.orion/mcp-lock.json` exists (archival v0.1 projects
+ * keep a green `orion check`), and reports a clean pass when it does not.
+ * Full descriptor re-verification returns with Phase 2.
  */
 
 export interface McpIntegrityResult {
@@ -17,55 +19,26 @@ export interface McpIntegrityResult {
   readonly toolCount: number;
 }
 
+/** A well-formed lockfile entry: tool name → 64-hex SHA-256 digest. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 /**
- * Verifies `.orion/mcp-lock.json` against the live feature descriptors.
+ * Verifies `.orion/mcp-lock.json` structurally.
  *
- * - No `src/features` dir → pass (nothing to verify).
- * - Features exist but no lockfile → `error` finding with the sync fix.
- * - Lockfile present → live descriptors must verify (`MCP_LOCK_MISMATCH`
- *   surfaces as an error finding; extraction failure re-throws as-is).
+ * - No lockfile → pass (nothing pinned; v3 apps ship none).
+ * - Lockfile present → every entry must be `name → 64-hex digest`
+ *   (`MANIFEST_CORRUPT` on unreadable JSON; `error` findings on malformed
+ *   entries).
  */
 export async function verifyMcpLockIntegrity(projectRoot: string): Promise<McpIntegrityResult> {
-  const featuresDir = join(projectRoot, "src", "features");
-  if (!existsSync(featuresDir)) {
+  const lockPath = join(projectRoot, ".orion", "mcp-lock.json");
+  if (!existsSync(lockPath)) {
     return { findings: [], toolCount: 0 };
   }
 
-  const lockPath = join(projectRoot, ".orion", "mcp-lock.json");
-  if (!existsSync(lockPath)) {
-    return {
-      findings: [
-        {
-          file: ".orion/mcp-lock.json",
-          fixHint: "Run `orion sync` to pin the reviewed descriptor digests.",
-          line: 0,
-          message:
-            "features exist but .orion/mcp-lock.json is missing — the MCP tool surface is unreviewed.",
-          ruleId: "orion/mcp-lock-missing",
-          severity: "error",
-        },
-      ],
-      toolCount: 0,
-    };
-  }
-
-  let live: { feature: string; descriptors: OrionToolDescriptor[] }[];
+  let lock: Record<string, unknown>;
   try {
-    live = await extractFeatureToolDescriptors(projectRoot);
-  } catch (error) {
-    if (error instanceof OrionError) {
-      throw error;
-    }
-    throw new OrionError(`MCP descriptor extraction failed in "${projectRoot}".`, {
-      cause: error,
-      code: "MANIFEST_CORRUPT",
-    });
-  }
-
-  const liveDescriptors = live.flatMap((entry) => entry.descriptors);
-  let lock: Record<string, string>;
-  try {
-    lock = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, string>;
+    lock = JSON.parse(readFileSync(lockPath, "utf8")) as Record<string, unknown>;
   } catch (cause) {
     throw new OrionError(".orion/mcp-lock.json is not valid JSON.", {
       cause,
@@ -74,26 +47,28 @@ export async function verifyMcpLockIntegrity(projectRoot: string): Promise<McpIn
     });
   }
 
-  try {
-    verifyMcpLockfile(liveDescriptors, lock);
-  } catch (error) {
-    return {
-      findings: [
-        {
-          file: ".orion/mcp-lock.json",
-          fixHint: "Run `orion sync` to repin digests ONLY after reviewing the descriptor diff.",
-          line: 0,
-          message:
-            error instanceof Error
-              ? `live MCP descriptors do not match the pinned lockfile: ${error.message}`
-              : "live MCP descriptors do not match the pinned lockfile.",
-          ruleId: "orion/mcp-lock-mismatch",
-          severity: "error",
-        },
-      ],
-      toolCount: liveDescriptors.length,
-    };
+  const findings: SecurityFinding[] = [];
+  const entries = Object.entries(lock ?? {});
+  for (const [name, hash] of entries) {
+    if (
+      typeof name !== "string" ||
+      name.length === 0 ||
+      typeof hash !== "string" ||
+      !SHA256_HEX.test(hash)
+    ) {
+      findings.push({
+        file: ".orion/mcp-lock.json",
+        fixHint: "Regenerate the lockfile (orion sync) or remove the malformed entry.",
+        line: 0,
+        message: `.orion/mcp-lock.json entry "${name}" is not a 64-hex SHA-256 digest.`,
+        ruleId: "orion/mcp-lock-malformed",
+        severity: "error",
+      });
+    }
   }
 
-  return { findings: [], toolCount: liveDescriptors.length };
+  return {
+    findings,
+    toolCount: findings.length === 0 ? entries.length : 0,
+  };
 }

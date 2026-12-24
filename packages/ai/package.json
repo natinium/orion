@@ -1,7 +1,7 @@
 {
   "name": "@orionstack/ai",
   "version": "0.1.0",
-  "description": "Orion AI control plane: 3-tier DecisionModelV4 resolver, bounded UI configurator, safety gate, System 2 blueprint planner.",
+  "description": "Orion decision-model engine: BYOK provider resolution and decision-model plumbing over the AI SDK.",
   "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
   "repository": {
@@ -35,13 +35,12 @@
     "@ai-sdk/openai": "4.0.141",
     "@ai-sdk/provider": "4.0.43",
     "@orionstack/core": "workspace:*",
-    "@orionstack/testing": "workspace:*",
     "ai": "7.1.15",
     "ai-sdk-ollama": "4.7.1",
-    "minisearch": "7.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@orionstack/testing": "workspace:*",
     "@types/node": "24.19.5",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",

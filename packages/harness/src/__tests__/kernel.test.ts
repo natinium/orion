@@ -1,313 +1,109 @@
-import { HarnessKernel } from "../kernel";
-import type { KernelEvent } from "../kernel";
-import { createMockDecisionModel, createMockPlannerModel } from "@orionstack/testing";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import type { UnifiedOption } from "@orionstack/adapters";
+import { EXIT_GOODBYE, HarnessKernel, SLASH_COMMANDS, type KernelEvent } from "../kernel";
 
-/**
- * Headless kernel tests — every flow runs for real against temp dirs with
- * deterministic offline models (mock decision model + mock planner). No
- * TTY, no API keys, no network.
- */
-
-const tempRoot = mkdtempSync(join(tmpdir(), "orion-kernel-"));
-
-/** Collects events into a plain array for assertions. */
-function collect(): { events: KernelEvent[] } {
-  const events: KernelEvent[] = [];
-  return { events };
+function option(key: string, instructions: string): UnifiedOption {
+  return {
+    key,
+    library: "shadcn",
+    libraryVersion: "4.24.1",
+    category: "theme_layout",
+    kind: "choice",
+    instructions,
+    criteria: { a: "a value", b: "b value" },
+    defaultValue: "a",
+    compilerSupported: true,
+  };
 }
 
-/** Event-type accessor helper with proper union narrowing. */
-function ofKind<T extends KernelEvent["type"]>(
-  events: readonly KernelEvent[],
-  kind: T,
-): Extract<KernelEvent, { type: T }>[] {
-  return events.filter((event): event is Extract<KernelEvent, { type: T }> => event.type === kind);
-}
-
-/** The scaffolded sample project (inited once per file). */
-const projectRoot = join(tempRoot, "sample-app");
-
-beforeAll(async () => {
-  const kernel = new HarnessKernel({ cwd: tempRoot });
-  await kernel.submit("create a libsql vercel app named sample-app");
-  expect(existsSync(projectRoot)).toBe(true);
-}, 120_000);
-
-afterAll(() => {
-  rmSync(tempRoot, { force: true, recursive: true });
-});
-
-describe("slash commands", () => {
-  it("lists every command on /help", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    const sink = collect();
-    kernel.subscribe((event) => sink.events.push(event));
-    await kernel.submit("/help");
-    const help = ofKind(sink.events, "assistant_message").at(-1);
-    expect(help?.text).toContain("/init");
-    expect(help?.text).toContain("/check");
-    expect(help?.text).toContain("/exit");
+describe("HarnessKernel", () => {
+  it("keeps the stable identity + goodbye contract", () => {
+    expect(EXIT_GOODBYE).toBe("Orion session closed. Ship something great.");
+    expect(SLASH_COMMANDS.map((entry) => entry.command)).toContain("/help");
+    expect(SLASH_COMMANDS.map((entry) => entry.command)).toContain("/search <query>");
   });
 
-  it("switches PLAN → BUILD and emits mode_changed + assistant notes", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    const sink = collect();
-    kernel.subscribe((event) => sink.events.push(event));
-    await kernel.submit("/plan");
-    expect(kernel.getMode()).toBe("PLAN");
-    await kernel.submit("/build");
-    expect(kernel.getMode()).toBe("BUILD");
-    expect(ofKind(sink.events, "mode_changed").map((event) => event.mode)).toEqual([
-      "PLAN",
-      "BUILD",
-    ]);
+  it("starts in PLAN mode and emits a mode event on switch", async () => {
+    const emitted: KernelEvent[] = [];
+    const kernel = new HarnessKernel((event) => emitted.push(event));
+    expect(kernel.currentMode).toBe("PLAN");
+    kernel.setMode("BUILD");
+    expect(kernel.currentMode).toBe("BUILD");
+    expect(emitted).toEqual([{ kind: "mode", mode: "BUILD" }]);
+    expect(kernel.transcript).toContainEqual({ kind: "mode", mode: "BUILD" });
   });
 
-  it("reports project status on /status", async () => {
-    const kernel = new HarnessKernel({ cwd: projectRoot });
-    await kernel.submit("/status");
-    const status = ofKind(kernel.events, "assistant_message").at(-1);
-    expect(status?.text).toContain("orion.json present");
-    expect(status?.text).toContain("mode: BUILD");
+  it("routes /help with the full command list", async () => {
+    const kernel = new HarnessKernel();
+    const result = (await kernel.handle("/help")) as { command: string }[];
+    expect(result.length).toBe(SLASH_COMMANDS.length);
+    expect(kernel.transcript.some((event) => event.kind === "info")).toBe(true);
   });
 
-  it("reports the injected mock decision model on /model", async () => {
-    const model = createMockDecisionModel([{ probe: { choice: "libsql", type: "choice" } }]);
-    const kernel = new HarnessKernel({ cwd: tempRoot, decisionModel: model });
-    await kernel.submit("/model");
-    const decision = ofKind(kernel.events, "decision_made").at(-1);
-    expect(decision?.tier).toBe("mock-or-heuristic");
-    expect(decision?.source).toContain("orion.testing");
-  });
-
-  it("ends the session on /exit and resets on /new", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    await kernel.submit("/exit");
-    expect(kernel.isDone()).toBe(true);
-    // The goodbye moved to the launchers (EXIT_GOODBYE, printed after
-    // unmount) — the kernel transcript stays free of it.
-    expect(ofKind(kernel.events, "assistant_message")).toHaveLength(0);
-
-    const fresh = new HarnessKernel({ cwd: tempRoot });
-    await fresh.submit("/new");
-    expect(fresh.getMode()).toBe("BUILD");
-    expect(fresh.events).toHaveLength(2); // user_message + assistant_message
-  });
-
-  it("clears the transcript on /clear but keeps the kernel alive", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    await kernel.submit("/plan");
-    kernel.clearTranscript();
-    expect(kernel.events).toHaveLength(0);
-    expect(kernel.isDone()).toBe(false);
-  });
-});
-
-describe("init flow", () => {
-  it("blocks writes in PLAN mode and prints the proposed command", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    await kernel.submit("/plan");
-    await kernel.submit("create a postgres docker app named plan-only-app");
-    const finished = ofKind(kernel.events, "tool_finished").at(-1);
-    expect(finished?.tool).toBe("compileInit");
-    expect(finished?.summary).toBe("planned (PLAN mode)");
-    expect(existsSync(join(tempRoot, "plan-only-app"))).toBe(false);
-  });
-
-  it("scaffolds a real app in BUILD mode with pruned db/deploy + asked name", async () => {
-    const kernel = new HarnessKernel({
-      cwd: tempRoot,
-      askQuestion: async (question) => question.defaultValue ?? question.choices?.[0] ?? "",
+  it("reports provider readiness and the 10B decision-loop gate on /status", async () => {
+    const kernel = new HarnessKernel(undefined, {
+      env: { GOOGLE_GENERATIVE_AI_API_KEY: "key" },
     });
-    const sink = collect();
-    kernel.subscribe((event) => sink.events.push(event));
-    await kernel.submit("create a postgres docker app named askless-app");
-    expect(existsSync(join(tempRoot, "askless-app", "orion.json"))).toBe(true);
-    const started = ofKind(sink.events, "tool_started").at(-1);
-    expect(started?.tool).toBe("compileInit");
-    expect(started?.detail).toContain("--db postgres");
-    expect(started?.detail).toContain("--deploy docker");
-    const finished = ofKind(sink.events, "tool_finished").at(-1);
-    expect(finished?.ok).toBe(true);
-    expect(finished?.summary).toContain("file(s)");
+    const payload = (await kernel.handle("/status")) as {
+      mode: string;
+      provider: { google: boolean; legacyNative: boolean; adapter: boolean };
+      decisionLoop: string;
+    };
+    expect(payload.mode).toBe("PLAN");
+    expect(payload.provider.google).toBe(true);
+    expect(payload.provider.legacyNative).toBe(false);
+    expect(payload.provider.adapter).toBe(false);
+    expect(payload.decisionLoop).toContain("Task 10B");
   });
 
-  it("asks interactive questions when the prompt omits db/deploy", async () => {
-    const answers: string[] = [];
-    const kernel = new HarnessKernel({
-      cwd: tempRoot,
-      askQuestion: async (question) => {
-        answers.push(question.id);
-        return question.defaultValue ?? question.choices?.[0] ?? "";
-      },
+  it("searches the injected option registry deterministically", async () => {
+    const kernel = new HarnessKernel(undefined, {
+      options: [
+        option("shadcn__button_variant", "Visual variant of the generated shadcn Button."),
+        option("tailwind__mode", "Surface color mode for the generated UI."),
+      ],
     });
-    await kernel.submit("create an app named questioned-app");
-    expect(answers).toContain("init.name");
-    expect(answers).toContain("init.db");
-    expect(answers).toContain("init.deploy");
-    expect(existsSync(join(tempRoot, "questioned-app"))).toBe(true);
+    const payload = (await kernel.handle("/search button variant")) as {
+      hits: { key: string }[];
+      narrowed: { options: unknown[] };
+    };
+    expect(payload.hits[0]?.key).toBe("shadcn__button_variant");
+    expect(payload.narrowed.options.length).toBe(2);
   });
 
-  it("gates init behind approval in BUILD mode (Task 08 D2.2) and writes nothing on decline", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot, askApproval: async () => false });
-    await kernel.submit("create a postgres docker app named declined-init");
-    const approval = ofKind(kernel.events, "approval_requested").at(-1);
-    expect(approval?.action).toBe("compileInit");
-    // The approval reason shows the exact target path and command.
-    expect(approval?.reason).toContain("declined-init");
-    expect(approval?.reason).toContain("--db postgres");
-    expect(approval?.reason).toContain("--deploy docker");
-    expect(existsSync(join(tempRoot, "declined-init"))).toBe(false);
-    const finished = ofKind(kernel.events, "tool_finished").at(-1);
-    expect(finished?.summary).toBe("declined by operator");
-  });
-
-  it("scaffolds after an explicit init approval", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot, askApproval: async () => true });
-    await kernel.submit("create a libsql vercel app named approved-init");
-    expect(existsSync(join(tempRoot, "approved-init", "orion.json"))).toBe(true);
-  });
-});
-
-describe("feature flow", () => {
-  it("requires approval in BUILD mode and writes on approval", async () => {
-    const kernel = new HarnessKernel({ cwd: projectRoot, askApproval: async () => true });
-    const sink = collect();
-    kernel.subscribe((event) => sink.events.push(event));
-    await kernel.submit("add feature invoices fields total:integer,status:enum(open|paid)");
-    const blueprint = ofKind(sink.events, "blueprint_ready").at(-1);
-    expect(blueprint?.blueprint.kind).toBe("feature.crud");
-    expect(blueprint?.blueprint.name).toBe("invoices");
-    if (blueprint?.blueprint.kind !== "feature.crud") {
-      throw new Error("unreachable");
-    }
-    expect(blueprint.blueprint.fields).toHaveLength(2);
-    expect(existsSync(join(projectRoot, "src", "features", "invoices"))).toBe(true);
-  });
-
-  it("writes nothing when the operator declines", async () => {
-    const kernel = new HarnessKernel({ cwd: projectRoot, askApproval: async () => false });
-    await kernel.submit("add feature declined-feature");
-    expect(existsSync(join(projectRoot, "src", "features", "declined-feature"))).toBe(false);
-    const finished = ofKind(kernel.events, "tool_finished").at(-1);
-    expect(finished?.summary).toBe("declined by operator");
-  });
-});
-
-describe("ui flow", () => {
-  it("configures and compiles a card offline (heuristic archetype)", async () => {
-    const kernel = new HarnessKernel({ cwd: projectRoot, askApproval: async () => true });
-    const sink = collect();
-    kernel.subscribe((event) => sink.events.push(event));
-    await kernel.submit("add card spotlight");
-    const decision = ofKind(sink.events, "decision_made").at(-1);
-    expect(decision?.detail).toContain("card spotlight");
-    const blueprint = ofKind(sink.events, "blueprint_ready").at(-1);
-    expect(blueprint?.blueprint.kind).toBe("ui.card");
-    expect(blueprint?.blueprint.name).toBe("spotlight");
-    expect(existsSync(join(projectRoot, "src", "components", "spotlight", "card.tsx"))).toBe(true);
-  });
-});
-
-describe("check / sync / eject flows", () => {
-  it("runs the check gate and reports stages", async () => {
-    // Spawn-free exec stub: lint/format/typecheck stages pass deterministically
-    // regardless of machine load (the real spawn path is covered by the
-    // security package + the CLI scaffold E2E job).
-    const kernel = new HarnessKernel({
-      checkExec: () => ({ status: 0, stderr: "", stdout: "" }),
-      cwd: projectRoot,
+  it("rejects /search without arguments with exit-code 2 semantics", async () => {
+    const kernel = new HarnessKernel();
+    await expect(kernel.handle("/search")).rejects.toMatchObject({
+      code: "MISSING_REQUIRED_FLAGS",
     });
-    await kernel.submit("/check");
-    const finished = ofKind(kernel.events, "tool_finished").at(-1);
-    expect(finished?.tool).toBe("runOrionCheck");
-    expect(finished?.summary).toMatch(/stage/);
+    expect(kernel.transcript.some((event) => event.kind === "error")).toBe(true);
   });
 
-  it("syncs registries + lockfile on a plain sync request", async () => {
-    const kernel = new HarnessKernel({ cwd: projectRoot });
-    await kernel.submit("sync please");
-    const finished = ofKind(kernel.events, "tool_finished").at(-1);
-    expect(finished?.tool).toBe("runSync");
-    expect(finished?.ok).toBe(true);
+  it("answers /plan and /build with the deterministic 10B notice (no invention)", async () => {
+    const kernel = new HarnessKernel();
+    expect(await kernel.handle("/plan")).toBeUndefined();
+    expect(await kernel.handle("/build")).toBeUndefined();
+    const infos = kernel.transcript.filter((event) => event.kind === "info");
+    expect(infos.every((event) => event.text.includes("Task 10B"))).toBe(true);
   });
 
-  it("ejects only after explicit approval", async () => {
-    const declining = new HarnessKernel({ cwd: projectRoot, askApproval: async () => false });
-    await declining.submit("eject the runtime");
-    expect(ofKind(declining.events, "assistant_message").at(-1)?.text).toContain("cancelled");
-
-    const approving = new HarnessKernel({ cwd: projectRoot, askApproval: async () => true });
-    await approving.submit("eject");
-    expect(existsSync(join(projectRoot, "src", "lib", "orion", "core.ts"))).toBe(true);
-  });
-});
-
-describe("System 2 planning (role-adaptive)", () => {
-  it("refuses deep planning for external agent sessions", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot, isExternalAgent: true });
-    await kernel.submit("plan a blueprint for a big invoices feature");
-    expect(ofKind(kernel.events, "blueprint_ready")).toHaveLength(0);
-    expect(ofKind(kernel.events, "assistant_message").at(-1)?.text).toContain(
-      "disabled for external agent",
-    );
+  it("clears the transcript on /clear and /new", async () => {
+    const kernel = new HarnessKernel();
+    await kernel.handle("/help");
+    await kernel.handle("/clear");
+    expect(kernel.transcript.filter((event) => event.kind === "info").length).toBe(1);
+    await kernel.handle("/new");
+    expect(kernel.transcript[0]).toMatchObject({ kind: "info", text: "New session." });
   });
 
-  it("explains offline limits without a planner model", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    await kernel.submit("plan a blueprint");
-    expect(ofKind(kernel.events, "blueprint_ready")).toHaveLength(0);
-    expect(ofKind(kernel.events, "assistant_message").at(-1)?.text).toContain("No planner model");
+  it("prints the goodbye on /exit", async () => {
+    const kernel = new HarnessKernel();
+    expect(await kernel.handle("/exit")).toBe(EXIT_GOODBYE);
+    expect(kernel.transcript.at(-1)).toMatchObject({ kind: "info", text: EXIT_GOODBYE });
   });
 
-  it("produces a validated blueprint with an explicit planner model", async () => {
-    const planner = createMockPlannerModel([
-      {
-        toolCall: {
-          input: {
-            actions: ["bookmark"],
-            font: "geist",
-            gradient: "cool-glass",
-            kind: "ui.card",
-            mediaAspect: "1:1",
-            name: "planned-card",
-            preset: "vercel-mono",
-            radius: "lg",
-          },
-          toolName: "submit_blueprint",
-        },
-      },
-    ]);
-    const kernel = new HarnessKernel({ cwd: tempRoot, plannerModel: planner });
-    await kernel.submit("plan a vercel-mono metric card");
-    const ready = ofKind(kernel.events, "blueprint_ready").at(-1);
-    expect(ready?.origin).toBe("planner");
-    expect(ready?.blueprint.kind).toBe("ui.card");
-    expect(ready?.blueprint.name).toBe("planned-card");
-  });
-});
-
-describe("fallbacks", () => {
-  it("suggests the closest capabilities for unmapped prompts", async () => {
-    const kernel = new HarnessKernel({ cwd: tempRoot });
-    await kernel.submit("give me a paginated data table");
-    const message = ofKind(kernel.events, "assistant_message").at(-1)?.text ?? "";
-    expect(message).toContain("ui table");
-  });
-
-  it("surfaces errors as events (no throws escape submit)", async () => {
-    // Re-initializing over the populated sample app triggers non-TTY
-    // guardrail conflicts — a deterministic compile failure.
-    const kernel = new HarnessKernel({
-      cwd: tempRoot,
-      askQuestion: async (question) => question.defaultValue ?? question.choices?.[0] ?? "",
-    });
-    await kernel.submit("create an app named sample-app");
-    const error = ofKind(kernel.events, "error").at(-1);
-    expect(error).toBeDefined();
+  it("rejects unknown commands with the help pointer", async () => {
+    const kernel = new HarnessKernel();
+    await expect(kernel.handle("/frobnicate")).rejects.toThrow(/Unknown command/);
   });
 });

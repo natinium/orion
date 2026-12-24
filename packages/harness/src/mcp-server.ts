@@ -1,21 +1,26 @@
-import { OrionBlueprintSchema } from "@orionstack/core";
-import type { OrionBlueprint } from "@orionstack/core";
-import { getCapabilitySchema, searchCapabilities } from "@orionstack/registry";
-import { compileFeature, compileUiCard, compileUiTable, runSync } from "@orionstack/compiler";
-import { runOrionCheck, verifyMcpLockIntegrity } from "@orionstack/security";
+import { runOrionCheck } from "@orionstack/security";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import {
+  buildUnifiedOptionRegistry,
+  createOptionSearch,
+  serializeForAiSdkDecide,
+  serializeForGoogleDecisions,
+  type AiSdkQuestion,
+  type GoogleQuestion,
+} from "@orionstack/adapters";
 
 /**
  * `orion mcp` — a stdio Model Context Protocol server exposing Orion's
- * deterministic compiler and security surfaces as tools.
+ * v3 discovery and verification surfaces as tools.
  *
  * Every tool is offline-deterministic (NO LLM calls anywhere on this
- * surface). `stdout` carries ONLY MCP JSON-RPC frames — all diagnostics
- * belong on stderr — because the transport multiplexes nothing else.
+ * surface; the Decision Loop arrives in Task 10B behind the same transport).
+ * `stdout` carries ONLY MCP JSON-RPC frames — all diagnostics belong on
+ * stderr — because the transport multiplexes nothing else.
  */
 
 /** Factory options for the Orion MCP server. */
@@ -63,21 +68,16 @@ function guarded(
   };
 }
 
-/** Reads `orion.json` defensively (returns null when absent/unparseable). */
-function readManifest(projectRoot: string): Record<string, unknown> | null {
-  const manifestPath = join(projectRoot, "orion.json");
-  if (!existsSync(manifestPath)) {
-    return null;
-  }
-  try {
-    return JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
+/** The four deterministic v3 MCP tools (stable ids, ordered registration). */
+export const MCP_TOOL_IDS = [
+  "orion_search_options",
+  "orion_schema_option",
+  "orion_inspect",
+  "orion_check",
+] as const;
 
 /**
- * Builds the Orion MCP server with the six deterministic tools registered.
+ * Builds the Orion MCP server with the four deterministic tools registered.
  * Returns the `McpServer` so callers can attach `InMemoryTransport` (tests)
  * or `StdioServerTransport` (the `orion mcp` binary).
  */
@@ -87,35 +87,65 @@ export function createOrionMcpServer(options: OrionMcpServerOptions): { server: 
   const server = new McpServer({ name: "orion", version });
 
   server.registerTool(
-    "orion_search",
+    "orion_search_options",
     {
       description:
-        "Ranked offline search over the closed Orion capability registry (feature.crud, ui.table, ui.card). Call before guessing flags.",
+        "Ranked offline search over the unified option registry reflected from the installed libraries (shadcn, Tailwind v4, TanStack, Next.js). Call before guessing any flag.",
       inputSchema: {
         limit: z.number().int().min(1).max(20).optional().describe("Maximum results (default 5)"),
-        query: z.string().min(1).describe("Natural-language query, e.g. 'paginated table'"),
+        query: z.string().min(1).describe("Natural-language query, e.g. 'button variant'"),
       },
     },
     async (args) => {
       return guarded(async () => {
-        const results = searchCapabilities(args.query, args.limit ?? 5);
-        return textResult({ capabilities: results, query: args.query });
+        const snapshot = await buildUnifiedOptionRegistry({ projectRoot: cwd });
+        const { search } = createOptionSearch(snapshot.options);
+        const hits = search(args.query, args.limit ?? 5);
+        return textResult({
+          libraries: snapshot.libraries,
+          query: args.query,
+          totalOptions: snapshot.options.length,
+          hits: hits.map((hit) => ({
+            category: hit.category,
+            instructions: hit.instructions,
+            key: hit.key,
+            library: hit.library,
+            score: hit.score,
+          })),
+        });
       })();
     },
   );
 
   server.registerTool(
-    "orion_schema",
+    "orion_schema_option",
     {
-      description: "Exact JSON Schema input contract for one capability id (from orion_search).",
-      inputSchema: { capabilityId: z.string().min(1).describe("Capability id, e.g. 'ui.table'") },
+      description:
+        "Exact Google Decisions API + AI SDK decide question schema for one option key (from orion_search_options).",
+      inputSchema: { optionKey: z.string().min(1).describe("Option key, e.g. 'shadcn__radius'") },
     },
     async (args) => {
       return guarded(async () => {
-        const schema = getCapabilitySchema(
-          args.capabilityId as Parameters<typeof getCapabilitySchema>[0],
-        );
-        return textResult(schema);
+        const snapshot = await buildUnifiedOptionRegistry({ projectRoot: cwd });
+        const option = snapshot.options.find((entry) => entry.key === args.optionKey);
+        if (option === undefined) {
+          return textResult(
+            {
+              error: `Unknown option key "${args.optionKey}".`,
+              hint: "Call orion_search_options first.",
+            },
+            true,
+          );
+        }
+        const google: GoogleQuestion = serializeForGoogleDecisions(option);
+        const aiSdk: AiSdkQuestion = serializeForAiSdkDecide(option);
+        return textResult({
+          aiSdk,
+          defaultValue: option.defaultValue,
+          google,
+          key: option.key,
+          compilerSupported: option.compilerSupported,
+        });
       })();
     },
   );
@@ -124,93 +154,44 @@ export function createOrionMcpServer(options: OrionMcpServerOptions): { server: 
     "orion_inspect",
     {
       description:
-        "Inspect the Orion project at cwd: manifest, config, generated features, and MCP lockfile integrity.",
+        "Inspect the project at cwd: base-canvas health (components.json, globals.css), source layout, and dependency sanity.",
       inputSchema: {},
     },
     async () => {
       return guarded(async () => {
-        const featuresDir = join(cwd, "src", "features");
-        const features = existsSync(featuresDir)
-          ? readdirSync(featuresDir).filter((entry) => !entry.startsWith("."))
+        const componentsJson = join(cwd, "components.json");
+        const globalsCss = join(cwd, "src", "app", "globals.css");
+        const srcDir = join(cwd, "src");
+        const srcEntries = existsSync(srcDir)
+          ? readdirSync(srcDir).filter((entry) => !entry.startsWith("."))
           : [];
-        const lock = await verifyMcpLockIntegrity(cwd);
+        let packageJson: Record<string, unknown> | null = null;
+        const packageJsonPath = join(cwd, "package.json");
+        if (existsSync(packageJsonPath)) {
+          try {
+            packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8")) as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            packageJson = null;
+          }
+        }
+        const dependencies = (packageJson?.["dependencies"] ?? {}) as Record<string, string>;
         return textResult({
-          configPresent: existsSync(join(cwd, "orion.config.ts")),
-          features,
-          mcpLock: {
-            findings: lock.findings,
-            present: existsSync(join(cwd, ".orion", "mcp-lock.json")),
-            toolCount: lock.toolCount,
+          baseCanvas: {
+            componentsJson: existsSync(componentsJson),
+            globalsCss: existsSync(globalsCss),
+            proxyStub: existsSync(join(cwd, "src", "proxy.ts")),
           },
-          manifest: readManifest(cwd),
+          dependencies: {
+            hasOrionRuntime: Object.keys(dependencies).some((name) =>
+              name.startsWith("@orionstack/"),
+            ),
+            names: Object.keys(dependencies).sort(),
+          },
           projectRoot: cwd,
-        });
-      })();
-    },
-  );
-
-  server.registerTool(
-    "orion_compile_blueprint",
-    {
-      description:
-        "Compile one strictly-validated Orion blueprint (feature.crud | ui.table | ui.card) deterministically — no LLM involved. Defaults to dryRun; pass dryRun=false to write (pair with overwrite=true to replace conflicting user files).",
-      inputSchema: {
-        blueprint: OrionBlueprintSchema.describe("The Orion blueprint (discriminated on `kind`)"),
-        dryRun: z.boolean().optional().describe("Preview without writing (default true)"),
-        overwrite: z
-          .boolean()
-          .optional()
-          .describe("Overwrite conflicting user-owned files (default false)"),
-      },
-    },
-    async (args) => {
-      return guarded(async () => {
-        const blueprint: OrionBlueprint = args.blueprint;
-        const dryRun = args.dryRun ?? true;
-        const options = {
-          isTTY: false,
-          overwrite: args.overwrite === true,
-          projectRoot: cwd,
-          ...(dryRun ? { dryRun: true } : {}),
-        };
-        const result =
-          blueprint.kind === "feature.crud"
-            ? await compileFeature({ blueprint, ...options })
-            : blueprint.kind === "ui.table"
-              ? await compileUiTable({ blueprint, ...options })
-              : await compileUiCard({ blueprint, ...options });
-        return textResult({
-          blueprint: { kind: blueprint.kind, name: blueprint.name },
-          dryRun: result.flush.dryRun,
-          files: result.files,
-          flush: { conflicts: result.flush.conflicts.length, written: result.flush.written.length },
-        });
-      })();
-    },
-  );
-
-  server.registerTool(
-    "orion_sync",
-    {
-      description:
-        "Regenerate .orion registries, repin the MCP lockfile, and diff the drizzle schema snapshot (machine-owned files only).",
-      inputSchema: {
-        dryRun: z.boolean().optional().describe("Preview without writing (default false)"),
-      },
-    },
-    async (args) => {
-      return guarded(async () => {
-        const result = await runSync({
-          isTTY: false,
-          machineOwnedUpdate: true,
-          projectRoot: cwd,
-          ...(args.dryRun === true ? { dryRun: true } : {}),
-        });
-        return textResult({
-          features: result.features,
-          tools: result.tools,
-          unsafeChanges: result.unsafeChanges,
-          warnings: result.warnings,
+          srcEntries,
         });
       })();
     },
@@ -220,7 +201,7 @@ export function createOrionMcpServer(options: OrionMcpServerOptions): { server: 
     "orion_check",
     {
       description:
-        "Run the Orion security + quality gate (7 static rules, dep audit, MCP lock integrity, oxlint/oxfmt, tsc, optional vitest) and return the full JSON report.",
+        "Run the Orion security + quality gate (static rules, dep audit, oxlint/oxfmt, tsc, optional vitest) and return the full JSON report.",
       inputSchema: {
         skipTests: z.boolean().optional().describe("Skip the vitest stage (default false)"),
       },
