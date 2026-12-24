@@ -229,6 +229,18 @@ export async function runBuild(
     });
 
     if (isJsonRequested(options)) {
+      // Compact decision record for harness/bench consumers: the exact
+      // structural choices + every raw reflected-option answer by key.
+      const decisions = result.tree
+        ? {
+            layout: result.tree.layout,
+            regions: result.tree.regions,
+            themeTokens: result.tree.themeTokens,
+            requiredShadcnComponents: result.tree.requiredShadcnComponents,
+            requiredNpmDeps: result.tree.requiredNpmDeps,
+            answers: result.tree.componentOptions,
+          }
+        : undefined;
       writeJsonData(io, "build", {
         done: result.done,
         files: result.files,
@@ -239,6 +251,7 @@ export async function runBuild(
         ...(result.extractTelemetry === undefined
           ? {}
           : { extractTelemetry: result.extractTelemetry }),
+        ...(decisions === undefined ? {} : { decisions }),
         pinnedVersions: Object.fromEntries(
           Object.entries(PINNED_VERSIONS).filter(([name]) =>
             ["zod", "@tanstack/react-form", "@tanstack/react-table"].includes(name),

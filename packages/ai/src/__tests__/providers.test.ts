@@ -39,4 +39,15 @@ describe("createOrionGoogleRegistry", () => {
     expect(registry.extractModelId).toBe("gemini-2.5-flash");
     expect(registry.decisionModelId).toBe("gemini-decision-2");
   });
+
+  it("honors ORION_GOOGLE_BASE_URL for gateways / offline contract fixtures", () => {
+    // The decision calls hit <baseURL>/decisions; the override must flow
+    // through so contract fixtures can serve the wire offline.
+    const registry = createOrionGoogleRegistry({
+      apiKey: "test-only-key",
+      env: { ORION_GOOGLE_BASE_URL: "http://127.0.0.1:45219/v1beta" },
+    });
+    expect(registry.decisionModelId).toBe("gemini-decision-2");
+    expect(registry.extractModelId).toBe(DEFAULT_EXTRACT_MODEL_ID);
+  });
 });

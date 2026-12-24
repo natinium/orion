@@ -27,7 +27,8 @@
   "ignore": [
     "fixtures/security-negative-app/**",
     "templates/next-web/src/db/schema/todos.ts",
-    "templates/next-web/src/features/todos/api.ts"
+    "templates/next-web/src/features/todos/api.ts",
+    "scripts/mock-google-contract.mjs"
   ],
   "ignoreBinaries": ["hyperfine", "dev"]
 }

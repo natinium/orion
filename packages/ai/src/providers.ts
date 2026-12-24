@@ -87,10 +87,14 @@ export function createOrionGoogleRegistry(
     options.decisionModelId ?? env.ORION_DECISION_MODEL ?? DEFAULT_DECISION_MODEL_ID;
   const extractModelId =
     options.extractModelId ?? env.ORION_EXTRACT_MODEL ?? DEFAULT_EXTRACT_MODEL_ID;
+  // Explicit option wins; else ORION_GOOGLE_BASE_URL (self-hosted gateways /
+  // offline contract fixtures); else the official Google endpoint.
+  const baseUrl =
+    options.baseUrl ?? (env.ORION_GOOGLE_BASE_URL === "" ? undefined : env.ORION_GOOGLE_BASE_URL);
 
   const google = createGoogleGenerativeAI({
     apiKey: options.apiKey,
-    ...(options.baseUrl === undefined ? {} : { baseURL: options.baseUrl }),
+    ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
     ...(options.fetchFn === undefined ? {} : { fetch: options.fetchFn }),
   });
 

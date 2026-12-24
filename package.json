@@ -26,6 +26,10 @@
     "test:local-registry": "node scripts/local-registry.mjs --smoke",
     "bench:cli": "node bench/run-cli-bench.mjs --compare",
     "bench:all": "node bench/run-cli-bench.mjs --compare",
+    "bench:poc-3style": "node bench/run-live-3style.mjs",
+    "bench:poc-scaling": "node bench/run-decision-scaling.mjs",
+    "bench:poc-ab": "node bench/run-poc-ab.mjs",
+    "bench:poc-fixture": "node scripts/mock-google-contract.mjs",
     "release:audit": "node scripts/release-audit.mjs"
   },
   "devDependencies": {
@@ -36,6 +40,7 @@
     "@commitlint/types": "19.8.1",
     "@types/node": "24.19.5",
     "@vitest/coverage-v8": "5.1.2",
+    "ai": "7.1.15",
     "husky": "9.1.7",
     "knip": "6.57.0",
     "lint-staged": "15.5.2",
