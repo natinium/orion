@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+import { createMockDecisionModel, type MockDecisionTurn } from "@orionstack/testing";
+import { FreeformUiSpecSchema } from "../extract/freeform-extractor";
+import {
+  DEFAULT_MAX_STEPS,
+  GOAL_COMPLETE_THRESHOLD,
+  MAX_LOOP_STEPS,
+  runDecisionBuildLoop,
+} from "../loop/decision-loop";
+import type { DecidedUiTree } from "../loop/ui-tree";
+
+/**
+ * Bounded Decision Loop: done ONLY on green gates + goal ≥ 0.85, hard step
+ * cap, exactly 2 batched decide passes per step, ZERO extract calls when a
+ * --spec is provided.
+ */
+
+const SPEC = FreeformUiSpecSchema.parse({
+  appTitle: "Orion Todo",
+  entityName: "todo",
+  heading: "Todos",
+  inputPlaceholder: "Add a todo",
+  submitLabel: "Add",
+  emptyStateText: "Nothing here yet.",
+  fields: [
+    { name: "title", label: "Title", kind: "text" },
+    { name: "priority", label: "Priority", kind: "enum", enumValues: ["low", "high"] },
+  ],
+});
+
+/** Pass 1 answers: centered card, header, 2 regions (form + list). */
+const PASS1_TURN: MockDecisionTurn = {
+  layout__root_shell: { type: "choice", choice: "centered_card" },
+  layout__outer_surface: { type: "choice", choice: "card" },
+  layout__max_width: { type: "choice", choice: "lg" },
+  layout__has_header: { type: "boolean", probability: 0.95 },
+  layout__region_count: { type: "score", score: 1 },
+  layout__region_0: { type: "choice", choice: "form" },
+  layout__region_1: { type: "choice", choice: "list" },
+  layout__region_2: { type: "choice", choice: "other" },
+};
+
+/** Pass 2 answers: react_state form + divider list with all row controls. */
+const PASS2_TURN: MockDecisionTurn = {
+  form__engine: { type: "choice", choice: "react_state" },
+  form__layout: { type: "choice", choice: "stacked_col" },
+  form__input_kind: { type: "choice", choice: "input" },
+  form__has_enum_select: { type: "boolean", probability: 0.9 },
+  list__item_style: { type: "choice", choice: "divider_rows" },
+  list__has_toggle_checkbox: { type: "boolean", probability: 0.9 },
+  list__has_delete_button: { type: "boolean", probability: 0.9 },
+  list__has_enum_badge: { type: "boolean", probability: 0.9 },
+  list__has_empty_state: { type: "boolean", probability: 0.9 },
+};
+
+const GOAL_MET_TURN: MockDecisionTurn = {
+  is_goal_complete: { type: "boolean", probability: GOAL_COMPLETE_THRESHOLD + 0.05 },
+};
+
+const GOAL_UNMET_TURN: MockDecisionTurn = {
+  is_goal_complete: { type: "boolean", probability: GOAL_COMPLETE_THRESHOLD - 0.1 },
+};
+
+function okGates(): {
+  compile: (tree: DecidedUiTree, step: number) => Promise<{ ok: boolean; files: string[] }>;
+  verifyLint: () => Promise<{ ok: boolean; output: string }>;
+  verifyTypecheck: () => Promise<{ ok: boolean; output: string }>;
+} {
+  return {
+    compile: async () => ({
+      ok: true,
+      files: ["src/app/page.tsx", "src/components/todo-workspace.tsx"],
+    }),
+    verifyLint: async () => ({ ok: true, output: "" }),
+    verifyTypecheck: async () => ({ ok: true, output: "" }),
+  };
+}
+
+describe("runDecisionBuildLoop", () => {
+  it("finishes in one step when all gates pass and the goal is met", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(true);
+    expect(result.steps.length).toBe(1);
+    expect(result.files.length).toBe(2);
+    expect(result.tree?.layout.rootShell).toBe("centered_card");
+    expect(result.tree?.regions).toEqual([
+      { index: 0, type: "form" },
+      { index: 1, type: "list" },
+    ]);
+    // Exactly 2 batched passes + 1 completion check.
+    expect(model.calls.length).toBe(3);
+    expect(model.calls[0]?.questionIds).toContain("layout__root_shell");
+    expect(model.calls[1]?.questionIds).toContain("form__engine");
+    expect(model.calls[2]?.questionIds).toEqual(["is_goal_complete"]);
+  });
+
+  it("makes ZERO extract calls when --spec is provided", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(true);
+    expect(result.steps.every((entry) => entry.extracted === false)).toBe(true);
+    // No extraction model was even required.
+    expect(result.spec).toEqual(SPEC);
+  });
+
+  it("blocks done=true when lint fails even with goal = 0.99", async () => {
+    const model = createMockDecisionModel([
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_MET_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_MET_TURN,
+    ]);
+    const gates = okGates();
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 2,
+      callbacks: {
+        ...gates,
+        verifyLint: async () => ({ ok: false, output: "oxlint: 1 error" }),
+      },
+    });
+    expect(result.done).toBe(false);
+    expect(result.steps.length).toBe(2);
+    expect(result.steps[0]?.done).toBe(false);
+    expect(result.steps[0]?.lintOk).toBe(false);
+    expect(result.reason).toContain("oxlint failed");
+    // The next iteration re-runs the batched passes (calls 4..6).
+    expect(model.calls.length).toBe(6);
+    expect(model.calls[3]?.questionIds).toContain("layout__root_shell");
+  });
+
+  it("blocks done=true when tsc fails even with goal = 0.99", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 1,
+      callbacks: {
+        ...okGates(),
+        verifyTypecheck: async () => ({ ok: false, output: "tsc: TS2322" }),
+      },
+    });
+    expect(result.done).toBe(false);
+    expect(result.reason).toContain("tsc failed");
+  });
+
+  it("blocks done=true when the HTTP probe fails even with goal = 0.99", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 1,
+      probeUrl: "http://127.0.0.1:39999",
+      callbacks: {
+        ...okGates(),
+        probeHttp: async () => ({ ok: false, status: 500, hasNextErrorOverlay: true, snippet: "" }),
+      },
+    });
+    expect(result.done).toBe(false);
+    expect(result.steps[0]?.httpOk).toBe(false);
+    expect(result.reason).toContain("dev-server probe failed");
+  });
+
+  it("blocks done=true when the completion check is below the threshold", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_UNMET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 1,
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(false);
+    expect(result.steps[0]?.goalComplete).toBeCloseTo(GOAL_COMPLETE_THRESHOLD - 0.1, 10);
+    expect(result.reason).toContain("goal complete");
+  });
+
+  it("caps iterations at the hard MAX_LOOP_STEPS ceiling", async () => {
+    // One full (pass1, pass2, completion) turn set per capped iteration.
+    const turns = Array.from({ length: MAX_LOOP_STEPS }, () => [
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_UNMET_TURN,
+    ]).flat();
+    const model = createMockDecisionModel(turns);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 50,
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(false);
+    expect(result.steps.length).toBe(MAX_LOOP_STEPS);
+    expect(result.reason).toContain("bounded loop exhausted");
+    expect(DEFAULT_MAX_STEPS).toBe(8);
+  });
+
+  it("streams per-step telemetry through onStep", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_MET_TURN]);
+    const seen: number[] = [];
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      callbacks: {
+        ...okGates(),
+        onStep: (entry) => seen.push(entry.step),
+      },
+    });
+    expect(result.done).toBe(true);
+    expect(seen).toEqual([0]);
+    expect(result.steps[0]?.pass1?.structuralKeys.length).toBeGreaterThan(0);
+  });
+});

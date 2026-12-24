@@ -292,7 +292,8 @@ function main() {
     "unkeyed orion build must exit 2 (MISSING_API_KEY)",
     `exit ${unkeyedBuild.status} stderr ${unkeyedBuild.stderr.slice(-2000)}`,
   );
-  const buildEnvelope = JSON.parse(unkeyedBuild.stderr || unkeyedBuild.stdout);
+  // The failure envelope rides stdout (--json contract); stderr carries the human line.
+  const buildEnvelope = JSON.parse(unkeyedBuild.stdout);
   must(
     buildEnvelope.error?.code === "MISSING_API_KEY",
     "failure envelope must carry code=MISSING_API_KEY",

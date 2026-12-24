@@ -37,6 +37,40 @@ export type {
 export { addPluginToConfig, exportSchemaInIndex } from "./ast/config-mutator";
 export { mergeCssTokens } from "./ast/css-vars";
 export type { CssTokenSets } from "./ast/css-vars";
+export {
+  applyThemeModeToLayout,
+  applyThemeTokensToGlobals,
+  decidedThemeMode,
+} from "./ast/decided-theme";
+
+// Task 10B — shadcn registry cache, pure JSX emitter, build compiler
+export {
+  ShadcnRegistryCache,
+  collectMissingDependencies,
+  defaultShadcnCacheDir,
+  installShadcnComponents,
+  readShadcnAliases,
+  resolveShadcnStyle,
+  rewriteRegistryImports,
+  DEFAULT_SHADCN_STYLE,
+  SHADCN_REGISTRY_BASE_URL,
+  type InstallShadcnComponentsResult,
+  type ShadcnAliases,
+  type ShadcnCacheFetchResult,
+  type ShadcnCacheOptions,
+  type ShadcnRegistryPayload,
+} from "./shadcn-cache";
+export {
+  createEmitterVfs,
+  emitDecidedUiTree,
+  mergeRequiredDependencies,
+  type EmitDecidedUiTreeOptions,
+} from "./jsx-emitter";
+export {
+  compileDecidedTree,
+  type CompileDecidedTreeOptions,
+  type CompileDecidedTreeResult,
+} from "./build-compiler";
 
 // Asset resolution & formatting
 export {

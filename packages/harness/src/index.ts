@@ -22,3 +22,14 @@ export {
   type KernelEvent,
   type KernelMode,
 } from "./kernel";
+
+// Dev-server supervision (orion dev / build --watch)
+export {
+  startDevServer,
+  probeHealthUrl,
+  DEFAULT_DEV_PORT,
+  DEV_BOOT_TIMEOUT_MS,
+  type DevServerHealth,
+  type DevServerOptions,
+  type DevServerSupervisor,
+} from "./dev-server";

@@ -31,6 +31,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@orionstack/ai": "workspace:*",
     "@orionstack/core": "workspace:*",
     "diff": "9.0.0",
     "memfs": "4.80.1",

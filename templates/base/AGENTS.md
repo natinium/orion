@@ -18,10 +18,10 @@ replace.
    run through Orion's shell-first surfaces — `orion cli search "<query>"`
    (ranked library options), `orion schema <key>` (option question schema),
    `orion decide "<prompt>"` (single-pass decision query), and
-   `orion build "<prompt>" --json` (decision-loop UI assembly). No MCP config
-   is needed: invoke the `orion` binary directly with `--json` flags. Do not
-   hand-write `shadcn` setup, theme token blocks, or component variants when
-   Orion can decide and emit them deterministically.
+   `orion build "<prompt>" --json` (decision-loop UI assembly). Zero config
+   files are needed: invoke the `orion` binary directly with `--json` flags.
+   Do not hand-write `shadcn` setup, theme token blocks, or component
+   variants when Orion can decide and emit them deterministically.
 2. **Keep the canvas zero-lock-in.** Never add `@orionstack/*` runtime
    imports inside `src/`. Every emitted file is standard, readable,
    idiomatic React/TypeScript that any developer or harness can edit.
@@ -60,9 +60,8 @@ pnpm test          # vitest run
 
 ## Agent surfaces
 
-- Zero MCP setup: invoke the `orion` binary directly (shell-first). Every
-  command supports `--json` for clean stdout envelopes; human diagnostics
-  stream on stderr.
+- Shell-first: invoke the `orion` binary directly. Every command supports
+  `--json` for clean stdout envelopes; human diagnostics stream on stderr.
 - `orion cli search "<query>"` returns the real reflected options of the
   installed libraries (`shadcn`, Tailwind v4, TanStack, Next.js) — search
   before guessing any flag.

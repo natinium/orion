@@ -36,6 +36,7 @@
     "@ai-sdk/openai": "4.0.141",
     "@ai-sdk/provider": "4.0.43",
     "@napi-rs/keyring": "2.1.3",
+    "@orionstack/adapters": "workspace:*",
     "@orionstack/core": "workspace:*",
     "ai": "7.1.15",
     "ai-sdk-ollama": "4.7.1",

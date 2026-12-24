@@ -276,6 +276,87 @@ function buildProgram(options: {
     );
   });
 
+  // ── orion build [prompt] ────────────────────────────────────────────
+  const build = withHelp(
+    guardrailOptions(
+      program
+        .command("build [prompt]")
+        .description(
+          "Bounded Decision Loop build: decide → compile → verify (requires `orion key set google`).",
+        )
+        .option("--max-steps <n>", "Loop iteration bound (default 8, hard cap 10)")
+        .option("--no-install", "Skip `pnpm install` after dependency merges")
+        .option("--port <n>", "Dev-server port for --watch (default 3000)")
+        .option("--spec <jsonOrFile>", "Typed UI spec (inline JSON or file) — bypasses extraction")
+        .option("--watch", "Boot `orion dev` and health-probe every iteration", false),
+    ),
+  );
+  build.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/build.js");
+    const rawPort = opts["port"];
+    const rawSteps = opts["maxSteps"];
+    exitCode.current = await mod.runBuild(
+      prompt === undefined ? undefined : String(prompt),
+      {
+        diff: opts["diff"] === true,
+        dryRun: opts["dryRun"] === true,
+        json: opts["json"] === true,
+        maxSteps: typeof rawSteps === "string" ? Number.parseInt(rawSteps, 10) : undefined,
+        noInstall: opts["install"] === false,
+        overwrite: opts["overwrite"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+        spec: typeof opts["spec"] === "string" ? String(opts["spec"]) : undefined,
+        watch: opts["watch"] === true,
+      },
+      commandContext,
+    );
+  });
+
+  // ── orion decide [prompt] ───────────────────────────────────────────
+  const decide = withHelp(
+    program
+      .command("decide [prompt]")
+      .description("Single-pass decision query over the narrowed real options (requires a key).")
+      .option(
+        "--categories <list>",
+        "Comma-separated narrowing categories (default: all decision categories)",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false)
+      .option("--max-questions <n>", "Narrowing cap (default 25, max 35)"),
+  );
+  decide.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/decide.js");
+    const rawMax = opts["maxQuestions"];
+    exitCode.current = await mod.runDecide(
+      prompt === undefined ? undefined : String(prompt),
+      {
+        categories: typeof opts["categories"] === "string" ? String(opts["categories"]) : undefined,
+        json: opts["json"] === true,
+        maxQuestions: typeof rawMax === "string" ? Number.parseInt(rawMax, 10) : undefined,
+      },
+      commandContext,
+    );
+  });
+
+  // ── orion dev [--port 3000] ─────────────────────────────────────────
+  const dev = withHelp(
+    program
+      .command("dev")
+      .description("Boot the dev server with clean process-tree ownership (Ctrl-C stops it).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  dev.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/dev.js");
+    const rawPort = opts["port"];
+    exitCode.current = await mod.runDev(
+      {
+        json: opts["json"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+      },
+      commandContext,
+    );
+  });
+
   // ── orion doctor ────────────────────────────────────────────────────
   const doctor = withHelp(
     program

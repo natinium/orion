@@ -190,15 +190,13 @@ export async function guardedDecide(options: GuardedDecideOptions): Promise<Guar
 
       const latencyMs = Date.now() - startedAt;
       const confidenceMap = readConfidenceMap(result.providerMetadata);
+      const confidenceValues = Object.values(confidenceMap).filter(
+        (value): value is number => typeof value === "number",
+      );
       const lowConfidenceKeys = Object.entries(confidenceMap)
         .filter(([, value]) => typeof value === "number" && value < LOW_CONFIDENCE_THRESHOLD)
         .map(([key]) => key);
-      const minConfidence =
-        lowConfidenceKeys.length === 0 && Object.keys(confidenceMap).length > 0
-          ? Math.min(
-              ...Object.values(confidenceMap).filter((v): v is number => typeof v === "number"),
-            )
-          : undefined;
+      const minConfidence = confidenceValues.length > 0 ? Math.min(...confidenceValues) : undefined;
 
       const inputTokens = result.usage?.inputTokens;
       return {
@@ -207,7 +205,7 @@ export async function guardedDecide(options: GuardedDecideOptions): Promise<Guar
           modelId: options.modelId,
           questionCount: Object.keys(options.questions).length,
           inputTokens,
-          outputTokens: result.usage?.outputTokens,
+          outputTokens: result.usage?.outputTokens ?? 0,
           latencyMs,
           minConfidence,
           estimatedCostUsd:
@@ -225,8 +223,10 @@ export async function guardedDecide(options: GuardedDecideOptions): Promise<Guar
         throw error;
       }
       retries += 1;
-      const backoff = retryAfterMs ?? 500 * 2 ** (retries - 1);
-      await sleep(backoff + Math.floor(random() * 250));
+      // Retry-After is honored verbatim when present; otherwise jittered
+      // exponential backoff (500ms base, ×2 per retry, 0..250ms jitter).
+      const delay = retryAfterMs ?? 500 * 2 ** (retries - 1) + Math.floor(random() * 250);
+      await sleep(delay);
     }
   }
 }

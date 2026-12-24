@@ -66,3 +66,41 @@ export {
   type FreeformUiField,
   type FreeformUiSpec,
 } from "./extract/freeform-extractor";
+
+// Task 10B — the bounded Decision Loop (2-pass batched structural grammar).
+export {
+  buildPass1Questions,
+  buildPass2Questions,
+  buildStructuralPass1Questions,
+  buildStructuralPass2Questions,
+  MAX_WIDTHS,
+  OUTER_SURFACES,
+  PASS1_QUESTION_CAP,
+  PASS2_QUESTION_CAP,
+  REGION_TYPES,
+  ROOT_SHELLS,
+  type GrammarQuestion,
+  type Pass1Plan,
+  type Pass2Plan,
+  type RegionType,
+} from "./loop/grammar";
+export {
+  buildDecidedUiTree,
+  DecidedUiTreeSchema,
+  type DecidedUiTree,
+  type Pass1Answers,
+  type Pass2Answers,
+} from "./loop/ui-tree";
+export {
+  runDecisionBuildLoop,
+  DEFAULT_MAX_STEPS,
+  GOAL_COMPLETE_THRESHOLD,
+  MAX_LOOP_STEPS,
+  type DecisionLoopCallbacks,
+  type DecisionLoopOptions,
+  type DecisionLoopResult,
+  type DecisionLoopStepTelemetry,
+  type LoopCompileResult,
+  type LoopHttpProbeResult,
+  type LoopVerifyResult,
+} from "./loop/decision-loop";
