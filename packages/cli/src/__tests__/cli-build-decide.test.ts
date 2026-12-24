@@ -1,4 +1,4 @@
-import { mkdtempSync, existsSync, rmSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -79,7 +79,7 @@ function commandFor(dir: string): { command: CommandContext; io: ReturnType<type
 
 /** Offline shadcn registry fetch fixture (serves every needed component). */
 function fixtureFetch(): typeof fetch {
-  return (async (url: RequestInfo | URL) => {
+  return (async (url: Parameters<typeof fetch>[0]) => {
     const name = String(url).split("/").at(-1)?.replace(".json", "") ?? "";
     const content = `import { cn } from "@/lib/utils";\n\nexport function ${name}() {\n  return null;\n}\n`;
     return new Response(
@@ -104,13 +104,15 @@ function dynamicMockModel(goalProbability: number): Experimental_DecisionModelV4
     modelId: "orion-decision-mock",
     specificationVersion: "v4",
     supportedQuestionTypes: ["choice", "score", "boolean"],
-    doDecide: async (callOptions) => {
+    doDecide: async (callOptions: {
+      questions: Readonly<Record<string, { type: string; criteria: unknown }>>;
+    }) => {
       const answers: Record<string, unknown> = {};
       for (const [id, question] of Object.entries(callOptions.questions)) {
         if (id === "is_goal_complete") {
           answers[id] = { type: "boolean", probability: goalProbability };
         } else if (question.type === "choice") {
-          const first = Object.keys(question.criteria)[0] ?? "other";
+          const first = Object.keys(question.criteria as Record<string, unknown>)[0] ?? "other";
           answers[id] = { type: "choice", choice: first };
         } else if (question.type === "score") {
           answers[id] = { type: "score", score: 0 };

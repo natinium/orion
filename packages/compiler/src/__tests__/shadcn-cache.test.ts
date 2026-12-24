@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -48,7 +48,7 @@ function payload(name: string, dependencies: string[]): ShadcnRegistryPayload {
 }
 
 function fixtureFetch(): typeof fetch {
-  return (async (url: RequestInfo | URL) => {
+  return (async (url: Parameters<typeof fetch>[0]) => {
     const target = String(url);
     const name = target.split("/").at(-1)?.replace(".json", "") ?? "";
     const known = ["button", "badge", "card"];

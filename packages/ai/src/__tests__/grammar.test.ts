@@ -105,7 +105,7 @@ describe("buildPass1Questions", () => {
       criteria: { alpha: "Alpha look", beta: "Beta look" },
       defaultValue: "alpha",
       compilerSupported: true,
-    }));
+    })) as unknown as UnifiedOption[];
     const plan = buildPass1Questions(options, "bright airy dashboard theme");
     expect(Object.keys(plan.questions).length).toBeLessThanOrEqual(PASS1_QUESTION_CAP);
     expect(plan.reflectedKeys.length).toBeGreaterThan(0);

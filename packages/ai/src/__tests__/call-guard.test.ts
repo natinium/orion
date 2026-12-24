@@ -18,6 +18,7 @@ import {
 function apiError(status: number, headers: Record<string, string> = {}): APICallError {
   return new APICallError({
     message: `HTTP ${status}`,
+    requestBodyValues: {},
     responseHeaders: headers,
     responseBody: "",
     statusCode: status,

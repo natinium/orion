@@ -51,8 +51,9 @@ function assertParses(name: string, content: string): void {
   // ts-morph bundles its own compiler (TypeScript 7 ships no JS API).
   const project = new Project({ useInMemoryFileSystem: true });
   const sourceFile = project.createSourceFile(name, content);
-  const diagnostics = (sourceFile.compilerNode as { parseDiagnostics: { messageText: unknown }[] })
-    .parseDiagnostics;
+  const diagnostics = (
+    sourceFile.compilerNode as unknown as { parseDiagnostics: { messageText: unknown }[] }
+  ).parseDiagnostics;
   expect(diagnostics.map((diagnostic) => String(diagnostic.messageText))).toEqual([]);
 }
 
@@ -179,7 +180,7 @@ describe("emitDecidedUiTree", () => {
       assertParses("workspace.tsx", workspace);
       // Every imported symbol is referenced somewhere in the body.
       for (const match of workspace.matchAll(/import\s+\{([^}]+)\}\s+from/g)) {
-        for (const symbol of match[1].split(",")) {
+        for (const symbol of (match[1] ?? "").split(",")) {
           const name = symbol.trim().replace(/^type\s+/, "");
           if (name === "") continue;
           const usage = workspace.split(match[0]).slice(1).join(match[0]);
