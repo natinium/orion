@@ -22,6 +22,9 @@
     },
     "templates/base": {
       "ignoreDependencies": ["class-variance-authority", "lucide-react", "@tailwindcss/postcss"]
+    },
+    "templates/next-web": {
+      "exclude": ["exports", "types"]
     }
   },
   "ignore": ["fixtures/security-negative-app/**"],
