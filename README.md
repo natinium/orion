@@ -4,9 +4,9 @@
 
 # Orion
 
-**Deterministic full-stack TypeScript, with an AI-native control plane.**
+**The deterministic configuration brain and JSX compiler for coding harnesses.**
 
-Scaffold production-ready Next.js apps, generate schema-driven vertical slices, and let AI agents drive it all through a closed capability registry — where every write is validated, every plan is Zod-strict, and nothing breaks without API keys.
+Orion reflects every real option of the libraries your project already installs (`shadcn/ui`, Tailwind CSS v4, TanStack, Next.js), lets a BYOK decision model (`gemini-decision-2` via the Vercel AI SDK `experimental_decide`) choose among them in bounded batched passes, and compiles the decisions into 100% standard, readable Next.js + React + Tailwind v4 TSX — while an external coding harness (Claude Code, Codex, OpenCode, Antigravity, Pi, Cursor) drives everything through plain shell commands.
 
 [![CI](https://github.com/natinium/orion/actions/workflows/ci.yml/badge.svg)](https://github.com/natinium/orion/actions/workflows/ci.yml)
 [![Bench](https://github.com/natinium/orion/actions/workflows/bench.yml/badge.svg)](https://github.com/natinium/orion/actions/workflows/bench.yml)
@@ -22,80 +22,75 @@ Scaffold production-ready Next.js apps, generate schema-driven vertical slices, 
 
 ## Why Orion
 
-Most AI-native frameworks make the model guess. Orion inverts that: a **closed registry** of capabilities (CRUD features, UI surfaces, presets) with exact JSON Schema input contracts, a **deterministic compiler** that turns validated blueprints into code, and an AI layer that can _accelerate_ — but never bypass — the schema gate.
+Frontier coding harnesses already write code better than any in-framework agent. What they lack is ground truth about your installed libraries. Orion inverts the usual design: instead of an offline flag-combinatorics generator or a free-form planner, Orion is a **deterministic evidence layer + decision-model engine + JSX compiler**.
 
-- **Deterministic by construction.** Same inputs, same bytes: scaffold → feature → sync produces identical trees, run over run — pinned toolchain, byte-identical lockfiles, verified in CI on every push.
-- **AI is a controlled accelerant.** `DecisionModelV4` resolves through 3 tiers (native providers → adapter models → offline heuristics). No keys? Everything still works, deterministically.
-- **Security is a gate, not a review.** Seven AST static rules grounded in real CVEs, a dependency squat-blocklist, and MCP lockfile integrity — one command: `orion check`.
-- **Agents are first-class.** `orion mcp` exposes six tools over stdio; `AGENTS.md` discovery adapts output for 19 harnesses; external agents never trigger System 2 planning.
-- **Zero lock-in.** `orion eject` inlines the runtime helpers into your repo and rewrites every import. Own your code.
+- **Real options, not guesses.** Per-library Option Adapters reflect the actual installed packages — `shadcn@4.24.1` cva variant maps, Tailwind v4 `@theme` tokens, TanStack option interfaces, `NextConfig` declarations — into one unified registry (offline-deterministic, MiniSearch-ranked).
+- **The decision model is required, not optional.** Without a configured provider key, AI commands fail loudly (`exit 2`, `MISSING_API_KEY`) with exact setup instructions. Zero silent fallbacks, zero regex guessing, zero runtime mocks — decisions only come from real models.
+- **CLI-first for harnesses.** No MCP servers to register, no config files to write. Harnesses call `orion --json` directly: zero setup, zero permanent context tokens, CI-pipeable stdout envelopes.
+- **Zero lock-in.** `templates/base` ships zero `@orionstack/*` runtime dependencies. Everything Orion emits is standard, readable, idiomatic React/TypeScript that any developer or harness can edit.
+- **Security is a gate, not a review.** AST static rules grounded in real CVEs, a dependency squat-blocklist, and full toolchain gates — one command: `orion check`.
 
 ## Quickstart
 
 ```bash
-# Scaffold a production-ready Next.js app (libsql + vercel by default)
+# Scaffold the clean Next.js 16.5.3 + React 19.3.1 + Tailwind v4 canvas
 npx create-orion@latest my-app
+cd my-app && pnpm install
 
-# or with a natural-language prefill — AI when keyed, deterministic otherwise
-npx @orionstack/cli@latest init my-saas --prompt "postgres docker app" --yes
+# Store the decision-model key once per machine (BYOK keystore)
+pnpm dlx @orionstack/cli@latest key set google
+
+# Build UI from a natural-language prompt (real gemini-decision-2 loop)
+pnpm dlx @orionstack/cli@latest build "a warm, compact todo tracker" --watch
 ```
 
-```bash
-cd my-app && pnpm dev
-```
+The decision model is **`gemini-decision-2`** (Google `v1beta/decisions`, 0 output tokens). The standalone extraction pass defaults to **`gemini-3.5-flash`** — `gemini-2.5-flash` is retired for NEW Google API users, so fresh AI Studio keys must stay on the current generation (`ORION_EXTRACT_MODEL` overrides per environment). Any AI command without a stored key fails loudly with exit `2` `MISSING_API_KEY` — Orion never guesses offline.
+
+> **Note:** the Gemini API is only served from supported locations. Running from an unsupported region (e.g. some cloud sandboxes) yields `400 FAILED_PRECONDITION User location is not supported for the API use` — run from a supported machine, or dispatch the opt-in live-bench workflow below from GitHub-hosted runners.
 
 ## The 30-Second Tour
 
 ```bash
-orion g feature invoices --fields "title:text,amountCents:integer,status:enum(open|paid)"
-# → Drizzle schema · tenant-scoped DAL · oRPC API · TanStack table+form
-# → MCP tool descriptors · security tests · registries + lockfile refreshed
-
-orion ui card spotlight --prompt "apple style warm glass gradient"
-# → archetype search → bounded decide (≤6 overrides) → Zod gate → compiler
-
-orion sync        # regenerate registries, repin the MCP lockfile, diff schema
-orion check       # 7 static security rules · dep audit · MCP lock · lint · tsc · tests
+orion init my-app              # clean-room canvas: zero Orion runtime deps
+orion key set google           # BYOK keystore (env → OS keychain → 0600 file)
+orion cli search "button"      # ranked real options of the installed libraries
+orion schema shadcn__button_variant   # exact Google-contract question schema
+orion decide "compact dark dashboard" # single-pass decision query
+orion build "a todo tracker" --watch  # bounded Decision Loop + JSX emit
+orion check                    # static rules · dep audit · lint · tsc · tests
+orion doctor                   # runtime, keys, and canvas health
 ```
 
-Interactive and agent-facing front-ends over the same kernel:
-
-```bash
-orion        # Ink TUI — Plan/Build modes, / commands, question & approval cards
-orion --mini # readline session for terminals without raw mode
-orion mcp    # MCP server over stdio — 6 deterministic tools, stdout is JSON-RPC only
-```
+Human developers run `orion build --watch` and watch every Decision Loop iteration paint live in the browser via Turbopack HMR; external harnesses run `orion build ... --json` and consume the structured telemetry envelope on stdout.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    CLI["@orionstack/cli<br/>orion · create-orion"] --> HAR["harness<br/>TUI · mini · mcp"]
-    AGENT["External agents<br/>AGENTS.md · orion mcp"] --> HAR
-    HAR --> KERNEL["HarnessKernel<br/>event log · PLAN/BUILD"]
-    KERNEL --> AI["@orionstack/ai<br/>DecisionModelV4 · planner"]
-    KERNEL --> COMP["@orionstack/compiler<br/>VFS · guardrails · codegen"]
-    KERNEL --> SEC["@orionstack/security<br/>rules · dep audit · mcp-lock"]
-    COMP --> REG["@orionstack/registry<br/>schemas · presets · search"]
-    SEC --> CORE["@orionstack/core<br/>schemas · errors · exit codes"]
-    AI --> CORE
-    REG --> CORE
-    CLI --> APP["Generated Next.js app<br/>Drizzle · oRPC · TanStack"]
+    CLI["@orionstack/cli<br/>orion · create-orion"] --> AI["@orionstack/ai<br/>keystore · decide · loop"]
+    CLI --> COMP["@orionstack/compiler<br/>shadcn cache · JSX emitter"]
+    CLI --> SEC["@orionstack/security<br/>rules · dep audit · check"]
+    CLI --> HAR["@orionstack/harness<br/>kernel · dev server"]
+    AI --> AD["@orionstack/adapters<br/>option reflection · narrowing"]
+    AD --> CORE["@orionstack/core<br/>errors · exit codes · pins"]
+    HAR --> AD
+    HAR --> SEC
+    CLI --> APP["Generated Next.js app<br/>shadcn · Tailwind v4 · React"]
 ```
 
 ## Packages
 
-| Package                                     | What it ships                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| [`@orionstack/core`](packages/core)         | Blueprint/manifest schemas, errors, exit codes, agent-context detection                    |
-| [`@orionstack/registry`](packages/registry) | Closed capability registry: input schemas, offline MiniSearch, base62 presets (720 combos) |
-| [`@orionstack/compiler`](packages/compiler) | VFS composition, guardrails, AST transforms, init/feature/ui codegen, sync, eject          |
-| [`@orionstack/next`](packages/next)         | Runtime layer for generated apps: MCP helpers, DAL primitives, query clients               |
-| [`@orionstack/cli`](packages/cli)           | `orion` + `create-orion` binaries, Tier 1 commands, `orion check`                          |
-| [`@orionstack/testing`](packages/testing)   | Deterministic mocks: `MockDecisionModelV4`, planner streams, security assertions           |
-| [`@orionstack/security`](packages/security) | Static security rules, dependency audit, MCP lock integrity, `runOrionCheck()`             |
-| [`@orionstack/ai`](packages/ai)             | 3-tier decision resolver, bounded UI configurator, safety gate, System 2 planner           |
-| [`@orionstack/harness`](packages/harness)   | Headless kernel, Ink TUI, mini fallback, stdio MCP server                                  |
+| Package                                     | What it ships                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`@orionstack/core`](packages/core)         | Exit codes, pinned versions, agent-context detection, Google-contract types           |
+| [`@orionstack/adapters`](packages/adapters) | Per-library Option Adapters, unified registry, 2-Tier narrowing, Google contract      |
+| [`@orionstack/ai`](packages/ai)             | BYOK keystore, decision-model resolution, call guard, freeform extract, Decision Loop |
+| [`@orionstack/compiler`](packages/compiler) | VFS guardrails, shadcn registry cache, pure TSX `JsxTreeEmitter`, `@theme` mutator    |
+| [`@orionstack/cli`](packages/cli)           | `orion` + `create-orion` binaries: init, key, search, schema, decide, build, check    |
+| [`@orionstack/security`](packages/security) | Static security rules, dependency audit, `runOrionCheck()`                            |
+| [`@orionstack/harness`](packages/harness)   | Headless kernel + `DevServerSupervisor` (`orion dev`, `--watch`)                      |
+| [`@orionstack/testing`](packages/testing)   | Deterministic test fixtures (`*.test.ts` only — never runtime)                        |
+| [`@orionstack/next`](packages/next)         | Phase 2 archive (full-stack runtime reference — not on the active POC surface)        |
 
 ## Security: `orion check`
 
@@ -108,42 +103,58 @@ One command gates the whole project. Exit `0` clean · `1` quality failure · `4
 | `orion/no-raw-mcp-registration`      | Unguarded MCP tool registration outside the framework path                                |
 | `orion/no-distdir-or-server-secrets` | Custom `distDir` overrides (GHSA-rq6j-fh97-5944) + secrets in server code                 |
 | `orion/no-cookie-in-use-cache`       | Cookies/headers captured inside `"use cache"` scopes                                      |
-| `orion/no-auth-header-passthrough`   | Auth-header forwarding into outbound fetches (MCP confused-deputy)                        |
+| `orion/no-auth-header-passthrough`   | Auth-header forwarding into outbound fetches (confused-deputy)                            |
 | `orion/no-unbounded-retry`           | Unbounded retry loops around network calls                                                |
 
-Plus: a dependency squat-blocklist (`autumn`, `chapa`, `paystack`, `wasp`, …), minimum safe semver floors (`next ≥ 16.5.2`, `react ≥ 19.3.1`, `@modelcontextprotocol/sdk ≥ 1.32.3`), and SHA-256 verification of `.orion/mcp-lock.json` against every generated MCP tool.
+Plus: a dependency squat-blocklist (`autumn`, `chapa`, `paystack`, `wasp`, …) and minimum safe semver floors (`next ≥ 16.5.2`, `react ≥ 19.3.1`).
 
 ## For AI Agents
 
-```bash
-orion mcp   # stdio MCP server — stdout is pure JSON-RPC
-```
+No MCP setup — invoke the `orion` binary directly. Every command supports `--json` (machine envelope on stdout, human diagnostics on stderr), and `detectAgentContext` adapts output for 19 harnesses (Claude Code, Cursor, Windsurf, Codex, Aider, Copilot, Gemini CLI, …) with fail-fast validation instead of hanging prompts.
 
-| Tool                      | Deterministic? | Description                                                            |
-| ------------------------- | -------------- | ---------------------------------------------------------------------- |
-| `orion_search`            | yes            | Ranked offline capability search                                       |
-| `orion_schema`            | yes            | Exact JSON Schema input contract per capability                        |
-| `orion_inspect`           | yes            | Manifest, config, features, MCP lockfile integrity                     |
-| `orion_compile_blueprint` | yes            | Compile a Zod-validated blueprint (`dryRun` default) — no LLM involved |
-| `orion_sync`              | yes            | Regenerate registries + repin the MCP lockfile                         |
-| `orion_check`             | yes            | Full `orion check` JSON report                                         |
+| Command                              | AI needed? | Description                                                 |
+| ------------------------------------ | ---------- | ----------------------------------------------------------- |
+| `orion init`                         | no         | Scaffold the zero-lock-in base canvas                       |
+| `orion cli search <query>`           | no         | Ranked offline search over the reflected option registry    |
+| `orion schema <key>`                 | no         | Dump the exact Google-contract question schema for a key    |
+| `orion key <set/status/remove/test>` | set/test   | BYOK keystore + a real 1-question decision ping             |
+| `orion decide [prompt]`              | yes        | Single-pass decision query over narrowed options            |
+| `orion build [prompt]`               | yes        | Bounded Decision Loop → JSX/shadcn compile → hard verify    |
+| `orion dev`                          | no         | Boot the dev server with health probing (`--watch` uses it) |
+| `orion check` / `orion doctor`       | no         | Quality/security gate and environment diagnosis             |
 
-Orion detects 19 agent harnesses (Claude Code, Cursor, Windsurf, Codex, Aider, Copilot, Gemini CLI, …) via `detectAgentContext` and adapts its output: fail-fast validation instead of hanging prompts, `AGENTS.md` discovery help, and a hard guarantee that external sessions never wake the System 2 planner.
+Decision calls require the BYOK key (`orion key set google`); without it, `orion build` / `orion decide` exit `2` with `MISSING_API_KEY` — Orion never guesses.
 
 ## Benchmarks
 
-Committed baselines (Node 24, `node-timer` fallback, 10 runs / 3 warmups — regenerated by `pnpm bench:all`, gated in CI at >25% p95 regression):
+Committed baselines (Node 24, 10 runs / 3 warmups — regenerated by `pnpm bench:all`, gated in CI at >25% p95 regression):
 
-| Command                                                | median  | p95     |
-| ------------------------------------------------------ | ------- | ------- |
-| `orion --version`                                      | ~108 ms | ~138 ms |
-| `orion cli search "table" --json`                      | ~108 ms | ~131 ms |
-| `orion init bench-app` (72 files, no install)          | ~596 ms | ~605 ms |
-| `orion g feature invoices` (11 files + sync)           | ~865 ms | ~899 ms |
-| `orion sync --json`                                    | ~805 ms | ~834 ms |
-| `orion check --skip-tests --json` (reference template) | ~3.0 s  | ~3.2 s  |
+| Command                                       | median  | p95     |
+| --------------------------------------------- | ------- | ------- |
+| `orion --version`                             | ~108 ms | ~138 ms |
+| `orion cli search "table" --json`             | ~108 ms | ~131 ms |
+| `orion init bench-app` (17 files, no install) | ~596 ms | ~605 ms |
+| `orion check --skip-tests --json` (canvas)    | ~3.0 s  | ~3.2 s  |
 
-The decision eval suite runs 40 ground-truth tasks (10 routing + 30 UI-config) through both the `DecisionModelV4` decide path (deterministic mocks) and the offline heuristic — 40/40 accuracy, with p50/p95 latency committed per run.
+### Live POC benchmarks (opt-in, strictly real calls)
+
+The Task 10C harness drives REAL `gemini-decision-2` builds end-to-end — 2-pass decision loop → shadcn registry install → deterministic TSX → `next build` → real-Chromium Playwright CRUD → `@axe-core` WCAG audit — plus a single-pass scaling curve (10/25/50/69/100 reflected options) and an honest Control-vs-Treatment A/B. Zero mocks; results are committed under `bench/results/`:
+
+| Script                                | What it proves                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------- |
+| `node bench/run-live-3style.mjs`      | 3 genuinely distinct working apps (harness `--spec` + standalone extract) |
+| `node bench/run-decision-scaling.mjs` | one forward pass scales 10 → 100 options with `0` output tokens           |
+| `node bench/run-poc-ab.mjs`           | raw-LLM control vs Orion decision loop (same gates, same E2E, same axe)   |
+
+```bash
+# Local (supported region, GEMINI_API_KEY in env):
+node bench/run-live-3style.mjs            # → bench/results/poc-3style.json
+
+# From an unsupported region — dispatch on GitHub-hosted runners instead
+# (workflow_dispatch ONLY; never on fork PRs; key lives in Actions secrets):
+gh workflow run poc-live-bench.yml -f ab_pairs=3
+# → artifacts: poc-3style-results / poc-scaling-results / poc-ab-results
+```
 
 ## Development
 
@@ -152,23 +163,25 @@ git clone https://github.com/natinium/orion && cd orion
 pnpm install && pnpm build
 
 pnpm test            # every workspace suite
-pnpm test:coverage   # ≥85% thresholds on all enforced packages
+pnpm test:coverage   # ≥85% global / per-package floors
 pnpm lint && pnpm format:check && pnpm typecheck
-pnpm test:cli-smoke  # packed-tarball E2E: init → feature → ui → sync → build → eject
+pnpm check:deps      # knip: zero dead exports / orphaned deps
+pnpm test:cli-smoke  # packed-tarball E2E: init → install → reflect → doctor → key → unkeyed-build guard → check
 pnpm bench:all       # decision eval + latency benchmarks vs committed baselines
 pnpm release:audit   # pack all 9 tarballs, verify, install, run packed binaries
 ```
 
-Full docs live in [`apps/docs`](apps/docs) (`index`, `getting-started`, `cli-reference`, `security`).
+Full docs live in [`apps/docs`](apps/docs) and [`docs/v3`](docs/v3) (product description, ecosystem, component PRDs, technical system design).
 
 ## Repository Layout
 
 ```
 packages/        the 9 @orionstack/* packages (publish-ready, provenance on)
-templates/       next-web reference template (the init source of truth)
+templates/base   the clean-room Next.js canvas (the init source of truth)
+templates/next-web  Phase 2 full-stack archive (kept as reference, not on the POC surface)
 apps/            docs + web
-bench/           decision eval suite + latency harness + committed baselines
-fixtures/        security-negative-app: 10 intentionally vulnerable scenarios
+bench/           latency harness + committed baselines
+fixtures/        security-negative-app: intentionally vulnerable scenarios
 scripts/         E2E smoke, release audit, emit-meta
 ```
 

@@ -1,5 +1,5 @@
-import { EXIT_CODES, OrionManifestSchema, SQUAT_BLOCKLIST } from "@orionstack/core";
-import { loadOrionConfig } from "@orionstack/compiler";
+import { EXIT_CODES, SQUAT_BLOCKLIST } from "@orionstack/core";
+import { getGoogleKeyStatus } from "@orionstack/ai";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,9 +9,10 @@ import { writeJsonData } from "../io";
 import { isNodeVersionAtLeast, ORION_NODE_FLOOR } from "../version";
 
 /**
- * `orion doctor` — structured health report for the runtime environment and
- * the project in the current working directory. Every check is independent;
- * one failing check never hides another's diagnosis.
+ * `orion doctor` — structured health report for the runtime environment,
+ * provider key readiness, and the base-canvas project in the current
+ * working directory. Every check is independent; one failing check never
+ * hides another's diagnosis.
  */
 
 /** Status of one diagnostic check. */
@@ -40,8 +41,9 @@ interface DoctorProbeResult {
 /** Injectable binary probe (defaults to spawnSync). */
 type DoctorProbe = (command: string, args: readonly string[]) => DoctorProbeResult;
 
-/** Injectable behaviors for deterministic tests. */
+/** Injectable env for provider-key checks (tests). */
 export interface DoctorDeps {
+  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly probe?: DoctorProbe;
 }
 
@@ -95,6 +97,7 @@ export async function runDoctor(
 ): Promise<number> {
   const { io } = command;
   const probe = deps.probe ?? defaultProbe;
+  const env = deps.env ?? command.io.env;
   const projectRoot = command.cwd;
   const checks: DoctorCheck[] = [];
 
@@ -120,67 +123,28 @@ export async function runDoctor(
       : check("pnpm", "fail", "pnpm is not reachable on PATH", "npm install -g pnpm@10"),
   );
 
-  // 3. orion.json manifest validity.
-  const manifestPath = join(projectRoot, "orion.json");
-  if (!existsSync(manifestPath)) {
+  // 3. Decision-provider key readiness (BYOK keystore; never resolved here).
+  const keyStatus = await getGoogleKeyStatus({ env });
+  if (keyStatus.configured) {
     checks.push(
       check(
-        "manifest",
-        "warn",
-        "No orion.json in this directory — run inside an Orion project or scaffold one.",
-        "orion init my-app --db libsql --deploy vercel --yes",
+        "provider-key",
+        "pass",
+        `Google decision provider key configured via the ${keyStatus.source} tier.`,
       ),
     );
   } else {
-    try {
-      OrionManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
-      checks.push(check("manifest", "pass", "orion.json is present and schema-valid"));
-    } catch (cause) {
-      checks.push(
-        check(
-          "manifest",
-          "fail",
-          `orion.json failed validation: ${cause instanceof Error ? cause.message : String(cause)}`,
-          "Regenerate it with `orion sync` or re-run `orion init` in a fresh directory.",
-        ),
-      );
-    }
-  }
-
-  // 4. orion.config.ts loads through the real config loader.
-  const configPath = join(projectRoot, "orion.config.ts");
-  if (existsSync(configPath)) {
-    try {
-      const loaded = await loadOrionConfig(projectRoot);
-      checks.push(
-        check(
-          "config",
-          "pass",
-          `orion.config.ts loaded (app: ${loaded.config.app.name}, ${loaded.config.plugins.length} plugin(s), db: ${loaded.config.db})`,
-        ),
-      );
-    } catch (cause) {
-      checks.push(
-        check(
-          "config",
-          "fail",
-          `orion.config.ts failed to load: ${cause instanceof Error ? cause.message : String(cause)}`,
-          "orion doctor --json (inspect details), then fix the reported specifier",
-        ),
-      );
-    }
-  } else {
     checks.push(
       check(
-        "config",
+        "provider-key",
         "warn",
-        "No orion.config.ts — not an Orion project root.",
-        "orion init my-app",
+        "No Google decision-model key in the keystore or env — AI decision calls will fail loudly (exit 2) until a key is set.",
+        "orion key set google",
       ),
     );
   }
 
-  // 5. Orion tooling binaries (optional-dependency platform packages).
+  // 4. Orion tooling binaries (optional-dependency platform packages).
   for (const tool of ["oxlint", "oxfmt", "oxlint-tsgolint"] as const) {
     const result = probe(tool, ["--version"]);
     if (result.ok) {
@@ -199,8 +163,30 @@ export async function runDoctor(
     }
   }
 
-  // 6. Dependency squat audit.
+  // 5. Base-canvas health (components.json + globals.css + clean runtime).
+  const componentsJsonPath = join(projectRoot, "components.json");
+  const globalsCssPath = join(projectRoot, "src", "app", "globals.css");
   const packageJsonPath = join(projectRoot, "package.json");
+  if (existsSync(componentsJsonPath) && existsSync(globalsCssPath)) {
+    checks.push(
+      check(
+        "base-canvas",
+        "pass",
+        "components.json + src/app/globals.css present (shadcn v4 canvas).",
+      ),
+    );
+  } else {
+    checks.push(
+      check(
+        "base-canvas",
+        "warn",
+        "No shadcn canvas (components.json / src/app/globals.css) — run inside an Orion base project or scaffold one.",
+        "orion init my-app",
+      ),
+    );
+  }
+
+  // 6. Dependency squat audit + zero-lock-in sanity.
   if (existsSync(packageJsonPath)) {
     try {
       const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8")) as Record<
@@ -220,6 +206,24 @@ export async function runDoctor(
           ),
         );
       }
+      const dependencies = (packageJson["dependencies"] ?? {}) as Record<string, string>;
+      const orionRuntime = Object.keys(dependencies).filter((name) =>
+        name.startsWith("@orionstack/"),
+      );
+      if (orionRuntime.length === 0) {
+        checks.push(
+          check("zero-lock-in", "pass", "No @orionstack/* runtime dependencies (zero lock-in)."),
+        );
+      } else {
+        checks.push(
+          check(
+            "zero-lock-in",
+            "warn",
+            `@orionstack/* runtime dependencies present: ${orionRuntime.join(", ")}.`,
+            "Remove them — generated apps are standard Next.js by contract.",
+          ),
+        );
+      }
     } catch (cause) {
       checks.push(
         check(
@@ -231,46 +235,6 @@ export async function runDoctor(
     }
   } else {
     checks.push(check("deps-squat", "warn", "No package.json in this directory."));
-  }
-
-  // 7. MCP lockfile health.
-  const lockPath = join(projectRoot, ".orion", "mcp-lock.json");
-  if (!existsSync(lockPath)) {
-    checks.push(
-      check(
-        "mcp-lock",
-        "warn",
-        "No .orion/mcp-lock.json — MCP tool hashes are not pinned yet.",
-        "orion sync",
-      ),
-    );
-  } else {
-    try {
-      const lockfile = JSON.parse(readFileSync(lockPath, "utf8")) as unknown;
-      const entries = Object.entries(lockfile ?? {});
-      const valid = entries.every(
-        ([name, hash]) =>
-          typeof name === "string" && typeof hash === "string" && hash.length === 64,
-      );
-      if (!valid) {
-        checks.push(
-          check("mcp-lock", "fail", ".orion/mcp-lock.json has malformed entries.", "orion sync"),
-        );
-      } else {
-        checks.push(
-          check("mcp-lock", "pass", `.orion/mcp-lock.json pins ${entries.length} tool hash(es).`),
-        );
-      }
-    } catch (cause) {
-      checks.push(
-        check(
-          "mcp-lock",
-          "fail",
-          `.orion/mcp-lock.json is not valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
-          "orion sync",
-        ),
-      );
-    }
   }
 
   const failed = checks.filter((entry) => entry.status === "fail");

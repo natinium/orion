@@ -41,8 +41,7 @@ export async function expectOrionErrorCode<TCode extends string>(
     }
     return caught as OrionError & { code: TCode };
   }
-  const message =
-    caught instanceof Error ? caught.message : (JSON.stringify(caught) ?? String(caught));
+  const message = caught instanceof Error ? caught.message : JSON.stringify(caught);
   throw new Error(
     `expectOrionErrorCode: callable threw a non-Orion error (expected code "${code}"): ${message}`,
   );

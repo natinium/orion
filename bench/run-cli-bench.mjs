@@ -31,7 +31,8 @@ const WARMUPS = 3;
 // ~100ms commands (+28% relative), which is noise — not a regression. A
 // candidate regression must exceed BOTH bounds to fail the gate.
 const REGRESSION_THRESHOLD = 0.25;
-const NOISE_FLOOR_MS = 50;
+/** Bump when the benchmarked command set changes semantically (skips cross-version compares). */
+const COMMANDS_VERSION = "v3";
 
 const env = { ...process.env, NO_COLOR: "1", CI: undefined };
 delete env.CI;
@@ -67,7 +68,7 @@ function stats(samples) {
 }
 
 /** The benchmark commands. cwdKind picks the measured working directory. */
-function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
+function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir, adaptersDir) {
   const bin = JSON.stringify(binPath);
   const argv = (args) => [binPath, ...args];
   return [
@@ -79,58 +80,33 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
       label: "orion --version",
     },
     {
-      argv: argv(["cli", "search", "table", "--json"]),
-      command: `${bin} cli search table --json`,
-      cwdKind: "root",
+      argv: argv(["cli", "search", "radius", "--json"]),
+      command: `${bin} cli search radius --json`,
+      cwdKind: "adapters",
       id: "search",
-      label: 'orion cli search "table" --json',
+      label: 'orion cli search "radius" --json (packages/adapters)',
     },
     {
-      argv: argv([
-        "init",
-        "bench-app",
-        "--db",
-        "libsql",
-        "--deploy",
-        "vercel",
-        "--yes",
-        "--no-install",
-        "--json",
-      ]),
-      command: `cd ${JSON.stringify(scratchDir)} && ${bin} init bench-app --db libsql --deploy vercel --yes --no-install --json`,
+      argv: argv(["init", "bench-app", "--yes", "--no-install", "--json"]),
+      command: `cd ${JSON.stringify(scratchDir)} && ${bin} init bench-app --yes --no-install --json`,
       // hyperfine must sit in a STABLE directory: its --prepare deletes the
       // measured cwd, and a deleted cwd poisons every run after the first.
       benchCwdKind: "workspaceRoot",
       cwdKind: "scratchDir",
       id: "init",
-      label: "orion init bench-app --db libsql --deploy vercel --yes --no-install --json",
+      label: "orion init bench-app --yes --no-install --json (base canvas)",
       prepare: `rm -rf ${JSON.stringify(scaffoldDir)}`,
     },
     {
-      argv: argv([
-        "g",
-        "feature",
-        "invoices",
-        "--fields",
-        "title:text,totalCents:integer",
-        "--json",
-      ]),
-      command: `cd ${JSON.stringify(scaffoldDir)} && ${bin} g feature invoices --fields title:text,totalCents:integer --json`,
+      argv: argv(["adapters", "sync", "--json"]),
+      command: `${bin} adapters sync --json`,
+      // The adapters package itself carries every reflected library in its
+      // node_modules: the richest deterministic reflection surface.
       benchCwdKind: "workspaceRoot",
-      cwdKind: "scaffold",
-      id: "feature",
-      label: "orion g feature invoices --fields title:text,totalCents:integer --json",
-      // Each run needs a pristine scaffold: copy the pre-inited one back.
-      prepare: `rm -rf ${JSON.stringify(scaffoldDir)} && cp -R ${JSON.stringify(pristineDir)} ${JSON.stringify(scaffoldDir)}`,
-    },
-    {
-      argv: argv(["sync", "--json"]),
-      command: `cd ${JSON.stringify(scaffoldDir)} && ${bin} sync --json`,
-      benchCwdKind: "workspaceRoot",
-      cwdKind: "scaffold",
-      id: "sync",
-      label: "orion sync --json",
-      prepare: `rm -rf ${JSON.stringify(scaffoldDir)} && cp -R ${JSON.stringify(pristineDir)} ${JSON.stringify(scaffoldDir)}`,
+      cwdKind: "adapters",
+      id: "adapters-sync",
+      label: "orion adapters sync --json (packages/adapters)",
+      prepare: `rm -rf ${JSON.stringify(join(adaptersDir, ".orion"))}`,
     },
     {
       argv: argv(["check", "--skip-tests", "--json"]),
@@ -149,7 +125,9 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
           ? scaffoldDir
           : entry.cwdKind === "scratchDir"
             ? scratchDir
-            : templateDir,
+            : entry.cwdKind === "adapters"
+              ? adaptersDir
+              : templateDir,
     benchCwd:
       entry.benchCwdKind === "workspaceRoot"
         ? workspaceRoot
@@ -159,41 +137,13 @@ function buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir) {
   }));
 }
 
-/** Prepares the scratch dir + scaffolded app for the init/feature/sync targets. */
+/** Prepares the scratch dir for the init target. */
 function prepareWorkspace() {
   // The scratch lives inside the template's node_modules (git-ignored by
-  // construction) so the scaffold's compiler flows resolve drizzle-orm and
-  // @orionstack/* by walking up to the workspace install — the scaffold
-  // itself stays --no-install, exactly like a fresh pre-install state.
+  // construction) so the scaffold's relative resolution chains behave like a
+  // real pre-install state, exactly like a fresh `--no-install` init.
   const scratchDir = mkdtempSync(join(templateNodeModules, ".orion-bench-"));
-  const pristineBase = join(scratchDir, "pristine");
-  const pristineDir = join(pristineBase, "bench-app");
-  const scaffoldDir = join(scratchDir, "bench-app");
-  rmSync(scaffoldDir, { force: true, recursive: true });
-  mkdirSync(pristineBase, { recursive: true });
-  // One real init builds the pristine reference scaffold the per-run
-  // prepares copy back (keeps feature/sync measurements deterministic).
-  // `projectName` matches the copied dir name — the manifest is consistent.
-  const init = spawnSync(
-    process.execPath,
-    [
-      binPath,
-      "init",
-      "bench-app",
-      "--db",
-      "libsql",
-      "--deploy",
-      "vercel",
-      "--yes",
-      "--no-install",
-      "--json",
-    ],
-    { cwd: pristineBase, encoding: "utf8", env, stdio: "ignore" },
-  );
-  if (init.status !== 0 || !existsSync(pristineDir)) {
-    throw new Error("pristine scaffold init failed");
-  }
-  return { pristineDir, scaffoldDir, scratchDir };
+  return { scratchDir };
 }
 
 /** Runs one hyperfine benchmark, returning {mean, median, p95, stddev}. */
@@ -269,8 +219,9 @@ async function main() {
   const previous =
     compareMode && existsSync(resultsPath) ? JSON.parse(readFileSync(resultsPath, "utf8")) : null;
 
-  const { pristineDir, scaffoldDir, scratchDir } = prepareWorkspace();
-  const commands = buildCommands(scaffoldDir, pristineDir, scratchDir, templateDir);
+  const { scratchDir } = prepareWorkspace();
+  const adaptersDir = join(workspaceRoot, "packages", "adapters");
+  const commands = buildCommands("", "", scratchDir, templateDir, adaptersDir);
   const useHyperfine = hasHyperfine();
   const tool = useHyperfine ? "hyperfine" : "node-timer";
   console.log(`tool: ${tool} · runs: ${RUNS} · warmups: ${WARMUPS}`);
@@ -294,6 +245,7 @@ async function main() {
   }
 
   const baseline = {
+    commandsVersion: COMMANDS_VERSION,
     commit: currentCommit(),
     cpus: typeof process.availableParallelism === "function" ? process.availableParallelism() : 1,
     generatedAt: new Date().toISOString(),
@@ -312,6 +264,13 @@ async function main() {
     if (previous.tool !== tool) {
       console.log(
         `≈ skipping p95 regression check (baseline tool ${previous.tool} ≠ current ${tool})`,
+      );
+      rmSync(scratchDir, { force: true, recursive: true });
+      return;
+    }
+    if (previous.commandsVersion !== COMMANDS_VERSION) {
+      console.log(
+        `≈ skipping p95 regression check (baseline commands ${previous.commandsVersion ?? "v2"} ≠ current ${COMMANDS_VERSION} — the v3 command set is semantically different)`,
       );
       rmSync(scratchDir, { force: true, recursive: true });
       return;

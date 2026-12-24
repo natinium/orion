@@ -2,15 +2,23 @@ import type { Experimental_DecisionModelV4 } from "@ai-sdk/provider";
 import { type DecisionModelTier, OrionError } from "@orionstack/core";
 
 /**
- * 3-tier `DecisionModelV4` resolver.
+ * Decision-model resolver (v3): BYOK or explicit injection — NEVER a silent
+ * fallback.
  *
- * 1. `native`        — provider-native decision models (explicit instances
- *                      built from `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`).
- * 2. `adapter`       — {@link createDecisionLanguageModel} over any language
- *                      model (`OLLAMA_BASE_URL` + `ORION_OLLAMA_MODEL`).
- * 3. `offline`       — nothing configured; callers fall back to the
- *                      deterministic keyword heuristics (Orion NEVER breaks
- *                      without API keys).
+ * 1. `explicit`               — an injected model instance (tests embed the
+ *                               quarantined `MockDecisionModelV4`; embeddings
+ *                               may pass any real instance).
+ * 2. `native`                 — provider-native decision models built from
+ *                               the caller's own API keys.
+ * 3. `language-model-adapter` — any language model wrapped by
+ *                               {@link createDecisionLanguageModel}.
+ *
+ * If no provider key is configured when an AI decision call is attempted,
+ * this resolver THROWS `OrionError(MISSING_API_KEY)` with actionable setup
+ * instructions — Orion never silently guesses via regex heuristics
+ * (v3 pivot: zero fake offline "decision models"). The Task 10B Google
+ * engine (`gemini-decision-2` via AI SDK `experimental_decide`) plugs in
+ * here with `GOOGLE_GENERATIVE_AI_API_KEY` / `GEMINI_API_KEY`.
  *
  * Only EXPLICIT model instances are ever constructed — bare string ids that
  * silently route through a gateway are forbidden by contract.
@@ -18,10 +26,9 @@ import { type DecisionModelTier, OrionError } from "@orionstack/core";
 
 /** A resolved decision model + its capability tier + provenance. */
 export interface DecisionModelResolution {
-  /** Undefined when nothing is configured → offline heuristic mode. */
-  readonly model?: Experimental_DecisionModelV4;
+  readonly model: Experimental_DecisionModelV4;
   readonly source: string;
-  readonly tier: DecisionModelTier | "offline";
+  readonly tier: DecisionModelTier;
 }
 
 export interface ResolveDecisionModelOptions {
@@ -38,10 +45,28 @@ const DEFAULT_OPENAI_DECISION_MODEL = "gpt-5.1";
 const DEFAULT_ANTHROPIC_DECISION_MODEL = "claude-sonnet-4-5";
 const DEFAULT_OLLAMA_MODEL = "llama3.2";
 
+/** Thrown when an AI decision call runs with no provider configured. */
+export function missingApiKeyError(): OrionError {
+  return new OrionError(
+    "No decision-model provider is configured. Orion never guesses decisions: run `orion key set google` once (BYOK keystore) or set GOOGLE_GENERATIVE_AI_API_KEY (or GEMINI_API_KEY) for the v3 gemini-decision-2 engine, or pass an explicit model instance for tests/embeddings.",
+    {
+      code: "MISSING_API_KEY",
+      details: {
+        envKeys: ["GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"],
+        setupDoc: "docs/v3/03-component-prds.md (C3-FR-1)",
+      },
+      exitCode: 2,
+      fixCommand: "orion key set google",
+    },
+  );
+}
+
 /**
- * Resolves the decision model for the current environment.
+ * Resolves the decision model for the current environment. Throws
+ * {@link missingApiKeyError} when nothing is configured — callers can catch
+ * it to print the setup instructions.
  * Provider packages load via dynamic import ONLY when their key is present,
- * so the offline path stays dependency-light and CI-safe.
+ * so resolution stays dependency-light and CI-safe.
  */
 export async function resolveDecisionModel(
   options: ResolveDecisionModelOptions = {},
@@ -91,7 +116,7 @@ export async function resolveDecisionModel(
     };
   }
 
-  return { source: "none", tier: "offline" };
+  throw missingApiKeyError();
 }
 
 /**
@@ -102,7 +127,7 @@ export function assertResolvedTierSupports(
   resolution: DecisionModelResolution,
   questions: readonly { readonly type: string }[],
 ): void {
-  if (resolution.model === undefined || resolution.tier !== "language-model-adapter") {
+  if (resolution.tier !== "language-model-adapter") {
     return;
   }
   const unsupported = questions.filter((question) => question.type === "box");

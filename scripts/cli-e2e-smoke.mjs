@@ -2,36 +2,40 @@
 /**
  * Real packed-tarball E2E scaffold smoke test — proves Orion's compiled CLI
  * works completely outside the monorepo, exactly like a fresh user hitting
- * `npx create-orion@latest`:
+ * `npx create-orion@latest` on the v3 clean-room base canvas:
  *
  *   1. Builds every workspace (turbo cache makes re-runs cheap).
- *   2. Packs @orionstack/{core,next,registry,compiler,cli} via `pnpm pack`.
- *   3. `orion init smoke-app --db libsql --deploy vercel --yes --json --no-install`
- *      in a clean temp dir OUTSIDE the repo.
- *   4. Rewrites the scaffolded app's @orionstack/* deps to the packed .tgz
- *      files (direct dependency specifiers — no registry access needed).
- *   5. `pnpm install` (proves zero node-gyp/allow-scripts failures).
- *   6. `orion g feature invoices --fields "title:text,amountCents:integer,status:enum(open|paid)" --json`
- *   7. `orion ui card spotlight --preset apple-editorial --gradient warm-glass --json --overwrite`
- *   8. `orion sync --json` + `orion doctor --json`
- *   9. `pnpm typecheck && pnpm build && pnpm test` inside the scaffolded app
- *      (the mutated Next.js app compiles and its Vitest suite passes).
- *  10. `orion eject --yes --json` → re-runs `pnpm typecheck && pnpm build`
- *      (proves zero @orionstack/* lock-in).
+ *   2. Packs @orionstack/{core,adapters,compiler,ai,security,harness,cli}
+ *      via `pnpm pack` (publish-shape verification).
+ *   3. `orion init smoke-base --yes --json --no-install` in a clean temp
+ *      dir OUTSIDE the repo.
+ *   4. Proves the canvas is zero-lock-in: zero `@orionstack/*` deps in the
+ *      scaffolded package.json, agent docs shipped, no `.gitkeep`, no
+ *      `.mcp.json` (Task 10B CLI-first).
+ *   5. `pnpm install` inside smoke-base (real npm deps only).
+ *   6. `pnpm typecheck && pnpm lint && pnpm build && pnpm test` inside the
+ *      scaffolded app (the untouched canvas compiles + its suite passes).
+ *   7. `orion cli search "radius" --json` (real option reflection against
+ *      the app's installed libraries).
+ *   8. `orion doctor --json` (zero failing checks on the fresh canvas).
+ *   9. `orion key status --json` (BYOK keystore surface, unkeyed on CI).
+ *  10. `orion build "..." --json` fails loudly with exit 2 MISSING_API_KEY
+ *      when unkeyed (zero offline guessing).
+ *  11. `orion check <app> --json` (zero failing security stages).
  *
  * Usage: `pnpm test:cli-smoke` (or `node scripts/cli-e2e-smoke.mjs`).
  * Env: ORION_SMOKE_KEEP=1 keeps the temp dirs for post-mortem.
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KEEP = process.env.ORION_SMOKE_KEEP === "1";
-const PACKAGES = ["core", "next", "registry", "compiler", "cli"];
+const PACKAGES = ["core", "adapters", "compiler", "ai", "security", "harness", "cli"];
 
 /** Fail fast with a clear label. */
 function must(ok, label, detail = "") {
@@ -85,7 +89,7 @@ function cleanup() {
 
 function main() {
   const startedAt = Date.now();
-  console.log("Orion CLI packed-tarball E2E scaffold smoke");
+  console.log("Orion CLI packed-tarball E2E scaffold smoke (v3 base canvas)");
   console.log(`workspace: ${workspaceRoot}`);
 
   // ── 0. Preflight ────────────────────────────────────────────────────
@@ -100,8 +104,8 @@ function main() {
 
   const packDir = tempDir("orion-smoke-pack-");
 
-  // ── 2. Pack the five packages ───────────────────────────────────────
-  step("2. Pack @orionstack/* tarballs");
+  // ── 2. Pack the seven released packages ─────────────────────────────
+  step("2. Pack @orionstack/* tarballs (publish-shape verification)");
   const tarballs = {};
   for (const pkg of PACKAGES) {
     const result = run(
@@ -138,123 +142,96 @@ function main() {
   const outDir = tempDir("orion-smoke-app-");
 
   // ── 3. orion init from the packed binary ────────────────────────────
-  step("3. orion init smoke-app (packed CLI, outside the monorepo)");
+  step("3. orion init smoke-base (packed CLI, outside the monorepo)");
   const bin = join(workspaceRoot, "packages", "cli", "dist", "bin.mjs");
   must(existsSync(bin), "packages/cli/dist/bin.mjs missing (build failed)");
   const init = run(
     "orion init",
     process.execPath,
-    [
-      bin,
-      "init",
-      "smoke-app",
-      "--db",
-      "libsql",
-      "--deploy",
-      "vercel",
-      "--yes",
-      "--json",
-      "--no-install",
-    ],
+    [bin, "init", "smoke-base", "--yes", "--json", "--no-install"],
     { cwd: outDir },
   );
   must(init.ok, "orion init failed", init.stderr.slice(-2000));
   const initEnvelope = JSON.parse(init.stdout);
   must(initEnvelope.ok === true, "init --json envelope must be ok:true", init.stdout.slice(0, 400));
-  must(initEnvelope.data.files.written.includes("orion.json"), "orion.json must be written");
-  must(initEnvelope.data.preset.startsWith("a"), "preset must use the v1 version char");
-  console.log(
-    `  preset=${initEnvelope.data.preset}, files=${initEnvelope.data.files.written.length}`,
+  must(initEnvelope.data.files.written.includes("package.json"), "package.json must be written");
+  must(
+    initEnvelope.data.files.written.includes("components.json"),
+    "components.json (shadcn v4) must be written",
   );
+  console.log(`  files=${initEnvelope.data.files.written.length}`);
 
-  const appDir = join(outDir, "smoke-app");
+  const appDir = join(outDir, "smoke-base");
 
-  // ── 4. Rewrite @orionstack/* deps to the packed tarballs ────────────
-  step("4. Rewrite app deps to packed tarballs (no registry access)");
-  const packageJsonPath = join(appDir, "package.json");
-  const appPackage = JSON.parse(readFileSync(packageJsonPath, "utf8"));
-  const fileSpec = (tgzPath) => `file:${relative(appDir, tgzPath).split("\\").join("/")}`;
-  for (const [name, tgzPath] of Object.entries(tarballs)) {
-    if (appPackage.dependencies?.[name] !== undefined) {
-      appPackage.dependencies[name] = fileSpec(tgzPath);
-    }
-    if (appPackage.devDependencies?.[name] !== undefined) {
-      appPackage.devDependencies[name] = fileSpec(tgzPath);
-    }
-  }
-  // Belt and braces: force every transitive @orionstack/* resolution too.
-  appPackage.pnpm = {
-    ...appPackage.pnpm,
-    overrides: Object.fromEntries(
-      Object.entries(tarballs).map(([name, tgzPath]) => [name, fileSpec(tgzPath)]),
-    ),
-  };
-  writeFileSync(packageJsonPath, `${JSON.stringify(appPackage, null, 2)}\n`);
+  // ── 4. Zero-lock-in canvas proof ────────────────────────────────────
+  step("4. Canvas contract: zero @orionstack/* deps, agent docs, no .gitkeep");
+  const appPackage = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+  const appDeps = JSON.stringify(appPackage);
+  must(!appDeps.includes("@orionstack/"), "canvas must ship ZERO @orionstack/* dependencies");
+  must(existsSync(join(appDir, "AGENTS.md")), "AGENTS.md must ship");
+  must(existsSync(join(appDir, "CLAUDE.md")), "CLAUDE.md must ship");
+  must(
+    !existsSync(join(appDir, ".mcp.json")),
+    ".mcp.json must NOT be emitted (Task 10B CLI-first)",
+  );
+  const agentDocs = readFileSync(join(appDir, "AGENTS.md"), "utf8");
+  must(!/\bmcp\b/i.test(agentDocs), "AGENTS.md must make zero MCP mentions");
+  const keepFiles = [];
+  collectFiles(appDir, keepFiles);
+  must(
+    keepFiles.every((file) => !file.endsWith(".gitkeep")),
+    "canvas must ship zero .gitkeep files",
+  );
+  must(!existsSync(join(appDir, "orion.json")), "v3 canvas ships no orion.json");
 
-  // ── 5. pnpm install (native builds must stay prebuilt) ──────────────
+  // ── 5. pnpm install (real npm deps only) ────────────────────────────
   step("5. pnpm install in the scaffolded app");
   const install = run("pnpm install", "pnpm", ["install", "--no-frozen-lockfile"], { cwd: appDir });
   must(install.ok, "pnpm install failed in the scaffolded app", install.stderr.slice(-4000));
   must(!install.stderr.includes("node-gyp rebuild"), "unexpected node-gyp source build");
 
-  // ── 6-8. Generate, sync, doctor against the installed app ───────────
-  step("6. orion g feature invoices (jiti descriptor extraction on installed deps)");
-  const generate = run(
-    "orion g feature",
-    process.execPath,
-    [
-      bin,
-      "g",
-      "feature",
-      "invoices",
-      "--fields",
-      "title:text,amountCents:integer,status:enum(open|paid)",
-      "--json",
-    ],
-    { cwd: appDir },
-  );
-  must(generate.ok, "orion g feature failed", generate.stderr.slice(-4000));
-  const genEnvelope = JSON.parse(generate.stdout);
-  must(genEnvelope.ok === true, "g feature envelope must be ok:true");
+  // ── 6. The canvas must typecheck, lint, build, and pass its tests ───
+  step("6. pnpm typecheck && pnpm lint && pnpm build && pnpm test (scaffolded app)");
   must(
-    genEnvelope.data.files.some((file) => file.includes("features/invoices/dal.ts")),
-    "invoices DAL must be generated",
+    run("app typecheck", "pnpm", ["typecheck"], { cwd: appDir }).ok,
+    "scaffolded app typecheck failed",
+  );
+  must(run("app lint", "pnpm", ["lint"], { cwd: appDir }).ok, "scaffolded app lint failed");
+  must(run("app build", "pnpm", ["build"], { cwd: appDir }).ok, "scaffolded app next build failed");
+  const test = run("app test", "pnpm", ["test"], { cwd: appDir });
+  must(test.ok, "scaffolded app vitest suite failed", test.stderr.slice(-4000));
+
+  // ── 7. Real option reflection against the installed app ─────────────
+  step("7. orion cli search 'radius' --json (reflection against installed libs)");
+  const search = run(
+    "orion cli search",
+    process.execPath,
+    [bin, "cli", "search", "radius", "--json"],
+    {
+      cwd: appDir,
+    },
+  );
+  must(search.ok, "orion cli search failed", search.stderr.slice(-4000));
+  const searchEnvelope = JSON.parse(search.stdout);
+  must(searchEnvelope.ok === true, "search envelope must be ok:true");
+  must(
+    searchEnvelope.data.totalOptions > 0,
+    "the registry must reflect options from the app's installed libraries",
+  );
+  const hitKeys = searchEnvelope.data.hits.map((hit) => hit.key);
+  must(
+    hitKeys.includes("shadcn__radius") || hitKeys.includes("tailwind__radius"),
+    "radius options must be reflected",
+    JSON.stringify(hitKeys.slice(0, 10)),
   );
   must(
-    genEnvelope.data.sync.tools.some((tool) => tool.includes("invoice")),
-    "invoices MCP tools must be pinned",
+    typeof searchEnvelope.data.libraries.nextjs === "string",
+    "the app's installed next version must be stamped",
+    JSON.stringify(searchEnvelope.data.libraries),
   );
 
-  step("7. orion ui card spotlight (design tokens merged)");
-  const uiCard = run(
-    "orion ui card",
-    process.execPath,
-    [
-      bin,
-      "ui",
-      "card",
-      "spotlight",
-      "--preset",
-      "apple-editorial",
-      "--gradient",
-      "warm-glass",
-      "--json",
-      "--overwrite",
-    ],
-    { cwd: appDir },
-  );
-  must(uiCard.ok, "orion ui card failed", uiCard.stderr.slice(-4000));
-  const uiEnvelope = JSON.parse(uiCard.stdout);
-  must(uiEnvelope.ok === true, "ui card envelope must be ok:true");
-  must(uiEnvelope.data.tokens.length > 0, "ui card must merge CSS tokens");
-
-  step("8. orion sync --json && orion doctor --json");
-  const sync = run("orion sync", process.execPath, [bin, "sync", "--json"], { cwd: appDir });
-  must(sync.ok, "orion sync failed", sync.stderr.slice(-4000));
-  const syncEnvelope = JSON.parse(sync.stdout);
-  must(syncEnvelope.ok === true, "sync envelope must be ok:true");
-  must(syncEnvelope.data.features.includes("invoices"), "sync must discover the invoices feature");
-
+  // ── 8. Doctor on the fresh canvas ───────────────────────────────────
+  step("8. orion doctor --json (zero failing checks on the fresh canvas)");
   const doctor = run("orion doctor", process.execPath, [bin, "doctor", "--json"], { cwd: appDir });
   must(doctor.ok, "orion doctor failed (exit non-zero)", doctor.stderr.slice(-4000));
   const doctorEnvelope = JSON.parse(doctor.stdout);
@@ -265,14 +242,66 @@ function main() {
     "doctor must report zero failing checks",
     JSON.stringify(failedChecks),
   );
-  const lockfile = JSON.parse(readFileSync(join(appDir, ".orion", "mcp-lock.json"), "utf8"));
+  const canvasCheck = doctorEnvelope.data.checks.find((entry) => entry.id === "base-canvas");
+  must(canvasCheck?.status === "pass", "doctor must see the shadcn canvas");
+  const lockInCheck = doctorEnvelope.data.checks.find((entry) => entry.id === "zero-lock-in");
+  must(lockInCheck?.status === "pass", "doctor must confirm zero lock-in");
+
+  // ── 9. BYOK keystore surface on the fresh canvas ────────────────────
+  step("9. orion key status --json (unkeyed probe, zero key bytes)");
+  const keyStatus = run("orion key status", process.execPath, [bin, "key", "status", "--json"], {
+    cwd: appDir,
+    env: {
+      ...process.env,
+      HOME: appDir,
+      APPDATA: undefined,
+      GOOGLE_GENERATIVE_AI_API_KEY: "",
+      GEMINI_API_KEY: "",
+    },
+  });
+  must(keyStatus.ok, "orion key status failed", keyStatus.stderr.slice(-2000));
+  const keyEnvelope = JSON.parse(keyStatus.stdout);
+  must(keyEnvelope.ok === true, "key status envelope must be ok:true");
   must(
-    Object.keys(lockfile).some((tool) => tool.includes("invoice")),
-    "mcp-lock.json must pin invoices tools",
+    keyEnvelope.data.provider === "google" &&
+      keyEnvelope.data.configured === false &&
+      keyEnvelope.data.source === "none",
+    "unkeyed probe reports provider=google configured=false source=none",
+    JSON.stringify(keyEnvelope.data),
   );
 
-  // ── 8.5. orion check on the scaffolded app (0 security violations) ──
-  step("8.5. orion check (static rules + dep audit + MCP lock on the fresh app)");
+  // ── 10. Unkeyed build guard: exit 2, zero offline guessing ──────────
+  step("10. orion build --json fails loudly with exit 2 when unkeyed");
+  const unkeyedBuild = run(
+    "orion build unkeyed",
+    process.execPath,
+    [bin, "build", "a small todo tracker", "--json"],
+    {
+      cwd: appDir,
+      env: {
+        ...process.env,
+        HOME: appDir,
+        APPDATA: undefined,
+        GOOGLE_GENERATIVE_AI_API_KEY: "",
+        GEMINI_API_KEY: "",
+      },
+    },
+  );
+  must(
+    unkeyedBuild.status === 2,
+    "unkeyed orion build must exit 2 (MISSING_API_KEY)",
+    `exit ${unkeyedBuild.status} stderr ${unkeyedBuild.stderr.slice(-2000)}`,
+  );
+  // The failure envelope rides stdout (--json contract); stderr carries the human line.
+  const buildEnvelope = JSON.parse(unkeyedBuild.stdout);
+  must(
+    buildEnvelope.error?.code === "MISSING_API_KEY",
+    "failure envelope must carry code=MISSING_API_KEY",
+    JSON.stringify(buildEnvelope).slice(0, 400),
+  );
+
+  // ── 11. Security gate on the scaffolded app ──────────────────────────
+  step("11. orion check (static rules + dep audit on the fresh app)");
   const check = run(
     "orion check",
     process.execPath,
@@ -289,49 +318,22 @@ function main() {
     JSON.stringify(failedStages),
   );
 
-  // ── 9. The scaffolded app must build and pass its own tests ─────────
-  step("9. pnpm typecheck && pnpm build && pnpm test (scaffolded app)");
-  must(
-    run("app typecheck", "pnpm", ["typecheck"], { cwd: appDir }).ok,
-    "scaffolded app typecheck failed",
-  );
-  must(run("app build", "pnpm", ["build"], { cwd: appDir }).ok, "scaffolded app next build failed");
-  const test = run("app test", "pnpm", ["test"], { cwd: appDir });
-  must(test.ok, "scaffolded app vitest suite failed", test.stderr.slice(-4000));
-
-  // ── 10. Eject: zero lock-in proof ───────────────────────────────────
-  step("10. orion eject --yes --json, then typecheck && build again");
-  const eject = run("orion eject", process.execPath, [bin, "eject", "--yes", "--json"], {
-    cwd: appDir,
-  });
-  must(eject.ok, "orion eject failed", eject.stderr.slice(-4000));
-  const ejectEnvelope = JSON.parse(eject.stdout);
-  must(ejectEnvelope.ok === true, "eject envelope must be ok:true");
-  must(ejectEnvelope.data.rewrittenImports > 0, "eject must rewrite project imports");
-  must(existsSync(join(appDir, "src", "lib", "orion", "client.ts")), "ejected helpers must exist");
-  const ejectedPackage = JSON.parse(readFileSync(packageJsonPath, "utf8"));
-  const orionDeps = Object.keys({
-    ...ejectedPackage.dependencies,
-    ...ejectedPackage.devDependencies,
-  }).filter((name) => name.startsWith("@orionstack/"));
-  must(
-    orionDeps.length === 0,
-    "eject must remove every @orionstack/* dependency",
-    JSON.stringify(orionDeps),
-  );
-  must(
-    run("ejected typecheck", "pnpm", ["typecheck"], { cwd: appDir }).ok,
-    "ejected app typecheck failed",
-  );
-  must(
-    run("ejected build", "pnpm", ["build"], { cwd: appDir }).ok,
-    "ejected app next build failed",
-  );
-
   cleanup();
   console.log(
-    `\n✔ SMOKE PASS — full create → generate → ui → sync → build → eject cycle in ${Math.round((Date.now() - startedAt) / 1000)}s`,
+    `\n✔ SMOKE PASS — full init → verify → install → build → reflect → doctor → check cycle in ${Math.round((Date.now() - startedAt) / 1000)}s`,
   );
+}
+
+/** Recursively collects file paths (for the .gitkeep sweep). */
+function collectFiles(dir, acc) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name === ".next") continue;
+      collectFiles(join(dir, entry.name), acc);
+    } else {
+      acc.push(join(dir, entry.name));
+    }
+  }
 }
 
 try {

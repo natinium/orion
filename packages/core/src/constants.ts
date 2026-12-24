@@ -58,7 +58,9 @@ export type SquatPackageName = (typeof SQUAT_BLOCKLIST)[number];
  */
 export const PINNED_VERSIONS = {
   "@ai-sdk/anthropic": "4.0.125",
+  "@ai-sdk/google": "4.0.149",
   "@ai-sdk/openai": "4.0.141",
+  "@napi-rs/keyring": "2.1.3",
   "@axe-core/playwright": "4.14.1",
   "@json-render/core": "0.24.0",
   "@libsql/client": "0.18.0",
@@ -78,6 +80,7 @@ export const PINNED_VERSIONS = {
   ai: "7.1.15",
   "ai-sdk-ollama": "4.7.1",
   "better-auth": "1.7.31",
+  cn: "0.5.2",
   "drizzle-kit": "0.31.11",
   "drizzle-orm": "0.45.4",
   "drizzle-zod": "0.8.3",
@@ -88,6 +91,7 @@ export const PINNED_VERSIONS = {
   oxfmt: "0.83.0",
   oxlint: "1.98.0",
   "oxlint-tsgolint": "7.1.2000",
+  "radix-ui": "1.9.1",
   react: "19.3.1",
   "react-dom": "19.3.1",
   shadcn: "4.24.1",

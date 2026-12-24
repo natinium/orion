@@ -1,0 +1,148 @@
+name: POC Live Bench (opt-in)
+
+# Task 10C — REAL live `gemini-decision-2` / `gemini-3.5-flash` benchmarks.
+#
+# STRICTLY OPT-IN: this workflow NEVER runs on push/PR (fork PRs must never
+# fire live API calls). It only runs when an operator manually dispatches it
+# on this exact repository, with `GEMINI_API_KEY` provided through an
+# Actions SECRET — the key never enters git, logs, or results files.
+#
+# Usage:
+#   gh workflow run poc-live-bench.yml \
+#     -f benches=3style,scaling,ab -f ab_pairs=3
+#
+# Artifacts: `bench/results/poc-3style.json`, `poc-scaling.json`,
+# `poc-ab.json` (+ full logs) for the operator to commit back to dev.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ab_pairs:
+        description: "A/B alternating pairs (1-5)"
+        required: false
+        default: "3"
+
+concurrency:
+  group: poc-live-bench
+  cancel-in-progress: false
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+  TURBO_TELEMETRY_DISABLED: 1
+
+jobs:
+  poc-3style:
+    name: 3-Style Live Proof-of-Work
+    runs-on: ubuntu-latest
+    if: github.repository == 'natinium/orion' && github.event_name == 'workflow_dispatch'
+    timeout-minutes: 50
+    steps:
+      - name: Guard — repository + event
+        run: |
+          if [ "${{ github.repository }}" != "natinium/orion" ]; then echo "refusing to run live benchmarks off the origin repo"; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install + build
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run 3-style proof-of-work (live)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node bench/run-live-3style.mjs
+      - name: Key-leak pickaxe guard (results must never carry the secret)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if grep -rqF "$GEMINI_API_KEY" bench/results/; then
+            echo "FATAL: API key bytes found in bench results"; exit 1
+          fi
+          echo "results clean — zero key bytes"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poc-3style-results
+          path: bench/results/poc-3style.json
+          if-no-files-found: error
+
+  poc-scaling:
+    name: Decision Scaling Curve
+    runs-on: ubuntu-latest
+    if: github.repository == 'natinium/orion' && github.event_name == 'workflow_dispatch'
+    timeout-minutes: 35
+    steps:
+      - name: Guard — repository + event
+        run: |
+          if [ "${{ github.repository }}" != "natinium/orion" ]; then echo "refusing to run live benchmarks off the origin repo"; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install + build
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Run scaling curve (live)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node bench/run-decision-scaling.mjs
+      - name: Key-leak pickaxe guard
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if grep -rqF "$GEMINI_API_KEY" bench/results/; then
+            echo "FATAL: API key bytes found in bench results"; exit 1
+          fi
+          echo "results clean — zero key bytes"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poc-scaling-results
+          path: bench/results/poc-scaling.json
+          if-no-files-found: error
+
+  poc-ab:
+    name: Alternating A/B Benchmark
+    runs-on: ubuntu-latest
+    if: github.repository == 'natinium/orion' && github.event_name == 'workflow_dispatch'
+    timeout-minutes: 60
+    steps:
+      - name: Guard — repository + event
+        run: |
+          if [ "${{ github.repository }}" != "natinium/orion" ]; then echo "refusing to run live benchmarks off the origin repo"; exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install + build
+        run: pnpm install --frozen-lockfile && pnpm build
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run alternating A/B (live)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ORION_AB_CONTROL_MODEL: gemini-3.5-flash
+        run: node bench/run-poc-ab.mjs --pairs ${{ github.event.inputs.ab_pairs || '3' }}
+      - name: Key-leak pickaxe guard
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if grep -rqF "$GEMINI_API_KEY" bench/results/; then
+            echo "FATAL: API key bytes found in bench results"; exit 1
+          fi
+          echo "results clean — zero key bytes"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poc-ab-results
+          path: bench/results/poc-ab.json
+          if-no-files-found: error

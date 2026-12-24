@@ -1,7 +1,7 @@
 {
   "name": "@orionstack/harness",
   "version": "0.1.0",
-  "description": "Orion harness: headless kernel, pure-JS Ink TUI, mini readline fallback, and the stdio `orion mcp` server.",
+  "description": "Orion headless kernel and dev-server supervision for external coding harnesses.",
   "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
   "repository": {
@@ -31,22 +31,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/provider": "4.0.43",
-    "@modelcontextprotocol/sdk": "1.32.3",
-    "@orionstack/ai": "workspace:*",
-    "@orionstack/compiler": "workspace:*",
+    "@orionstack/adapters": "workspace:*",
     "@orionstack/core": "workspace:*",
-    "@orionstack/registry": "workspace:*",
-    "@orionstack/security": "workspace:*",
-    "ai": "7.1.15",
-    "ink": "8.0.0",
-    "react": "19.3.1",
-    "zod": "4.6.7"
+    "@orionstack/security": "workspace:*"
   },
   "devDependencies": {
-    "@orionstack/testing": "workspace:*",
     "@types/node": "24.19.5",
-    "@types/react": "19.3.4",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"

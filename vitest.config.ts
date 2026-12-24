@@ -9,7 +9,7 @@ import { defineConfig } from "vitest/config";
  * and jsdom component tests through one fast root runner.
  *
  * Coverage is enforced only where Orion demands bulletproof guarantees:
- * `@orionstack/core`, `@orionstack/next`, `@orionstack/registry`,
+ * `@orionstack/core`, `@orionstack/next`, `@orionstack/adapters`,
  * `@orionstack/compiler`, `@orionstack/cli`, and `@orionstack/harness` must
  * hold >= 85% on every
  * metric. The CLI's process-level `bin.ts` entry is excluded here — it is
@@ -20,7 +20,7 @@ export default defineConfig({
     projects: [
       "packages/core/vitest.config.ts",
       "packages/next/vitest.config.ts",
-      "packages/registry/vitest.config.ts",
+      "packages/adapters/vitest.config.ts",
       "packages/compiler/vitest.config.ts",
       "packages/cli/vitest.config.ts",
       "packages/testing/vitest.config.ts",
@@ -31,11 +31,11 @@ export default defineConfig({
     ],
     coverage: {
       provider: "v8",
-      reporter: ["text", "json-summary"],
+      reporter: ["text", "json-summary", "json"],
       include: [
         "packages/core/src/**",
         "packages/next/src/**",
-        "packages/registry/src/**",
+        "packages/adapters/src/**",
         "packages/compiler/src/**",
         "packages/cli/src/**",
         "packages/testing/src/**",
@@ -58,9 +58,10 @@ export default defineConfig({
         // Pure type-only modules: zero runtime branches by construction.
         "packages/core/src/types/context.ts",
         "packages/core/src/types/infer.ts",
+        "packages/adapters/src/types.ts",
         // Constant-only identity modules.
         "packages/compiler/src/identity.ts",
-        "packages/registry/src/identity.ts",
+        "packages/adapters/src/identity.ts",
         "packages/next/src/client.ts",
       ],
       thresholds: {
@@ -77,22 +78,15 @@ export default defineConfig({
         // tautological branches — the runtime paths themselves stay covered.
         "packages/compiler/src/**": { branches: 68 },
         "packages/testing/src/**": { branches: 72 },
-        "packages/registry/src/**": { branches: 78 },
-        // Harness: kernel/MCP server hold near-85 on every metric; the Ink
-        // keyboard-tree components (App/palette/cards) carry alternate-key
-        // limbs that only re-assert what the TUI interaction tests already
-        // cover on fake TTY streams — floors keep regressions visible.
+        "packages/adapters/src/**": { branches: 78 },
+        // Harness: kernel/MCP server hold near-85 on every metric; the v3
+        // kernel keeps its PLAN/BUILD event plumbing covered by headless
+        // tests — floors keep regressions visible.
         "packages/harness/src/**": {
           branches: 72,
           functions: 86,
           lines: 86,
           statements: 86,
-        },
-        "packages/harness/src/tui/**": {
-          branches: 68,
-          functions: 80,
-          lines: 78,
-          statements: 78,
         },
       },
     },

@@ -3,12 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { Experimental_DecisionModelV4 } from "@ai-sdk/provider";
 import {
   createDecisionLanguageModel,
+  missingApiKeyError,
   resolveDecisionModel,
   assertResolvedTierSupports,
 } from "../index";
 import { createMockPlannerModel } from "@orionstack/testing";
 
-/** 3-tier resolver + tier-2 language-model adapter behavior. */
+/** BYOK resolver + tier-2 language-model adapter behavior (v3: no offline tier). */
 
 describe("resolveDecisionModel", () => {
   it("explicit injected mock wins first (mock-or-heuristic tier)", async () => {
@@ -56,11 +57,17 @@ describe("resolveDecisionModel", () => {
     expect(resolution.model?.supportedQuestionTypes).not.toContain("box");
   });
 
-  it("no configuration → offline (no model, never throws)", async () => {
-    const resolution = await resolveDecisionModel({ env: {} });
-    expect(resolution.tier).toBe("offline");
-    expect(resolution.source).toBe("none");
-    expect(resolution.model).toBeUndefined();
+  it("no configuration → MISSING_API_KEY (never a silent heuristic)", async () => {
+    await expect(resolveDecisionModel({ env: {} })).rejects.toMatchObject({
+      code: "MISSING_API_KEY",
+    });
+    await expect(resolveDecisionModel({ env: {} })).rejects.toThrow(/GOOGLE_GENERATIVE_AI_API_KEY/);
+  });
+
+  it("missingApiKeyError carries actionable setup instructions", async () => {
+    const error = missingApiKeyError();
+    expect(error.message).toContain("GEMINI_API_KEY");
+    expect(error.message).toContain("gemini-decision-2");
   });
 });
 
@@ -161,7 +168,11 @@ describe("assertResolvedTierSupports", () => {
       tier: "native",
     } as const;
     expect(() => assertResolvedTierSupports(native, [{ type: "box" }])).not.toThrow();
-    const offline = { source: "none", tier: "offline" } as const;
-    expect(() => assertResolvedTierSupports(offline, [{ type: "box" }])).not.toThrow();
+    const nativeAgain = {
+      model: {} as Experimental_DecisionModelV4,
+      source: "anthropic",
+      tier: "native",
+    } as const;
+    expect(() => assertResolvedTierSupports(nativeAgain, [{ type: "box" }])).not.toThrow();
   });
 });

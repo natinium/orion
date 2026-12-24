@@ -1,13 +1,17 @@
 import { EXIT_CODES, OrionError } from "@orionstack/core";
-import { getCapabilitySchema } from "@orionstack/registry";
+import {
+  buildUnifiedOptionRegistry,
+  serializeForAiSdkDecide,
+  serializeForGoogleDecisions,
+} from "@orionstack/adapters";
 import { isJsonRequested } from "../command-context";
 import type { CommandContext } from "../command-context";
 import { writeJsonData } from "../io";
 
 /**
- * `orion schema <id>` — dumps the exact JSON Schema (draft 2020-12) input
- * contract for one capability. This is the authoritative argument contract
- * agents must consult before invoking anything.
+ * `orion schema <key>` — dumps the exact Google Decisions API + AI SDK
+ * `experimental_decide` question schema for one reflected option key, so
+ * agents can see precisely what a decision call would carry.
  */
 
 /** CLI options for `orion schema`. */
@@ -15,43 +19,41 @@ export interface SchemaCommandOptions {
   readonly json?: boolean;
 }
 
-/**
- * Runs `orion schema <id>`. Unknown ids exit 2 with the list of available
- * capability ids in `error.details.available`.
- */
+/** Runs `orion schema <key>`. */
 export async function runSchema(
-  id: string | undefined,
+  key: string,
   options: SchemaCommandOptions,
   command: CommandContext,
 ): Promise<number> {
   const { io } = command;
-
-  if (id === undefined || id.trim() === "") {
-    throw new OrionError("schema requires a capability id.", {
-      code: "MISSING_REQUIRED_FLAGS",
-      details: { suggestedCommand: "orion schema feature.crud --json" },
-      exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
-      fixCommand: "orion cli search --json",
+  const snapshot = await buildUnifiedOptionRegistry({ projectRoot: command.cwd });
+  const option = snapshot.options.find((entry) => entry.key === key);
+  if (option === undefined) {
+    throw new OrionError(`Unknown option key "${key}".`, {
+      code: "CONFIG_INVALID",
+      details: {
+        availableSamples: snapshot.options.slice(0, 8).map((entry) => entry.key),
+        totalOptions: snapshot.options.length,
+      },
+      fixCommand: 'orion cli search "<query>"  # find valid keys first',
     });
   }
 
-  try {
-    const info = getCapabilitySchema(id.trim());
-    if (isJsonRequested(options)) {
-      writeJsonData(io, "schema", { ...info });
-    } else {
-      io.stdout(`${JSON.stringify(info.jsonSchema, null, 2)}\n`);
-      io.stderr(`# ${info.id} — ${info.description}\n`);
-    }
-    return EXIT_CODES.OK;
-  } catch (cause) {
-    if (cause instanceof OrionError) {
-      throw cause;
-    }
-    throw new OrionError(`Failed to project schema for "${id}".`, {
-      cause,
-      code: "MANIFEST_CORRUPT",
-      details: { id },
-    });
+  const data = {
+    aiSdk: serializeForAiSdkDecide(option),
+    compilerSupported: option.compilerSupported,
+    defaultValue: option.defaultValue,
+    google: serializeForGoogleDecisions(option),
+    key: option.key,
+    library: option.library,
+    libraryVersion: option.libraryVersion,
+  };
+
+  if (isJsonRequested(options)) {
+    writeJsonData(io, "schema", data);
+  } else {
+    io.stderr(`◆ ${option.key} (${option.library}@${option.libraryVersion})\n`);
+    io.stderr(`${JSON.stringify(data.google, null, 2)}\n`);
   }
+  return EXIT_CODES.OK;
 }

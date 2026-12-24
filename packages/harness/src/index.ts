@@ -1,9 +1,13 @@
 /**
- * @orionstack/harness — headless kernel, terminal UI, and stdio MCP server.
+ * @orionstack/harness — headless kernel and dev-server supervision for
+ * external coding harnesses.
  *
- * One kernel, three front-ends: the Ink TUI (raw-mode terminals), the mini
- * readline fallback (no raw mode / `--mini`), and the stdio MCP server for
- * external agents. Everything is deterministic and offline by default.
+ * The Ink TUI is gone and the stdio MCP server is retired (v3 CLI-first
+ * pivot): harnesses like Claude Code, Codex, and OpenCode drive Orion
+ * directly through `orion --json` shell commands, while the slim kernel
+ * keeps the deterministic command routing + event stream for embedded
+ * front-ends and tests, and the supervisor keeps `orion dev` cleanly
+ * owned.
  */
 
 // Package identity
@@ -14,32 +18,18 @@ export {
   HarnessKernel,
   KERNEL_EXIT_OK,
   SLASH_COMMANDS,
-  type KernelApproval,
   type KernelDeps,
   type KernelEvent,
   type KernelMode,
-  type KernelQuestion,
 } from "./kernel";
 
-// MCP server (`orion mcp`)
-export { createOrionMcpServer, startOrionMcpStdio, type OrionMcpServerOptions } from "./mcp-server";
-
-// Ink TUI
+// Dev-server supervision (orion dev / build --watch)
 export {
-  eventToEntry,
-  launchTui,
-  OrionApp,
-  type TranscriptEntry,
-  type TuiLaunchOptions,
-} from "./tui/App";
-export { ApprovalCard, QuestionCard } from "./tui/InteractiveCards";
-export { clampPaletteIndex, filterSlashCommands, SlashPalette } from "./tui/SlashPalette";
-export {
-  formatMiniEvent,
-  launchMini,
-  MINI_BANNER,
-  runMiniLoop,
-  runMiniSession,
-  supportsRawMode,
-  type MiniIo,
-} from "./tui/MiniFallback";
+  startDevServer,
+  probeHealthUrl,
+  DEFAULT_DEV_PORT,
+  DEV_BOOT_TIMEOUT_MS,
+  type DevServerHealth,
+  type DevServerOptions,
+  type DevServerSupervisor,
+} from "./dev-server";

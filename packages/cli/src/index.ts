@@ -11,8 +11,8 @@ import { loadInteractivePrompts } from "./prompts";
  *
  * Stream contract (`io.ts`), exit codes (`@orionstack/core`), and agent
  * discovery (`AGENT_DISCOVERY_HELP`) are shared across every command. All
- * heavy compiler machinery loads lazily per command, so `orion --version`
- * or `orion cli search` never pays for `ts-morph` / `postcss`.
+ * heavy machinery loads lazily per command, so `orion --version` or
+ * `orion cli search` never pays for `ts-morph` / `postcss`.
  */
 
 /** npm package name of the CLI. */
@@ -29,44 +29,22 @@ export interface RunCliOptions {
   readonly cwd?: string;
   /** Stream contract override (defaults to the real process streams). */
   readonly io?: CliIo;
-  /** Harness launcher override (tests stub these; production lazy-imports). */
-  readonly harness?: HarnessLaunchers;
 }
 
 /** Top-level commands recognized for bin-name routing and unknown-command triage. */
 export const KNOWN_COMMANDS: readonly string[] = [
+  "adapters",
+  "build",
   "check",
   "cli",
+  "decide",
+  "dev",
   "doctor",
-  "eject",
-  "g",
-  "generate",
   "help",
   "init",
-  "mcp",
+  "key",
   "schema",
-  "sync",
-  "ui",
 ];
-
-/** Injectable harness launchers (tests pass stubs; production lazy-imports). */
-export interface HarnessLaunchers {
-  /** Starts the Ink TUI (raw-mode interactive terminal). */
-  readonly startTui: (deps: HarnessSessionDeps) => Promise<void>;
-  /** Starts the readline mini session (no raw mode / `--mini`). */
-  readonly startMini: (deps: HarnessSessionDeps) => Promise<void>;
-  /** Starts the stdio MCP server (`orion mcp`). */
-  readonly startMcp: (cwd: string, version: string) => Promise<void>;
-  /** Raw-mode probe deciding TUI vs mini (defaults to the harness check). */
-  readonly supportsRawMode?: () => boolean;
-}
-
-/** Kernel deps the CLI can derive from its own context. */
-export interface HarnessSessionDeps {
-  readonly cwd: string;
-  readonly env: Record<string, string | undefined>;
-  readonly isExternalAgent: boolean;
-}
 
 /** Builds the full commander program (commands registered, nothing run). */
 function buildProgram(options: {
@@ -74,7 +52,6 @@ function buildProgram(options: {
   commandContext: CommandContext;
   exitCode: { current: number };
   externalAgent: boolean;
-  harness?: HarnessLaunchers;
 }): Command {
   const { binName, commandContext, exitCode, externalAgent } = options;
   const program = new Command();
@@ -82,7 +59,7 @@ function buildProgram(options: {
   program.description(
     binName === "create-orion"
       ? "Scaffold a new Orion application (shorthand for `orion init`)."
-      : "Orion — deterministic full-stack TypeScript application platform, schema-driven compiler, and AI-native control plane.",
+      : "Orion — decision-model-powered UI compiler for existing coding harnesses.",
   );
   program.version(ORION_VERSION, "-v, --version", "Print the Orion CLI version");
   program.showHelpAfterError("(run `orion --help` for the full command list)");
@@ -96,9 +73,6 @@ function buildProgram(options: {
     program.addHelpText("before", AGENT_DISCOVERY_HELP);
   }
 
-  // NOTE: guardrail flags live on LEAF commands only — commander stores
-  // parsed option values on the declaring command, so a flag registered on
-  // a group (`ui`) is invisible to the child action (`ui card x --json`).
   const guardrailOptions = (command: Command): Command =>
     command
       .option("--dry-run", "Preview planned writes without touching disk", false)
@@ -116,17 +90,7 @@ function buildProgram(options: {
   // ── orion init [name] ───────────────────────────────────────────────
   const init = withHelp(
     guardrailOptions(program.command("init [name]"))
-      .description("Scaffold a complete Orion application from the next-web reference template.")
-      .option("--db <db>", "Database engine: libsql | postgres")
-      .option("--deploy <deploy>", "Deploy target: vercel | docker")
-      .option(
-        "--preset <code>",
-        "Base62 preset code (decodes db, deploy, style, theme, font, radius)",
-      )
-      .option(
-        "--prompt <text>",
-        "Natural-language prefill (DecisionModelV4 when keyed, deterministic offline otherwise)",
-      )
+      .description("Scaffold a clean Next.js base canvas (zero Orion runtime deps).")
       .option("--yes", "Accept defaults without interactive prompts", false)
       .option("--no-install", "Skip `pnpm install` after scaffolding"),
   );
@@ -134,164 +98,37 @@ function buildProgram(options: {
     const mod = await import("./commands/init.js");
     exitCode.current = await mod.runInit(
       {
-        db: opts["db"] as string | undefined,
-        deploy: opts["deploy"] as string | undefined,
         diff: opts["diff"] === true,
         dryRun: opts["dryRun"] === true,
         json: opts["json"] === true,
         name: name === undefined ? undefined : String(name),
         noInstall: opts["install"] === false,
         overwrite: opts["overwrite"] === true,
-        preset: opts["preset"] as string | undefined,
-        prompt: opts["prompt"] as string | undefined,
         yes: opts["yes"] === true,
       },
       commandContext,
     );
   });
 
-  // ── orion g feature <name> ──────────────────────────────────────────
-  const generate = withHelp(
+  // ── orion adapters sync ─────────────────────────────────────────────
+  const adapters = withHelp(
     program
-      .command("g")
-      .alias("generate")
-      .description("Generate Orion artifacts (features today; more lands in Sprint 3)."),
+      .command("adapters")
+      .description("Per-library option reflectors (shadcn, Tailwind v4, TanStack, Next.js)."),
   );
-  const feature = withHelp(
+  const adaptersSync = withHelp(
     guardrailOptions(
-      generate
-        .command("feature <name>")
-        .description("Generate the full CRUD vertical slice for a feature and refresh sync."),
-    )
-      .option(
-        "--fields <spec>",
-        'Field grammar: "title:text,amountCents:integer,status:enum(open|paid)"',
-      )
-      .option("--roles <roles>", "Comma-separated roles allowed by the feature", "user")
-      .option("--tenant", "Scope the feature to the current tenant", false)
-      .option("--no-form", "Skip the form layer")
-      .option("--no-table", "Skip the table layer")
-      .option("--no-mcp", "Skip MCP tool generation"),
-  );
-  feature.action(async (name: string, opts: Record<string, unknown>) => {
-    const mod = await import("./commands/generate.js");
-    exitCode.current = await mod.runGenerate(
-      String(name),
-      {
-        diff: opts["diff"] === true,
-        dryRun: opts["dryRun"] === true,
-        fields: opts["fields"] as string | undefined,
-        json: opts["json"] === true,
-        noForm: opts["form"] === false,
-        noMcp: opts["mcp"] === false,
-        noTable: opts["table"] === false,
-        overwrite: opts["overwrite"] === true,
-        roles: opts["roles"] as string | undefined,
-        tenant: opts["tenant"] === true,
-      },
-      commandContext,
-    );
-  });
-
-  // ── orion ui table|card ───────────────────────────────────────────
-  const ui = withHelp(
-    program.command("ui").description("Generate standalone styled UI surfaces (table, card)."),
-  );
-  const uiTable = withHelp(
-    guardrailOptions(
-      ui
-        .command("table <name>")
-        .description("Generate a server-paginated, TanStack-powered table surface."),
-    )
-      .option("--columns <spec>", 'Column grammar: "id:mono,name:text,status:status"')
-      .option("--preset <preset>", "Table preset: vercel-mono | admin-bulk-crud | compact-list")
-      .option("--csv", "Add CSV export", false)
-      .option("--bulk", "Add bulk row selection", false)
-      .option("--row-actions <actions>", "Comma-separated row actions: view, edit, delete")
-      .option("--no-pagination", "Disable server pagination")
-      .option(
-        "--prompt <text>",
-        "Natural-language configuration (archetype search + bounded decide, offline fallback)",
-      ),
-  );
-  uiTable.action(async (name: string, opts: Record<string, unknown>) => {
-    const mod = await import("./commands/ui.js");
-    exitCode.current = await mod.runUi(
-      "table",
-      String(name),
-      {
-        bulk: opts["bulk"] === true,
-        columns: opts["columns"] as string | undefined,
-        csv: opts["csv"] === true,
-        diff: opts["diff"] === true,
-        dryRun: opts["dryRun"] === true,
-        json: opts["json"] === true,
-        noPagination: opts["pagination"] === false,
-        overwrite: opts["overwrite"] === true,
-        preset: opts["preset"] as string | undefined,
-        prompt: opts["prompt"] as string | undefined,
-        rowActions: opts["rowActions"] as string | undefined,
-      },
-      commandContext,
-    );
-  });
-  const uiCard = withHelp(
-    guardrailOptions(
-      ui
-        .command("card <name>")
-        .description("Generate a styled card surface with design-token merging."),
-    )
-      .option("--preset <preset>", "Card preset: vercel-mono | apple-editorial | linear-dark")
-      .option("--gradient <gradient>", "Gradient accent: none | warm-glass | cool-glass")
-      .option("--font <font>", "Font pairing: geist | inter-tight | mono")
-      .option("--radius <radius>", "Corner radius token: md | lg | xl | 2xl")
-      .option("--media-aspect <aspect>", "Media aspect: none | 16:9 | 4:3 | 1:1")
-      .option("--actions <actions>", "Comma-separated actions: bookmark, share, read-more, edit")
-      .option(
-        "--prompt <text>",
-        "Natural-language configuration (archetype search + bounded decide, offline fallback)",
-      ),
-  );
-  uiCard.action(async (name: string, opts: Record<string, unknown>) => {
-    const mod = await import("./commands/ui.js");
-    exitCode.current = await mod.runUi(
-      "card",
-      String(name),
-      {
-        actions: opts["actions"] as string | undefined,
-        diff: opts["diff"] === true,
-        dryRun: opts["dryRun"] === true,
-        font: opts["font"] as string | undefined,
-        gradient: opts["gradient"] as string | undefined,
-        json: opts["json"] === true,
-        mediaAspect: opts["mediaAspect"] as string | undefined,
-        overwrite: opts["overwrite"] === true,
-        preset: opts["preset"] as string | undefined,
-        prompt: opts["prompt"] as string | undefined,
-        radius: opts["radius"] as string | undefined,
-      },
-      commandContext,
-    );
-  });
-
-  // ── orion sync ──────────────────────────────────────────────────────
-  const sync = withHelp(
-    guardrailOptions(
-      program
+      adapters
         .command("sync")
-        .description(
-          "Regenerate .orion registries, repin the MCP lockfile, diff the schema snapshot.",
-        ),
-    ),
+        .description("Reflect real installed-library options into .orion/options.json."),
+    ).option("--online", "Live-refresh shadcn preset axes from the installed CLI", false),
   );
-  sync.action(async (opts: Record<string, unknown>) => {
-    const mod = await import("./commands/sync.js");
-    exitCode.current = await mod.runSyncCommand(
+  adaptersSync.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/adapters-sync.js");
+    exitCode.current = await mod.runAdaptersSync(
       {
-        diff: opts["diff"] === true,
-        dryRun: opts["dryRun"] === true,
         json: opts["json"] === true,
-        overwrite: opts["overwrite"] === true,
+        online: opts["online"] === true,
       },
       commandContext,
     );
@@ -301,12 +138,12 @@ function buildProgram(options: {
   const cli = withHelp(
     program
       .command("cli")
-      .description("Agent-facing discovery utilities (offline registry search)."),
+      .description("Agent-facing discovery utilities (offline option registry search)."),
   );
   const search = withHelp(
     cli
       .command("search [query]")
-      .description("Ranked offline capability search — run this before guessing flags.")
+      .description("Ranked offline option search — run this before guessing flags.")
       .option("--json", "Emit the machine envelope on stdout", false)
       .option("--limit <n>", "Maximum results (default 5)"),
   );
@@ -324,17 +161,17 @@ function buildProgram(options: {
     );
   });
 
-  // ── orion schema <id> ───────────────────────────────────────────────
+  // ── orion schema <key> ──────────────────────────────────────────────
   const schema = withHelp(
     program
-      .command("schema <id>")
-      .description("Dump the exact JSON Schema input contract for one capability.")
+      .command("schema <key>")
+      .description("Dump the Google/AI-SDK question schema for one reflected option key.")
       .option("--json", "Emit the machine envelope on stdout", false),
   );
-  schema.action(async (id: string, opts: Record<string, unknown>) => {
+  schema.action(async (key: string, opts: Record<string, unknown>) => {
     const mod = await import("./commands/schema.js");
     exitCode.current = await mod.runSchema(
-      String(id),
+      String(key),
       { json: opts["json"] === true },
       commandContext,
     );
@@ -345,7 +182,7 @@ function buildProgram(options: {
     program
       .command("check [path]")
       .description(
-        "Security + quality gate: 7 static rules, dep audit, MCP lock integrity, then oxlint/oxfmt/tsc/vitest.",
+        "Security + quality gate: static rules, dep audit, then oxlint/oxfmt/tsc/vitest.",
       )
       .option("--json", "Emit the machine envelope on stdout", false)
       .option("--skip-lint", "Skip oxlint + oxfmt stages", false)
@@ -370,25 +207,161 @@ function buildProgram(options: {
     );
   });
 
-  // ── orion mcp ───────────────────────────────────────────────────────
-  const mcp = withHelp(
+  // ── orion key <set|status|remove|test> [provider] ────────────────────
+  const key = withHelp(
     program
-      .command("mcp")
+      .command("key")
       .description(
-        "Run the Orion MCP server over stdio: 6 deterministic tools (search, schema, inspect, compile, sync, check). stdout carries ONLY JSON-RPC frames.",
+        "BYOK keystore: store the decision-model API key once per machine (env → OS keychain → 0600 file).",
       ),
   );
-  mcp.action(async () => {
-    const launchers = options.harness ?? (await resolveHarness(commandContext.cwd, ORION_VERSION));
-    await launchers.startMcp(commandContext.cwd, ORION_VERSION);
-    exitCode.current = EXIT_CODES.OK;
+  const keySet = withHelp(
+    key
+      .command("set [provider]")
+      .description("Store the key (masked TTY prompt or piped stdin; never echoed).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keySet.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "set",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyStatus = withHelp(
+    key
+      .command("status [provider]")
+      .description("Report keystore readiness (never prints key bytes).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyStatus.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "status",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyRemove = withHelp(
+    key
+      .command("remove [provider]")
+      .description("Remove the stored key from every persistent keystore tier.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyRemove.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "remove",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const keyTest = withHelp(
+    key
+      .command("test [provider]")
+      .description("Send a real 1-question noul ping to gemini-decision-2 (requires a key).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keyTest.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/key.js");
+    exitCode.current = await mod.runKey(
+      "test",
+      provider === undefined ? undefined : String(provider),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+
+  // ── orion build [prompt] ────────────────────────────────────────────
+  const build = withHelp(
+    guardrailOptions(
+      program
+        .command("build [prompt]")
+        .description(
+          "Bounded Decision Loop build: decide → compile → verify (requires `orion key set google`).",
+        )
+        .option("--max-steps <n>", "Loop iteration bound (default 8, hard cap 10)")
+        .option("--no-install", "Skip `pnpm install` after dependency merges")
+        .option("--port <n>", "Dev-server port for --watch (default 3000)")
+        .option("--spec <jsonOrFile>", "Typed UI spec (inline JSON or file) — bypasses extraction")
+        .option("--watch", "Boot `orion dev` and health-probe every iteration", false),
+    ),
+  );
+  build.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/build.js");
+    const rawPort = opts["port"];
+    const rawSteps = opts["maxSteps"];
+    exitCode.current = await mod.runBuild(
+      prompt === undefined ? undefined : String(prompt),
+      {
+        diff: opts["diff"] === true,
+        dryRun: opts["dryRun"] === true,
+        json: opts["json"] === true,
+        maxSteps: typeof rawSteps === "string" ? Number.parseInt(rawSteps, 10) : undefined,
+        noInstall: opts["install"] === false,
+        overwrite: opts["overwrite"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+        spec: typeof opts["spec"] === "string" ? String(opts["spec"]) : undefined,
+        watch: opts["watch"] === true,
+      },
+      commandContext,
+    );
+  });
+
+  // ── orion decide [prompt] ───────────────────────────────────────────
+  const decide = withHelp(
+    program
+      .command("decide [prompt]")
+      .description("Single-pass decision query over the narrowed real options (requires a key).")
+      .option(
+        "--categories <list>",
+        "Comma-separated narrowing categories (default: all decision categories)",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false)
+      .option("--max-questions <n>", "Narrowing cap (default 25, max 35)"),
+  );
+  decide.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/decide.js");
+    const rawMax = opts["maxQuestions"];
+    exitCode.current = await mod.runDecide(
+      prompt === undefined ? undefined : String(prompt),
+      {
+        categories: typeof opts["categories"] === "string" ? String(opts["categories"]) : undefined,
+        json: opts["json"] === true,
+        maxQuestions: typeof rawMax === "string" ? Number.parseInt(rawMax, 10) : undefined,
+      },
+      commandContext,
+    );
+  });
+
+  // ── orion dev [--port 3000] ─────────────────────────────────────────
+  const dev = withHelp(
+    program
+      .command("dev")
+      .description("Boot the dev server with clean process-tree ownership (Ctrl-C stops it).")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  dev.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/dev.js");
+    const rawPort = opts["port"];
+    exitCode.current = await mod.runDev(
+      {
+        json: opts["json"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+      },
+      commandContext,
+    );
   });
 
   // ── orion doctor ────────────────────────────────────────────────────
   const doctor = withHelp(
     program
       .command("doctor")
-      .description("Diagnose the runtime environment and project health.")
+      .description("Diagnose the runtime environment, provider keys, and base-canvas health.")
       .option("--json", "Emit the machine envelope on stdout", false),
   );
   doctor.action(async (opts: Record<string, unknown>) => {
@@ -396,52 +369,7 @@ function buildProgram(options: {
     exitCode.current = await mod.runDoctor({ json: opts["json"] === true }, commandContext);
   });
 
-  // ── orion eject ─────────────────────────────────────────────────────
-  const eject = withHelp(
-    guardrailOptions(
-      program
-        .command("eject")
-        .description("Inline Orion runtime helpers into the project (removes lock-in).")
-        .option("--yes", "Skip the interactive confirmation gate", false),
-    ),
-  );
-  eject.action(async (opts: Record<string, unknown>) => {
-    const mod = await import("./commands/eject.js");
-    exitCode.current = await mod.runEjectCommand(
-      {
-        diff: opts["diff"] === true,
-        dryRun: opts["dryRun"] === true,
-        json: opts["json"] === true,
-        overwrite: opts["overwrite"] === true,
-        yes: opts["yes"] === true,
-      },
-      commandContext,
-    );
-  });
-
   return program;
-}
-
-/** Lazily resolves the real harness launchers (importable injectable). */
-async function resolveHarness(cwd: string, version: string): Promise<HarnessLaunchers> {
-  const harness = await import("@orionstack/harness");
-  void cwd;
-  void version;
-  return {
-    supportsRawMode: () => harness.supportsRawMode(),
-    startMcp: async (sessionCwd, sessionVersion) => {
-      await harness.startOrionMcpStdio({
-        cwd: sessionCwd,
-        ...(sessionVersion === undefined ? {} : { version: sessionVersion }),
-      });
-    },
-    startMini: async (deps) => {
-      await harness.launchMini(deps);
-    },
-    startTui: async (deps) => {
-      await harness.launchTui({ deps });
-    },
-  };
 }
 
 /** Maps CommanderError codes to Orion exit codes with the stream contract. */
@@ -466,6 +394,28 @@ function handleCommanderError(
   return emitFailure(io, { error: wrapped, interactive, jsonRequested });
 }
 
+/** Concise interactive bare-invocation banner (v3: no custom TUI). */
+function printSessionBanner(io: CliIo, binName: string, externalAgent: boolean): void {
+  if (externalAgent) {
+    io.stderr(AGENT_DISCOVERY_HELP);
+  }
+  io.stderr(
+    [
+      `Orion v${ORION_VERSION} — decision-model-powered UI compiler for coding harnesses.`,
+      "",
+      "Quickstart:",
+      `  ${binName} init my-app          Scaffold the clean Next.js base canvas`,
+      `  ${binName} key set google       Store the decision-model API key once (BYOK keystore)`,
+      `  ${binName} build "<prompt>"     Decision-loop UI assembly`,
+      `  ${binName} cli search "<query>" Search reflected library options`,
+      `  ${binName} check                Security + quality gate`,
+      "",
+      "External harnesses: read AGENTS.md and drive Orion through shell commands with --json flags.",
+      "",
+    ].join("\n"),
+  );
+}
+
 /**
  * Programmatic CLI entry: parses `argv` (without node/script) and returns
  * the exit code. The binary entry (`bin.ts`) delegates here; tests call it
@@ -481,9 +431,6 @@ export async function runCli(
   const ctx = detectAgentContext(io.env, io.isTTY);
 
   let argvList = [...argv];
-  // `orion --mini` forces the readline session; strip it before parsing.
-  const miniRequested = argvList.includes("--mini");
-  argvList = argvList.filter((arg) => arg !== "--mini");
   if (binName === "create-orion") {
     const first = argvList[0];
     if (first === undefined || !KNOWN_COMMANDS.includes(first)) {
@@ -507,7 +454,6 @@ export async function runCli(
     commandContext,
     exitCode,
     externalAgent: ctx.isExternalAgent,
-    harness: options.harness,
   });
 
   const first = argvList[0];
@@ -522,39 +468,23 @@ export async function runCli(
       program.outputHelp();
       return EXIT_CODES.OK;
     }
-    // The harness lazy-import happens ONLY on the interactive paths — the
-    // non-interactive fail-fast must never pay for ink/react/WASM loading.
-    if (!miniRequested && !ctx.isInteractive) {
-      const error = missingFlags(
-        binName === "create-orion"
-          ? "create-orion requires a project name."
-          : "No command provided. Non-interactive callers must pass an explicit command (or run `orion mcp` for agent sessions).",
-        {
-          agentId: ctx.agentId,
-          suggestedCommand: "orion --help",
-        },
-        "orion --help",
-      );
-      return emitFailure(io, { error, interactive: ctx.isInteractive, jsonRequested });
-    }
-    const launchers = options.harness ?? (await resolveHarness(cwd, ORION_VERSION));
-    const sessionDeps: HarnessSessionDeps = {
-      cwd,
-      env: io.env,
-      isExternalAgent: ctx.isExternalAgent,
-    };
-    if (miniRequested) {
-      await launchers.startMini(sessionDeps);
+    // Bare `orion`: interactive callers get the concise banner (v3 has no
+    // custom TUI — external harnesses drive Orion through --json commands).
+    if (ctx.isInteractive && !jsonRequested) {
+      printSessionBanner(io, binName, ctx.isExternalAgent);
       return EXIT_CODES.OK;
     }
-    const probe =
-      launchers.supportsRawMode ?? (await import("@orionstack/harness")).supportsRawMode;
-    if (probe()) {
-      await launchers.startTui(sessionDeps);
-    } else {
-      await launchers.startMini(sessionDeps);
-    }
-    return EXIT_CODES.OK;
+    const error = missingFlags(
+      binName === "create-orion"
+        ? "create-orion requires a project name."
+        : "No command provided. Non-interactive callers must pass an explicit command (run `orion --help` for the list).",
+      {
+        agentId: ctx.agentId,
+        suggestedCommand: "orion --help",
+      },
+      "orion --help",
+    );
+    return emitFailure(io, { error, interactive: ctx.isInteractive, jsonRequested });
   }
   if (!KNOWN_COMMANDS.includes(first)) {
     const error = missingFlags(`Unknown command "${first}".`, {

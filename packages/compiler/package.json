@@ -1,7 +1,7 @@
 {
   "name": "@orionstack/compiler",
   "version": "0.1.0",
-  "description": "Orion deterministic compiler: VFS composition, guardrails, AST transforms, init/feature/ui codegen, sync & eject.",
+  "description": "Orion deterministic compiler: memfs VFS, guardrails, AST transforms, base-template scaffolding.",
   "homepage": "https://github.com/natinium/orion#readme",
   "license": "MIT",
   "repository": {
@@ -31,16 +31,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@orionstack/ai": "workspace:*",
     "@orionstack/core": "workspace:*",
-    "@orionstack/next": "workspace:*",
-    "@orionstack/registry": "workspace:*",
     "diff": "9.0.0",
-    "jiti": "2.7.0",
     "memfs": "4.80.1",
     "postcss": "8.5.35",
     "postcss-selector-parser": "7.2.1",
-    "ts-morph": "29.0.1",
-    "zod": "4.6.7"
+    "ts-morph": "29.0.1"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

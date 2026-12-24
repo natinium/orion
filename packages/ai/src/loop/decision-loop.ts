@@ -1,0 +1,415 @@
+import type {
+  Experimental_DecisionModelV4,
+  Experimental_ExtractionModelV4,
+} from "@ai-sdk/provider";
+import type { UnifiedOption } from "@orionstack/adapters";
+import { EXIT_CODES, OrionError } from "@orionstack/core";
+import { guardedDecide, type DecisionCallTelemetry } from "../decide/call-guard";
+import {
+  extractFreeformUiSpec,
+  type FreeformUiSpec,
+  type FreeformExtractTelemetry,
+  type ExtractTelemetrySink,
+} from "../extract/freeform-extractor";
+import { buildPass1Questions, buildPass2Questions, type RegionType } from "./grammar";
+import {
+  buildDecidedUiTree,
+  type DecidedUiTree,
+  type Pass1Answers,
+  type Pass2Answers,
+} from "./ui-tree";
+
+/**
+ * The Bounded Decision Loop (Task 10B STEP 3).
+ *
+ * Hard invariants:
+ * - Strictly decision-model driven: every choice comes from a real
+ *   `experimental_decide` call; there is no offline fallback and no
+ *   flag-only assembly.
+ * - Bounded: at most `maxSteps` iterations (default 8, hard cap 10).
+ * - Terminates `{ done: true }` ONLY when oxlint AND tsc AND (when a probe
+ *   URL is configured) HTTP 200-without-Next-error-overlay ALL pass AND the
+ *   completion check (`is_goal_complete` noul probability) is >= 0.85.
+ * - Full step-by-step telemetry is returned for `--json` consumers.
+ */
+
+/** Default iteration bound. */
+export const DEFAULT_MAX_STEPS = 8;
+
+/** Hard iteration ceiling (clamped, never exceeded). */
+export const MAX_LOOP_STEPS = 10;
+
+/** Completion-check probability required to declare the goal met. */
+export const GOAL_COMPLETE_THRESHOLD = 0.85;
+
+/** Result of one compiler callback invocation. */
+export interface LoopCompileResult {
+  readonly ok: boolean;
+  readonly files: readonly string[];
+  readonly output?: string;
+}
+
+/** Result of one verification callback (lint / tsc). */
+export interface LoopVerifyResult {
+  readonly ok: boolean;
+  readonly output: string;
+}
+
+/** Result of one dev-server health probe. */
+export interface LoopHttpProbeResult {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly hasNextErrorOverlay: boolean;
+  readonly snippet?: string;
+}
+
+/** Injectable callbacks the loop drives per iteration. */
+export interface DecisionLoopCallbacks {
+  /** Compiles the decided tree into the project (shadcn cache + emitter). */
+  readonly compile: (tree: DecidedUiTree, step: number) => Promise<LoopCompileResult>;
+  /** Runs the oxlint --type-aware gate. */
+  readonly verifyLint: () => Promise<LoopVerifyResult>;
+  /** Runs the tsc --noEmit gate. */
+  readonly verifyTypecheck: () => Promise<LoopVerifyResult>;
+  /** Optional dev-server health probe (--watch mode). */
+  readonly probeHttp?: (url: string) => Promise<LoopHttpProbeResult>;
+  /** Optional per-step telemetry sink (streams progress to stderr). */
+  readonly onStep?: (entry: DecisionLoopStepTelemetry) => void;
+}
+
+export interface DecisionLoopOptions {
+  /** The natural-language build request. */
+  readonly prompt: string;
+  /** Pre-supplied spec (--spec) — bypasses the freeform extraction call. */
+  readonly spec?: FreeformUiSpec;
+  /** The unified option registry (narrowing happens inside the passes). */
+  readonly options: readonly UnifiedOption[];
+  /** Explicit decision model instance (never a bare string id). */
+  readonly decisionModel: Experimental_DecisionModelV4;
+  readonly decisionModelId: string;
+  /** Explicit extraction model instance (required only without --spec). */
+  readonly extractModel?: Experimental_ExtractionModelV4;
+  readonly extractModelId?: string;
+  /** Iteration bound (default 8, hard cap 10). */
+  readonly maxSteps?: number;
+  /** Dev-server probe URL (--watch mode). */
+  readonly probeUrl?: string;
+  /** Optional sink for the standalone extraction call's real usage (Task 10C). */
+  readonly onExtractTelemetry?: ExtractTelemetrySink;
+  /** Sleep override for deterministic backoff in tests. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** PRNG override for deterministic jitter in tests. */
+  readonly random?: () => number;
+  readonly callbacks: DecisionLoopCallbacks;
+}
+
+/** Telemetry for one loop iteration. */
+export interface DecisionLoopStepTelemetry {
+  readonly step: number;
+  /** Whether a freeform extraction call ran (only step 0 without --spec). */
+  readonly extracted: boolean;
+  readonly pass1?: DecisionCallTelemetry & {
+    readonly structuralKeys: readonly string[];
+    readonly reflectedKeys: readonly string[];
+  };
+  readonly pass2?: DecisionCallTelemetry & {
+    readonly structuralKeys: readonly string[];
+    readonly reflectedKeys: readonly string[];
+  };
+  /** Telemetry of the `is_goal_complete` completion check (every step). */
+  readonly completion?: DecisionCallTelemetry;
+  readonly compile: { readonly ok: boolean; readonly files: readonly string[] };
+  readonly lintOk: boolean;
+  readonly tscOk: boolean;
+  readonly httpOk: boolean | undefined;
+  readonly goalComplete: number | undefined;
+  readonly done: boolean;
+  readonly reason: string;
+}
+
+/** The loop's final outcome. */
+export interface DecisionLoopResult {
+  readonly done: boolean;
+  readonly reason: string;
+  readonly steps: readonly DecisionLoopStepTelemetry[];
+  readonly files: readonly string[];
+  readonly tree?: DecidedUiTree;
+  readonly spec: FreeformUiSpec;
+  /** Real extraction-call usage (present ONLY in standalone mode, no --spec). */
+  readonly extractTelemetry?: FreeformExtractTelemetry;
+}
+
+/** Reads a choice answer with a hard default — never guesses silently. */
+function choiceAnswer(
+  answers: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback: string,
+): string {
+  const answer = answers[key] as { readonly choice?: unknown } | undefined;
+  const choice = answer?.choice;
+  return typeof choice === "string" && choice !== "" ? choice : fallback;
+}
+
+/** Reads a boolean answer (noul probability >= 0.5 means true). */
+function boolAnswer(
+  answers: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback: boolean,
+): boolean {
+  const answer = answers[key] as { readonly probability?: unknown } | undefined;
+  const probability = answer?.probability;
+  return typeof probability === "number" ? probability >= 0.5 : fallback;
+}
+
+/** Reads a score answer (region count = score index + 1). */
+function scoreAnswer(
+  answers: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback: number,
+): number {
+  const answer = answers[key] as { readonly score?: unknown } | undefined;
+  const score = answer?.score;
+  return typeof score === "number" ? score : fallback;
+}
+
+/** Truncates gate output for the next iteration's diagnostic state. */
+function diagnosticsFrom(
+  lint: LoopVerifyResult,
+  tsc: LoopVerifyResult,
+  http: LoopHttpProbeResult | undefined,
+): string {
+  const parts: string[] = [];
+  if (!lint.ok) {
+    parts.push(`oxlint failed:\n${lint.output.slice(-1200)}`);
+  }
+  if (!tsc.ok) {
+    parts.push(`tsc failed:\n${tsc.output.slice(-1200)}`);
+  }
+  if (http !== undefined && !http.ok) {
+    parts.push(
+      `dev-server probe failed (HTTP ${http.status}${http.hasNextErrorOverlay ? ", Next error overlay" : ""}):\n${(http.snippet ?? "").slice(-600)}`,
+    );
+  }
+  return parts.join("\n\n");
+}
+
+/**
+ * Runs the bounded Decision Loop. See the module docstring for the hard
+ * invariants; the loop never invents output and never bypasses the gates.
+ */
+export async function runDecisionBuildLoop(
+  options: DecisionLoopOptions,
+): Promise<DecisionLoopResult> {
+  const maxSteps = Math.min(Math.max(options.maxSteps ?? DEFAULT_MAX_STEPS, 1), MAX_LOOP_STEPS);
+  const callbacks = options.callbacks;
+  const steps: DecisionLoopStepTelemetry[] = [];
+  let files: readonly string[] = [];
+  let lastTree: DecidedUiTree | undefined;
+  let lastDiagnostics = "";
+
+  // --spec bypasses extraction entirely (zero extract calls).
+  let spec: FreeformUiSpec;
+  let extracted = false;
+  let extractTelemetry: FreeformExtractTelemetry | undefined;
+  if (options.spec !== undefined) {
+    spec = options.spec;
+  } else {
+    if (options.extractModel === undefined) {
+      throw new OrionError(
+        "No --spec provided and no extraction model configured — pass an explicit extractModel (gemini-3.5-flash) or a --spec file.",
+        {
+          code: "MISSING_REQUIRED_FLAGS",
+          exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+          fixCommand: 'orion build "<prompt>" --spec <file.json>',
+        },
+      );
+    }
+    const sink: ExtractTelemetrySink = (telemetry) => {
+      extractTelemetry = telemetry;
+      options.onExtractTelemetry?.(telemetry);
+    };
+    spec = await extractFreeformUiSpec(options.prompt, options.extractModel, sink);
+    extracted = true;
+  }
+
+  for (let step = 0; step < maxSteps; step += 1) {
+    const sharedState = {
+      prompt: options.prompt,
+      spec,
+      step,
+      lastDiagnostics: lastDiagnostics === "" ? undefined : lastDiagnostics,
+    };
+
+    // ── Pass 1: macro layout & theme ────────────────────────────────────
+    const pass1Plan = buildPass1Questions(options.options, options.prompt);
+    const pass1 = await guardedDecide({
+      model: options.decisionModel,
+      modelId: options.decisionModelId,
+      state: sharedState,
+      questions: pass1Plan.questions,
+      ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+      ...(options.random === undefined ? {} : { random: options.random }),
+    });
+    const pass1Raw = pass1.result.answers;
+    const regionCount = Math.min(
+      Math.max(scoreAnswer(pass1Raw, "layout__region_count", 2) + 1, 1),
+      3,
+    );
+    const activeRegions: RegionType[] = [];
+    for (let index = 0; index < regionCount; index += 1) {
+      activeRegions.push(choiceAnswer(pass1Raw, `layout__region_${index}`, "form") as RegionType);
+    }
+    const pass1Answers: Pass1Answers = {
+      rootShell: choiceAnswer(
+        pass1Raw,
+        "layout__root_shell",
+        "centered_card",
+      ) as Pass1Answers["rootShell"],
+      outerSurface: choiceAnswer(
+        pass1Raw,
+        "layout__outer_surface",
+        "card",
+      ) as Pass1Answers["outerSurface"],
+      maxWidth: choiceAnswer(pass1Raw, "layout__max_width", "lg") as Pass1Answers["maxWidth"],
+      hasHeader: boolAnswer(pass1Raw, "layout__has_header", true),
+      regionCount,
+      activeRegions,
+      answers: pass1Raw,
+    };
+
+    // ── Pass 2: child components for ONLY the active regions ───────────
+    const pass2Plan = buildPass2Questions(activeRegions, options.options, options.prompt, spec);
+    let pass2Telemetry: DecisionCallTelemetry | undefined;
+    let pass2Raw: Record<string, unknown> = {};
+    if (Object.keys(pass2Plan.questions).length > 0) {
+      const pass2 = await guardedDecide({
+        model: options.decisionModel,
+        modelId: options.decisionModelId,
+        state: sharedState,
+        questions: pass2Plan.questions,
+        ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+        ...(options.random === undefined ? {} : { random: options.random }),
+      });
+      pass2Telemetry = pass2.telemetry;
+      pass2Raw = pass2.result.answers;
+    }
+    const pass2Answers: Pass2Answers = { answers: pass2Raw };
+
+    // ── Merge → compile → verify → completion check ─────────────────────
+    const tree = buildDecidedUiTree(spec, pass1Answers, pass2Answers);
+    lastTree = tree;
+    const compile = await callbacks.compile(tree, step);
+    files = compile.files.length > 0 ? compile.files : files;
+
+    const lint = await callbacks.verifyLint();
+    const tsc = await callbacks.verifyTypecheck();
+    const http =
+      options.probeUrl === undefined || callbacks.probeHttp === undefined
+        ? undefined
+        : await callbacks.probeHttp(options.probeUrl);
+
+    const completion = await guardedDecide({
+      model: options.decisionModel,
+      modelId: options.decisionModelId,
+      state: {
+        prompt: options.prompt,
+        spec,
+        lintOk: lint.ok,
+        tscOk: tsc.ok,
+        httpOk: http === undefined ? "not-probed" : http.ok,
+        lastDiagnostics: lastDiagnostics === "" ? undefined : lastDiagnostics,
+      },
+      questions: {
+        is_goal_complete: {
+          type: "boolean",
+          instructions:
+            "Given the shared state (the user's request and the verification results), judge whether the emitted UI fully satisfies the request with no remaining structural problems.",
+          criteria: {
+            true: "The emitted UI fully satisfies the request; nothing structural remains broken.",
+            false: "Something structural is still missing, wrong, or broken.",
+          },
+        },
+      },
+      ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+      ...(options.random === undefined ? {} : { random: options.random }),
+    });
+    const goalProbability = (() => {
+      const answer = completion.result.answers["is_goal_complete"] as
+        | { readonly probability?: unknown }
+        | undefined;
+      return typeof answer?.probability === "number" ? answer.probability : undefined;
+    })();
+
+    const lintOk = lint.ok;
+    const tscOk = tsc.ok;
+    const compileOk = compile.ok;
+    const httpOk = http === undefined ? true : http.ok && !http.hasNextErrorOverlay;
+    const goalMet = goalProbability !== undefined && goalProbability >= GOAL_COMPLETE_THRESHOLD;
+    const done = compileOk && lintOk && tscOk && httpOk && goalMet;
+    const reason = done
+      ? "all gates green and goal complete"
+      : [
+          compileOk ? undefined : "compiler reported failure",
+          lintOk ? undefined : "oxlint failed",
+          tscOk ? undefined : "tsc failed",
+          http === undefined ? undefined : httpOk ? undefined : "dev-server probe failed",
+          goalMet
+            ? undefined
+            : `goal complete ${goalProbability ?? "n/a"} < ${GOAL_COMPLETE_THRESHOLD}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("; ");
+
+    const entry: DecisionLoopStepTelemetry = {
+      step,
+      extracted: extracted && step === 0,
+      pass1: {
+        ...pass1.telemetry,
+        structuralKeys: pass1Plan.structuralKeys,
+        reflectedKeys: pass1Plan.reflectedKeys,
+      },
+      ...(pass2Telemetry === undefined
+        ? {}
+        : {
+            pass2: {
+              ...pass2Telemetry,
+              structuralKeys: pass2Plan.structuralKeys,
+              reflectedKeys: pass2Plan.reflectedKeys,
+            },
+          }),
+      compile: { ok: compileOk, files: compile.files },
+      completion: completion.telemetry,
+      lintOk,
+      tscOk,
+      httpOk: http === undefined ? undefined : httpOk,
+      goalComplete: goalProbability,
+      done,
+      reason,
+    };
+    steps.push(entry);
+    callbacks.onStep?.(entry);
+
+    if (done) {
+      return {
+        done: true,
+        reason,
+        steps,
+        files,
+        tree: lastTree,
+        spec,
+        ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+      };
+    }
+    lastDiagnostics = diagnosticsFrom(lint, tsc, http);
+  }
+
+  return {
+    done: false,
+    reason: `bounded loop exhausted ${maxSteps} step(s): ${steps.at(-1)?.reason ?? "no steps ran"}`,
+    steps,
+    files,
+    tree: lastTree,
+    spec,
+    ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+  };
+}

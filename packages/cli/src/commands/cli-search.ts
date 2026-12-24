@@ -1,13 +1,14 @@
 import { EXIT_CODES } from "@orionstack/core";
-import { searchCapabilities } from "@orionstack/registry";
+import { buildUnifiedOptionRegistry, createOptionSearch } from "@orionstack/adapters";
 import { isJsonRequested } from "../command-context";
 import type { CommandContext } from "../command-context";
 import { writeJsonData } from "../io";
 
 /**
- * `orion cli search <query>` — offline, ranked capability search over the
- * Orion registry (MiniSearch). The data surface: raw ranked lines on
- * stdout in human mode, a `--json` envelope in machine mode.
+ * `orion cli search <query>` — offline, ranked search over the unified
+ * option registry reflected from the project's installed libraries
+ * (MiniSearch). The data surface: raw ranked lines on stdout in human mode,
+ * a `--json` envelope in machine mode.
  */
 
 /** CLI options for `orion cli search`. */
@@ -18,12 +19,21 @@ export interface CliSearchCommandOptions {
 
 /** Renders one search hit as a greppable line. */
 function renderHit(hit: {
-  command: string;
-  description: string;
-  id: string;
+  category: string;
+  instructions: string;
+  key: string;
+  library: string;
   score: number;
 }): string {
-  return `${hit.score.toFixed(3).padStart(7)}  ${hit.command.padEnd(34)}  ${hit.description}`;
+  return `${hit.score.toFixed(3).padStart(7)}  ${hit.key.padEnd(34)}  ${hit.instructions}`;
+}
+
+/** Clamps the limit to a sane range (1..20). */
+function clampLimit(limit: number | undefined): number {
+  if (limit === undefined || Number.isNaN(limit)) {
+    return 5;
+  }
+  return Math.min(Math.max(Math.trunc(limit), 1), 20);
 }
 
 /**
@@ -37,27 +47,31 @@ export async function runCliSearch(
 ): Promise<number> {
   const { io } = command;
   const trimmed = (query ?? "").trim();
+  const limit = clampLimit(options.limit);
 
-  const limit =
-    options.limit === undefined || !Number.isInteger(options.limit) || options.limit <= 0
-      ? 5
-      : options.limit;
-  const results = trimmed === "" ? [] : searchCapabilities(trimmed, limit);
+  const snapshot = await buildUnifiedOptionRegistry({ projectRoot: command.cwd });
+  const { search } = createOptionSearch(snapshot.options);
+  const hits = trimmed === "" ? [] : search(trimmed, limit);
 
   if (isJsonRequested(options)) {
-    writeJsonData(io, "cli search", { query: trimmed, results });
+    writeJsonData(io, "cli search", {
+      libraries: snapshot.libraries,
+      query: trimmed,
+      totalOptions: snapshot.options.length,
+      hits,
+    });
     return EXIT_CODES.OK;
   }
 
-  if (trimmed === "") {
-    io.stderr('Enter a query, e.g. `orion cli search "crud table" --json`\n');
+  io.stderr(
+    `◆ ${snapshot.options.length} reflected options from ${Object.keys(snapshot.libraries).sort().join(", ") || "(no libraries detected)"}\n`,
+  );
+  if (hits.length === 0) {
+    io.stderr("  (no hits — try a broader query, e.g. `orion cli search radius`)\n");
     return EXIT_CODES.OK;
   }
-  for (const hit of results) {
-    io.stdout(`${renderHit(hit)}\n`);
-  }
-  if (results.length === 0) {
-    io.stderr('No matching capabilities. Try: orion cli search "table" --json\n');
+  for (const hit of hits) {
+    io.stderr(`${renderHit(hit)}\n`);
   }
   return EXIT_CODES.OK;
 }

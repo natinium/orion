@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { runOrionCheck } from "../check-runner";
 import { SECURITY_EXIT_CODE, TOOLCHAIN_EXIT_CODE } from "../types";
@@ -76,8 +78,6 @@ describe("runOrionCheck", () => {
   it("fail-fast: a static violation exits 4 and skips toolchain stages", async () => {
     const fs = await import("node:fs");
     const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = fs;
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const projectRoot = mkdtempSync(join(tmpdir(), "orion-check-vuln-"));
     const proxyAbs = join(projectRoot, "src", "proxy.ts");
     mkdirSync(join(projectRoot, "src"), { recursive: true });
