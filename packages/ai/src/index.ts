@@ -63,6 +63,8 @@ export {
 export {
   extractFreeformUiSpec,
   FreeformUiSpecSchema,
+  type ExtractTelemetrySink,
+  type FreeformExtractTelemetry,
   type FreeformUiField,
   type FreeformUiSpec,
 } from "./extract/freeform-extractor";

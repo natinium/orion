@@ -236,6 +236,9 @@ export async function runBuild(
         reason: result.reason,
         steps: result.steps,
         goalThreshold: GOAL_COMPLETE_THRESHOLD,
+        ...(result.extractTelemetry === undefined
+          ? {}
+          : { extractTelemetry: result.extractTelemetry }),
         pinnedVersions: Object.fromEntries(
           Object.entries(PINNED_VERSIONS).filter(([name]) =>
             ["zod", "@tanstack/react-form", "@tanstack/react-table"].includes(name),

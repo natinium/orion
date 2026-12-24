@@ -8,7 +8,9 @@ import { z } from "zod";
  *
  * When the calling harness did NOT supply `--spec`, the natural-language
  * prompt is distilled into a typed `FreeformUiSpec` via a REAL
- * `experimental_extract` call against `gemini-2.5-flash` (standalone mode).
+ * `experimental_extract` call against the configured extraction model
+ * (default `gemini-3.5-flash` — `gemini-2.5-flash` is retired for new
+ * Google API users, verified live 2026-12-24).
  * The extraction model only fills flat scalar/list fields (the AI SDK v4
  * extraction field set has no object/boolean variants) — the structured
  * `fields` array is extracted as a strict-JSON text field and validated by
@@ -132,16 +134,34 @@ function asOptionalString(value: unknown): string | undefined {
   return text === "" ? undefined : text;
 }
 
+/** Normalized telemetry for one freeform extraction call (Task 10C). */
+export interface FreeformExtractTelemetry {
+  readonly modelId: string;
+  readonly inputTokens: number | undefined;
+  readonly outputTokens: number | undefined;
+  readonly latencyMs: number;
+}
+
+/** Optional telemetry sink for the single extraction call. */
+export type ExtractTelemetrySink = (telemetry: FreeformExtractTelemetry) => void;
+
 /**
  * Runs one REAL `experimental_extract` call and validates the result through
  * {@link FreeformUiSpecSchema}. Called ONLY when the caller did not supply
  * `--spec` — a provided spec bypasses this entirely (zero extra extract
- * calls).
+ * calls). `onTelemetry` (optional) receives the real usage/latency reading
+ * so benchmark consumers can account for the extraction pass.
  */
 export async function extractFreeformUiSpec(
   prompt: string,
   extractModel: Experimental_ExtractionModelV4,
+  onTelemetry?: ExtractTelemetrySink,
 ): Promise<FreeformUiSpec> {
+  const modelId =
+    typeof (extractModel as { modelId?: unknown }).modelId === "string"
+      ? (extractModel as { modelId: string }).modelId
+      : "unknown";
+  const startedAt = Date.now();
   let result;
   try {
     result = await experimental_extract({
@@ -158,10 +178,16 @@ export async function extractFreeformUiSpec(
     // decision call-guard owns retry policy; extraction takes one clean shot.
     throw new OrionError(`Freeform extraction failed: ${(error as Error).message}`, {
       code: "EXTRACT_FAILED",
-      details: { modelId: "gemini-2.5-flash" },
+      details: { modelId },
       exitCode: EXIT_CODES.RUNTIME_ERROR,
     });
   }
+  onTelemetry?.({
+    modelId,
+    inputTokens: result.usage?.inputTokens,
+    outputTokens: result.usage?.outputTokens,
+    latencyMs: Date.now() - startedAt,
+  });
 
   const answers = result.answers as unknown as Record<string, { value: unknown }>;
   const fieldsRaw = asString(requireValue(answers, FIELDS_JSON_FIELD));
