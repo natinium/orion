@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "orion": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["@orionstack/cli@latest", "mcp"],
+      "env": {}
+    },
+    "shadcn": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["shadcn@4.24.1", "mcp"]
+    },
+    "next-devtools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["next-devtools-mcp@0.4.2"]
+    }
+  }
+}

@@ -31,9 +31,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@orionstack/compiler": "workspace:*",
     "@orionstack/core": "workspace:*",
-    "@orionstack/next": "workspace:*",
     "@orionstack/testing": "workspace:*",
     "ts-morph": "29.0.1"
   },

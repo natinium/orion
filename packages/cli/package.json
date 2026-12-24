@@ -36,21 +36,18 @@
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
-    "@orionstack/ai": "workspace:*",
+    "@orionstack/adapters": "workspace:*",
     "@orionstack/compiler": "workspace:*",
     "@orionstack/core": "workspace:*",
     "@orionstack/harness": "workspace:*",
-    "@orionstack/registry": "workspace:*",
     "@orionstack/security": "workspace:*",
     "commander": "15.1.0"
   },
   "devDependencies": {
-    "@orionstack/next": "workspace:*",
     "@types/node": "24.19.5",
     "tsdown": "0.23.11",
     "typescript": "7.1.2",
-    "vitest": "5.1.2",
-    "zod": "4.6.7"
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"

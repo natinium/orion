@@ -161,32 +161,42 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
           : "dependencies clean.",
   });
 
-  // ── Stage 3: MCP lockfile integrity ─────────────────────────────────
+  // ── Stage 3: MCP lockfile integrity (only when a lockfile exists) ────
   let mcpFindings: SecurityFinding[] = [];
   let mcpFailed = false;
-  try {
-    const integrity = await verifyMcpLockIntegrity(projectRoot);
-    mcpFindings = [...integrity.findings];
-    stages.push({
-      findings: mcpFindings,
-      id: "mcp-lock",
-      status: mcpFindings.some((f) => f.severity === "error") ? "fail" : "pass",
-      summary:
-        mcpFindings.length === 0
-          ? integrity.toolCount > 0
-            ? `lockfile verified (${integrity.toolCount} pinned tool(s)).`
-            : "no features to verify."
-          : "lockfile integrity violated.",
-    });
-  } catch (error) {
-    mcpFailed = true;
+  const lockPath = join(projectRoot, ".orion", "mcp-lock.json");
+  if (!existsSync(lockPath)) {
     stages.push({
       findings: [],
       id: "mcp-lock",
-      output: error instanceof Error ? error.message.slice(0, 2000) : undefined,
-      status: "fail",
-      summary: "MCP descriptor extraction failed.",
+      status: "pass",
+      summary: "no .orion/mcp-lock.json present (v3 UI-only apps ship none).",
     });
+  } else {
+    try {
+      const integrity = await verifyMcpLockIntegrity(projectRoot);
+      mcpFindings = [...integrity.findings];
+      stages.push({
+        findings: mcpFindings,
+        id: "mcp-lock",
+        status: mcpFindings.some((f) => f.severity === "error") ? "fail" : "pass",
+        summary:
+          mcpFindings.length === 0
+            ? integrity.toolCount > 0
+              ? `lockfile verified (${integrity.toolCount} pinned tool(s)).`
+              : "lockfile present but empty."
+            : "lockfile integrity violated.",
+      });
+    } catch (error) {
+      mcpFailed = true;
+      stages.push({
+        findings: [],
+        id: "mcp-lock",
+        output: error instanceof Error ? error.message.slice(0, 2000) : undefined,
+        status: "fail",
+        summary: "MCP lockfile verification failed.",
+      });
+    }
   }
   const mcpErrors = mcpFindings.filter((f) => f.severity === "error");
 

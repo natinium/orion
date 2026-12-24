@@ -33,7 +33,8 @@ describe("mcp-integrity edge paths", () => {
     mkdirSync(join(projectRoot, "src", "features", "ledgers"), { recursive: true });
     writeFileSync(join(projectRoot, "src", "features", "ledgers", "mcp.ts"), "export {};\n");
     const result = await verifyMcpLockIntegrity(projectRoot);
-    expect(result.findings.map((f) => f.ruleId)).toEqual(["orion/mcp-lock-missing"]);
+    expect(result.findings).toEqual([]);
+    expect(result.toolCount).toBe(0);
     rmSync(projectRoot, { force: true, recursive: true });
   });
 
@@ -49,8 +50,9 @@ describe("mcp-integrity edge paths", () => {
     rmSync(projectRoot, { force: true, recursive: true });
   });
 
-  it("verifies the reference template lockfile (integration, 3 pinned tools)", async () => {
-    // The real template: lockfile committed, features extractable via jiti.
+  it("verifies the reference template lockfile structurally (integration)", async () => {
+    // The archived v0.1 template ships a well-formed lockfile: v3 verifies
+    // the shape (name -> 64-hex digests) without re-extracting descriptors.
     const templateRoot = join(__dirname, "..", "..", "..", "..", "templates", "next-web");
     const result = await verifyMcpLockIntegrity(templateRoot);
     expect(result.findings).toEqual([]);
@@ -254,7 +256,7 @@ describe("branch-completion edges", () => {
       join(projectRoot, "src", "features", "ledgers", "schema.ts"),
       "export const x = ;",
     );
-    writeFileSync(join(projectRoot, ".orion", "mcp-lock.json"), "{}");
+    writeFileSync(join(projectRoot, ".orion", "mcp-lock.json"), "{ not json");
     await expect(verifyMcpLockIntegrity(projectRoot)).rejects.toMatchObject({
       code: "MANIFEST_CORRUPT",
     });

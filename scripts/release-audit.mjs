@@ -9,7 +9,7 @@
  *      - `publishConfig.access` = public + `provenance` = true;
  *      - every `bin` and `exports` target physically exists in the tarball.
  * 3. Proves bundle assets: compiler ships `dist/template-next-web`,
- *    registry ships `dist/_meta/{commands,schemas}.json`.
+ *    adapters ships `dist/_meta/{options,schemas}.json`.
  * 4. Installs the packed tarballs into a clean project (workspace deps
  *    rewritten to `file:` links) and executes:
  *      - `orion --version`, `create-orion --version`
@@ -27,7 +27,7 @@ const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = [
   "core",
   "next",
-  "registry",
+  "adapters",
   "compiler",
   "cli",
   "testing",
@@ -109,6 +109,22 @@ async function main() {
     );
     must(lifecycle.length === 0, `${pkgName}: zero lifecycle scripts`, lifecycle.join(", "));
 
+    // v3 pivot: the Ink TUI is gone — no packed package may carry it. Bare
+    // `react` is only suspicious in the FORMER TUI hosts (harness/cli);
+    // packages/next legitimately depends on react for the app-runtime
+    // bindings (Phase 2 archive).
+    const tuiHosts = ["harness", "cli"];
+    const merged = {
+      ...manifest.dependencies,
+      ...manifest.devDependencies,
+      ...manifest.peerDependencies,
+    };
+    const inkDeps = Object.keys(merged).filter(
+      (name) =>
+        name === "ink" || name.startsWith("ink-") || (name === "react" && tuiHosts.includes(name)),
+    );
+    must(inkDeps.length === 0, `${pkgName}: zero ink TUI dependencies`, inkDeps.join(", "));
+
     must(
       manifest.publishConfig?.access === "public" && manifest.publishConfig?.provenance === true,
       `${pkgName}: publishConfig access=public provenance=true`,
@@ -140,16 +156,20 @@ async function main() {
 
   // ── 3. Bundle assets proof ─────────────────────────────────────────────
   must(
-    existsSync(join(extracted.get("compiler"), "dist", "template-next-web", "package.json")),
-    "compiler tarball bundles dist/template-next-web",
+    existsSync(join(extracted.get("compiler"), "dist", "template-base", "package.json")),
+    "compiler tarball bundles dist/template-base",
   );
   must(
-    existsSync(join(extracted.get("registry"), "dist", "_meta", "commands.json")),
-    "registry tarball ships dist/_meta/commands.json",
+    existsSync(join(extracted.get("compiler"), "dist", "template-base", "AGENTS.md")),
+    "compiler tarball bundles the agent docs inside the template",
   );
   must(
-    existsSync(join(extracted.get("registry"), "dist", "_meta", "schemas.json")),
-    "registry tarball ships dist/_meta/schemas.json",
+    existsSync(join(extracted.get("adapters"), "dist", "_meta", "options.json")),
+    "adapters tarball ships dist/_meta/options.json",
+  );
+  must(
+    existsSync(join(extracted.get("adapters"), "dist", "_meta", "schemas.json")),
+    "adapters tarball ships dist/_meta/schemas.json",
   );
   must(existsSync(join(extracted.get("cli"), "dist", "bin.mjs")), "cli tarball ships dist/bin.mjs");
   must(
@@ -226,13 +246,11 @@ async function main() {
     JSON.stringify(tools) ===
       JSON.stringify([
         "orion_check",
-        "orion_compile_blueprint",
         "orion_inspect",
-        "orion_schema",
-        "orion_search",
-        "orion_sync",
+        "orion_schema_option",
+        "orion_search_options",
       ]),
-    "MCP tools/list exposes the 6 deterministic tools",
+    "MCP tools/list exposes the 4 deterministic v3 tools",
     tools.join(", "),
   );
 

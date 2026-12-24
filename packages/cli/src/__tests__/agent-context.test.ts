@@ -56,7 +56,7 @@ describe("AGENT_DISCOVERY_HELP injection", () => {
     const code = await runCli(["init", "--help"], { binName: "orion", io });
     expect(code).toBe(0);
     expect(io.out()).toContain(AGENT_DISCOVERY_HELP.slice(0, 40));
-    expect(io.out()).toContain("--preset <code>");
+    expect(io.out()).toContain("--no-install");
   });
 
   it("keeps help clean for human terminals", async () => {

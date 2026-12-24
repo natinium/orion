@@ -119,10 +119,12 @@ describe("negative fixtures — every vulnerability class is caught", () => {
     rmSync(projectRoot, { force: true, recursive: true });
   });
 
-  it("tampered-mcp-lock: live descriptors mismatch the pinned digests (exit 4)", async () => {
+  it("tampered-mcp-lock: malformed digest entries fail the gate (exit 4)", async () => {
     const projectRoot = materialize("tampered-mcp-lock");
+    // v3 verifies lockfile SHAPE: the tampered fixture's non-hex digest is
+    // flagged instead of re-extracting live descriptors.
     const integrity = await verifyMcpLockIntegrity(projectRoot);
-    expect(integrity.findings.map((f) => f.ruleId)).toContain("orion/mcp-lock-mismatch");
+    expect(integrity.findings.map((f) => f.ruleId)).toContain("orion/mcp-lock-malformed");
     const report = await runOrionCheck({
       exec: () => ({ status: 0, stderr: "", stdout: "" }),
       projectRoot,

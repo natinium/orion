@@ -27,3 +27,6 @@ test-results/
 # os
 .DS_Store
 Thumbs.db
+
+# Orion runtime state (options snapshots, mcp locks)
+.orion/
