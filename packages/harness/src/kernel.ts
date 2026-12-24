@@ -9,15 +9,14 @@ import {
 } from "@orionstack/adapters";
 
 /**
- * `@orionstack/harness` — headless kernel for external coding harnesses and
- * the stdio MCP server.
+ * `@orionstack/harness` — headless kernel for external coding harnesses.
  *
  * The v3 kernel is a thin, event-sourced command shell: external harnesses
- * (Claude Code, Codex, OpenCode, …) drive Orion through the CLI and MCP
- * surfaces, so the kernel only routes discovery, checking, and status
- * commands. The bounded Decision Loop wires into `/plan` and `/build` in
- * Task 10B — until then they answer deterministically without inventing
- * output.
+ * (Claude Code, Codex, OpenCode, …) drive Orion directly through `orion
+ * --json` shell commands (CLI-first), so the kernel only routes discovery,
+ * checking, and status commands. The bounded Decision Loop wires into
+ * `/plan` and `/build` in Task 10B — until then they answer deterministically
+ * without inventing output.
  */
 
 /** Version of the harness package (mirrors the workspace release). */
@@ -69,7 +68,7 @@ export interface KernelDeps {
 
 /**
  * The headless kernel. Events are emitted through `emit` so any front-end
- * (MCP tool, future TUI, tests) consumes the same stream.
+ * (embedded runner, future TUI, tests) consumes the same stream.
  */
 export class HarnessKernel {
   private readonly cwd: string;
@@ -160,7 +159,7 @@ export class HarnessKernel {
       case "/build": {
         this.push({
           kind: "info",
-          text: "The bounded Decision Loop lands in Task 10B (gemini-decision-2 + JsxTreeEmitter). Use `orion mcp` tools and `/search` meanwhile.",
+          text: "The bounded Decision Loop lands in Task 10B (gemini-decision-2 + JsxTreeEmitter). Use `/search` and `orion cli search` meanwhile.",
         });
         return undefined;
       }

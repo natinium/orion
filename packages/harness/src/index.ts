@@ -1,11 +1,13 @@
 /**
- * @orionstack/harness — headless kernel and stdio MCP server for external
- * coding harnesses.
+ * @orionstack/harness — headless kernel and dev-server supervision for
+ * external coding harnesses.
  *
- * The Ink TUI is gone (v3 pivot): harnesses like Claude Code, Codex, and
- * OpenCode drive Orion through the CLI and MCP surfaces, while the slim
- * kernel keeps the deterministic command routing + event stream for
- * embedded front-ends and tests.
+ * The Ink TUI is gone and the stdio MCP server is retired (v3 CLI-first
+ * pivot): harnesses like Claude Code, Codex, and OpenCode drive Orion
+ * directly through `orion --json` shell commands, while the slim kernel
+ * keeps the deterministic command routing + event stream for embedded
+ * front-ends and tests, and the supervisor keeps `orion dev` cleanly
+ * owned.
  */
 
 // Package identity
@@ -20,11 +22,3 @@ export {
   type KernelEvent,
   type KernelMode,
 } from "./kernel";
-
-// MCP server (`orion mcp`)
-export {
-  createOrionMcpServer,
-  MCP_TOOL_IDS,
-  startOrionMcpStdio,
-  type OrionMcpServerOptions,
-} from "./mcp-server";

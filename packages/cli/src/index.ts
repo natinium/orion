@@ -29,19 +29,20 @@ export interface RunCliOptions {
   readonly cwd?: string;
   /** Stream contract override (defaults to the real process streams). */
   readonly io?: CliIo;
-  /** MCP launcher override (tests stub this; production lazy-imports). */
-  readonly startMcp?: (cwd: string, version: string) => Promise<void>;
 }
 
 /** Top-level commands recognized for bin-name routing and unknown-command triage. */
 export const KNOWN_COMMANDS: readonly string[] = [
   "adapters",
+  "build",
   "check",
   "cli",
+  "decide",
+  "dev",
   "doctor",
   "help",
   "init",
-  "mcp",
+  "key",
   "schema",
 ];
 
@@ -51,7 +52,6 @@ function buildProgram(options: {
   commandContext: CommandContext;
   exitCode: { current: number };
   externalAgent: boolean;
-  startMcp?: (cwd: string, version: string) => Promise<void>;
 }): Command {
   const { binName, commandContext, exitCode, externalAgent } = options;
   const program = new Command();
@@ -182,7 +182,7 @@ function buildProgram(options: {
     program
       .command("check [path]")
       .description(
-        "Security + quality gate: static rules, dep audit, MCP lock integrity, then oxlint/oxfmt/tsc/vitest.",
+        "Security + quality gate: static rules, dep audit, then oxlint/oxfmt/tsc/vitest.",
       )
       .option("--json", "Emit the machine envelope on stdout", false)
       .option("--skip-lint", "Skip oxlint + oxfmt stages", false)
@@ -205,28 +205,6 @@ function buildProgram(options: {
       },
       commandContext,
     );
-  });
-
-  // ── orion mcp ───────────────────────────────────────────────────────
-  const mcp = withHelp(
-    program
-      .command("mcp")
-      .description(
-        "Run the Orion MCP server over stdio: 4 deterministic tools (search options, option schema, inspect, check). stdout carries ONLY JSON-RPC frames.",
-      ),
-  );
-  mcp.action(async () => {
-    const startMcp =
-      options.startMcp ??
-      (async (sessionCwd: string, sessionVersion: string) => {
-        const harness = await import("@orionstack/harness");
-        await harness.startOrionMcpStdio({
-          cwd: sessionCwd,
-          ...(sessionVersion === undefined ? {} : { version: sessionVersion }),
-        });
-      });
-    await startMcp(commandContext.cwd, ORION_VERSION);
-    exitCode.current = EXIT_CODES.OK;
   });
 
   // ── orion doctor ────────────────────────────────────────────────────
@@ -277,12 +255,12 @@ function printSessionBanner(io: CliIo, binName: string, externalAgent: boolean):
       "",
       "Quickstart:",
       `  ${binName} init my-app          Scaffold the clean Next.js base canvas`,
-      `  ${binName} build "<prompt>"     Decision-loop UI assembly (Task 10B)`,
-      `  ${binName} mcp                  Stdio MCP server for harness sessions`,
+      `  ${binName} key set google       Store the decision-model API key once (BYOK keystore)`,
+      `  ${binName} build "<prompt>"     Decision-loop UI assembly`,
       `  ${binName} cli search "<query>" Search reflected library options`,
       `  ${binName} check                Security + quality gate`,
       "",
-      "External harnesses: read AGENTS.md / .mcp.json and drive Orion via MCP or --json flags.",
+      "External harnesses: read AGENTS.md and drive Orion through shell commands with --json flags.",
       "",
     ].join("\n"),
   );
@@ -326,7 +304,6 @@ export async function runCli(
     commandContext,
     exitCode,
     externalAgent: ctx.isExternalAgent,
-    ...(options.startMcp === undefined ? {} : { startMcp: options.startMcp }),
   });
 
   const first = argvList[0];
@@ -342,7 +319,7 @@ export async function runCli(
       return EXIT_CODES.OK;
     }
     // Bare `orion`: interactive callers get the concise banner (v3 has no
-    // custom TUI — external harnesses drive Orion through MCP / --json).
+    // custom TUI — external harnesses drive Orion through --json commands).
     if (ctx.isInteractive && !jsonRequested) {
       printSessionBanner(io, binName, ctx.isExternalAgent);
       return EXIT_CODES.OK;
@@ -350,7 +327,7 @@ export async function runCli(
     const error = missingFlags(
       binName === "create-orion"
         ? "create-orion requires a project name."
-        : "No command provided. Non-interactive callers must pass an explicit command (or run `orion mcp` for agent sessions).",
+        : "No command provided. Non-interactive callers must pass an explicit command (run `orion --help` for the list).",
       {
         agentId: ctx.agentId,
         suggestedCommand: "orion --help",

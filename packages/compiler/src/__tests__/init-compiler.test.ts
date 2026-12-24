@@ -49,7 +49,7 @@ describe("compileInit (clean-room base template)", () => {
     expect(existsSync(join(projectRoot, ".env"))).toBe(false);
   });
 
-  it("ships AGENTS.md + CLAUDE.md + .mcp.json and drops .gitkeep (Task 08 D3.1)", async () => {
+  it("ships AGENTS.md + CLAUDE.md and drops .gitkeep + .mcp.json (Task 10B CLI-first)", async () => {
     const agentRoot = mkdtempSync(join(tmpdir(), "orion-init-agents-"));
     try {
       const result = await compileInit({
@@ -60,7 +60,7 @@ describe("compileInit (clean-room base template)", () => {
       expect(result.flush.written).toContain("CLAUDE.md");
       expect(existsSync(join(agentRoot, "AGENTS.md"))).toBe(true);
       expect(existsSync(join(agentRoot, "CLAUDE.md"))).toBe(true);
-      expect(existsSync(join(agentRoot, ".mcp.json"))).toBe(true);
+      expect(existsSync(join(agentRoot, ".mcp.json"))).toBe(false);
       expect(result.flush.written).not.toContain(".gitkeep");
     } finally {
       rmSync(agentRoot, { force: true, recursive: true });

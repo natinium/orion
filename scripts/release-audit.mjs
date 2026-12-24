@@ -8,13 +8,15 @@
  *      - zero lifecycle scripts (preinstall/install/postinstall);
  *      - `publishConfig.access` = public + `provenance` = true;
  *      - every `bin` and `exports` target physically exists in the tarball.
- * 3. Proves bundle assets: compiler ships `dist/template-next-web`,
+ * 3. Proves bundle assets: compiler ships `dist/template-base`,
  *    adapters ships `dist/_meta/{options,schemas}.json`.
  * 4. Installs the packed tarballs into a clean project (workspace deps
  *    rewritten to `file:` links) and executes:
  *      - `orion --version`, `create-orion --version`
- *      - a real MCP `initialize` + `tools/list` stdio handshake against the
- *        packed `orion mcp` binary (stdout must be pure JSON-RPC).
+ *      - packed `orion cli search "button variant" --json` (offline registry
+ *        smoke — Task 10B retired the stdio MCP surface, CLI-first)
+ *      - packed `orion key status --json` (BYOK keystore envelope, never
+ *        leaking key bytes)
  */
 
 import { spawnSync } from "node:child_process";
@@ -208,51 +210,62 @@ async function main() {
   const createVersion = run(join(binDir, "create-orion"), ["--version"], { cwd: installDir });
   must(createVersion.stdout.trim() === "0.1.0", "packed create-orion --version prints 0.1.0");
 
-  // Real MCP stdio handshake against the packed binary.
-  console.log("  running packed `orion mcp` stdio handshake…");
-  const mcp = spawnSync(orionBin, ["mcp"], {
+  // CLI-first surface smoke against the packed binary (Task 10B: the stdio
+  // MCP surface is retired; harnesses drive Orion through shell commands).
+  console.log("  running packed `orion cli search` smoke…");
+  const search = spawnSync(orionBin, ["cli", "search", "button variant", "--json"], {
     cwd: installDir,
     encoding: "utf8",
-    input: [
-      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "release-audit", version: "0.0.0" } } })}\n`,
-      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-      `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`,
-    ].join(""),
+    timeout: 120_000,
+  });
+  must(
+    search.status === 0,
+    "packed orion cli search exits cleanly",
+    `exit ${search.status} stderr ${search.stderr?.slice(0, 200)}`,
+  );
+  const searchEnvelope = JSON.parse(search.stdout);
+  must(searchEnvelope.ok === true, "packed cli search envelope ok:true");
+  must(
+    searchEnvelope.data.totalOptions > 0,
+    "offline registry reflects options without installed libraries",
+    `totalOptions ${searchEnvelope.data.totalOptions}`,
+  );
+  const hitKeys = searchEnvelope.data.hits.map((hit) => hit.key);
+  must(
+    hitKeys.includes("shadcn__button_variant"),
+    "shadcn__button_variant ranked in hits",
+    hitKeys.join(", "),
+  );
+
+  console.log("  running packed `orion key status --json` smoke…");
+  const keyStatus = spawnSync(orionBin, ["key", "status", "--json"], {
+    cwd: installDir,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      HOME: installDir,
+      APPDATA: undefined,
+      GOOGLE_GENERATIVE_AI_API_KEY: "",
+      GEMINI_API_KEY: "",
+    },
     timeout: 60_000,
   });
   must(
-    mcp.status === 0,
-    "packed orion mcp exits cleanly after handshake",
-    `exit ${mcp.status} stderr ${mcp.stderr?.slice(0, 200)}`,
+    keyStatus.status === 0,
+    "packed orion key status exits cleanly",
+    `exit ${keyStatus.status} stderr ${keyStatus.stderr?.slice(0, 200)}`,
   );
-  const lines = (mcp.stdout ?? "")
-    .trim()
-    .split("\n")
-    .filter((line) => line !== "");
+  const keyEnvelope = JSON.parse(keyStatus.stdout);
   must(
-    lines.length === 2,
-    "mcp stdout carries exactly 2 JSON-RPC frames (no noise)",
-    `${lines.length} frames`,
+    keyEnvelope.ok === true && keyEnvelope.data.provider === "google",
+    "key status envelope reports provider=google",
   );
-  const initResponse = JSON.parse(lines[0]);
   must(
-    initResponse.result?.serverInfo?.name === "orion",
-    "MCP initialize returns serverInfo.name=orion",
+    keyEnvelope.data.configured === false && keyEnvelope.data.source === "none",
+    "audit probe reports the unkeyed state",
+    JSON.stringify(keyEnvelope.data),
   );
-  const tools = JSON.parse(lines[1])
-    .result.tools.map((tool) => tool.name)
-    .sort();
-  must(
-    JSON.stringify(tools) ===
-      JSON.stringify([
-        "orion_check",
-        "orion_inspect",
-        "orion_schema_option",
-        "orion_search_options",
-      ]),
-    "MCP tools/list exposes the 4 deterministic v3 tools",
-    tools.join(", "),
-  );
+  must(!JSON.stringify(keyEnvelope).includes("sk-"), "key status never emits raw key bytes");
 
   rmSync(auditDir, { force: true, recursive: true });
   console.log(

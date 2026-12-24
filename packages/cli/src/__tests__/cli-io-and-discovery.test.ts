@@ -165,7 +165,7 @@ describe("bare-invocation semantics", () => {
     expect(io.out()).toBe("");
     expect(io.err()).toContain("Orion v0.1.0");
     expect(io.err()).toContain("orion init my-app");
-    expect(io.err()).toContain("orion mcp");
+    expect(io.err()).toContain("orion key set google");
   });
 
   it("bare orion external agent fails fast with the agent id (agents are non-interactive)", async () => {
@@ -182,8 +182,8 @@ describe("bare-invocation semantics", () => {
     const io = makeIo({}, false);
     const code = await runCli(["--help"], { binName: "orion", io });
     expect(code).toBe(0);
-    expect(io.out()).toContain("mcp");
-    expect(io.out()).toContain("Run the Orion MCP server over stdio");
+    expect(io.out()).toContain("check");
+    expect(io.out()).toContain("Security + quality gate");
     expect(io.out()).toContain("adapters");
     expect(io.out()).toContain("search");
   });

@@ -235,7 +235,8 @@ describe("unknown commands", () => {
       error: { details: { available: string[] } };
     };
     expect(parsed.error.details.available).toContain("init");
-    expect(parsed.error.details.available).toContain("mcp");
+    expect(parsed.error.details.available).toContain("build");
+    expect(parsed.error.details.available).not.toContain("mcp");
     expect(parsed.error.details.available).not.toContain("generate");
     expect(parsed.error.details.available).not.toContain("eject");
   });

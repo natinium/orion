@@ -5,15 +5,10 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { UnifiedOption } from "@orionstack/adapters";
 import { HarnessKernel, type KernelEvent } from "../kernel";
 import { EXIT_GOODBYE } from "../kernel";
-import { createOrionMcpServer } from "../mcp-server";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 /**
- * Branch-completion edges for the harness: provider-readiness limbs, the
- * search fallback chain, and the guarded MCP error paths — deterministic,
- * spawn-free, offline.
+ * Branch-completion edges for the harness: provider-readiness limbs and the
+ * search fallback chain — deterministic, spawn-free, offline.
  */
 
 const tempRoot = mkdtempSync(join(tmpdir(), "orion-harness-edges-"));
@@ -73,32 +68,6 @@ describe("kernel router edges", () => {
     expect(result.hits.length).toBeGreaterThan(0);
     expect(result.hits.length).toBeLessThanOrEqual(3);
     expect(result.narrowed.options.length).toBeGreaterThan(0);
-  });
-});
-
-describe("mcp guarded error paths", () => {
-  it("orion_inspect tolerates a missing src tree and unreadable package.json", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const brokenRoot = mkdtempSync(join(tmpdir(), "orion-mcp-broken-"));
-    writeFileSync(join(brokenRoot, "package.json"), "{not json", "utf8");
-    try {
-      const { server } = createOrionMcpServer({ cwd: brokenRoot });
-      const client = new Client({ name: "t", version: "0.0.0" });
-      const [ct, st] = InMemoryTransport.createLinkedPair();
-      await Promise.all([client.connect(ct), server.connect(st)]);
-      const result = (await client.callTool({
-        name: "orion_inspect",
-        arguments: {},
-      })) as CallToolResult;
-      expect(result.isError).toBeUndefined();
-      const payload = JSON.parse((result.content[0] as { text: string }).text) as {
-        dependencies: { names: unknown[] };
-      };
-      expect(payload.dependencies.names).toEqual([]);
-      await client.close();
-    } finally {
-      rmSync(brokenRoot, { force: true, recursive: true });
-    }
   });
 });
 

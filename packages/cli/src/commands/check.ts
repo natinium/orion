@@ -8,7 +8,7 @@ import { writeJsonData } from "../io";
 
 /**
  * `orion check` — the unified quality gate: static security rules, dep
- * audit, MCP lock integrity, then oxlint/oxfmt/tsc/vitest (playwright with
+ * audit, then oxlint/oxfmt/tsc/vitest (playwright with
  * --e2e). Stream contract: report envelope on stdout with --json, human
  * stage diagnostics on stderr.
  */
