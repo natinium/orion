@@ -7,11 +7,17 @@ import {
   buildPass2Questions,
   buildStructuralPass1Questions,
   buildStructuralPass2Questions,
+  deriveActiveRegions,
   PASS1_QUESTION_CAP,
   PASS2_QUESTION_CAP,
   REGION_TYPES,
 } from "../loop/grammar";
-import { buildDecidedUiTree, DecidedUiTreeSchema, type Pass1Answers } from "../loop/ui-tree";
+import {
+  buildDecidedUiTree,
+  DecidedUiTreeSchema,
+  deriveRequiredShadcnComponents,
+  type Pass1Answers,
+} from "../loop/ui-tree";
 
 /**
  * 2-Pass Batched Structural Grammar: every generated question passes the
@@ -41,17 +47,23 @@ function asOption(question: {
 describe("structural Pass 1 grammar", () => {
   const structural = buildStructuralPass1Questions();
 
-  it("carries the 9 macro questions (shell, surface, width, header, count, 3 region slots)", () => {
+  it("carries 9 independent macro/presence/display questions (no positional slots)", () => {
     expect(structural.map((question) => question.key)).toEqual([
       "layout__root_shell",
       "layout__outer_surface",
       "layout__max_width",
       "layout__has_header",
-      "layout__region_count",
-      "layout__region_0",
-      "layout__region_1",
-      "layout__region_2",
+      "layout__has_input_form",
+      "layout__has_filter_tabs",
+      "layout__has_stats_bar",
+      "layout__primary_display",
+      "list__has_priority_badges",
     ]);
+    // The historical collision source is gone for good.
+    for (const question of structural) {
+      expect(question.key).not.toMatch(/^layout__region_\d+$/);
+      expect(question.key).not.toBe("layout__region_count");
+    }
   });
 
   it("every question matches the Google key pattern", () => {
@@ -75,13 +87,30 @@ describe("structural Pass 1 grammar", () => {
     }
   });
 
-  it("region slots offer every REGION_TYPE with positive phrasing", () => {
-    const region0 = structural.find((question) => question.key === "layout__region_0");
-    expect(region0).toBeDefined();
-    const criteria = Object.keys((region0?.criteria ?? {}) as Record<string, string>);
-    for (const region of REGION_TYPES) {
-      expect(criteria).toContain(region);
+  it('presence questions make the ["form","form"] collision impossible', () => {
+    // Independent answers derive each region at most once — duplicates are
+    // structurally impossible (Task 10D STEP 3 regression).
+    for (const form of [true, false]) {
+      for (const tabs of [true, false]) {
+        for (const stats of [true, false]) {
+          for (const display of ["checklist", "data_table", "cards", "none"] as const) {
+            const regions = deriveActiveRegions(form, tabs, stats, display);
+            const unique = new Set(regions);
+            expect(unique.size).toBe(regions.length);
+            expect(regions.every((region) => REGION_TYPES.includes(region))).toBe(true);
+          }
+        }
+      }
     }
+    expect(deriveActiveRegions(true, true, true, "data_table")).toEqual([
+      "filter_tabs",
+      "form",
+      "table",
+      "stats_bar",
+    ]);
+    expect(deriveActiveRegions(true, false, false, "checklist")).toEqual(["form", "list"]);
+    expect(deriveActiveRegions(false, false, false, "cards")).toEqual(["list"]);
+    expect(deriveActiveRegions(false, false, false, "none")).toEqual([]);
   });
 });
 
@@ -89,7 +118,7 @@ describe("buildPass1Questions", () => {
   it("stays within the 25-question cap with no reflected options", () => {
     const plan = buildPass1Questions([], "a compact todo tracker");
     expect(Object.keys(plan.questions).length).toBeLessThanOrEqual(PASS1_QUESTION_CAP);
-    expect(plan.structuralKeys.length).toBe(8);
+    expect(plan.structuralKeys.length).toBe(9);
     expect(plan.reflectedKeys).toEqual([]);
   });
 
@@ -178,7 +207,6 @@ describe("buildDecidedUiTree", () => {
     outerSurface: "card",
     maxWidth: "lg",
     hasHeader: true,
-    regionCount: 2,
     activeRegions: ["form", "list"],
     answers: { layout__root_shell: "centered_card", tailwind__mode: "dark" },
   };
@@ -202,21 +230,64 @@ describe("buildDecidedUiTree", () => {
       { index: 0, type: "form" },
       { index: 1, type: "list" },
     ]);
-    expect(tree.requiredShadcnComponents).toEqual(
-      expect.arrayContaining(["button", "input", "textarea", "select", "checkbox", "badge"]),
-    );
+    expect(tree.requiredShadcnComponents).toEqual([
+      "button",
+      "card",
+      "checkbox",
+      "input",
+      "select",
+    ]);
     expect(tree.requiredNpmDeps).toEqual(expect.arrayContaining(["zod", "@tanstack/react-form"]));
     expect(tree.componentOptions["tailwind__mode"]).toBe("dark");
     expect(() => DecidedUiTreeSchema.parse(tree)).not.toThrow();
   });
 
   it("adds @tanstack/react-table when a table region is active", () => {
-    const tree = buildDecidedUiTree(
-      spec,
-      { ...pass1, activeRegions: ["table"], regionCount: 1 },
-      { answers: {} },
-    );
+    const tree = buildDecidedUiTree(spec, { ...pass1, activeRegions: ["table"] }, { answers: {} });
     expect(tree.requiredNpmDeps).toContain("@tanstack/react-table");
     expect(tree.requiredShadcnComponents).toContain("table");
+  });
+
+  it("boolean form fields put checkbox in requiredShadcnComponents (Task 10D SSOT)", () => {
+    const boolSpec = FreeformUiSpecSchema.parse({
+      ...spec,
+      fields: [
+        { name: "title", label: "Title", kind: "text" },
+        { name: "pinned", label: "Pinned", kind: "boolean" },
+      ],
+    });
+    const tree = buildDecidedUiTree(
+      boolSpec,
+      { ...pass1, activeRegions: ["form"], outerSurface: "plain" },
+      { answers: {} },
+    );
+    // The exact bug Antigravity hit: the emitter imports Checkbox for the
+    // boolean field, so `checkbox` MUST be in the required set.
+    expect(tree.requiredShadcnComponents).toContain("checkbox");
+    expect(tree.requiredShadcnComponents).toContain("input");
+    expect(tree.requiredShadcnComponents).not.toContain("select");
+  });
+
+  it("deriveRequiredShadcnComponents is the shared source of truth", () => {
+    const derived = deriveRequiredShadcnComponents({
+      regions: [{ type: "list" }],
+      outerSurface: "card",
+      fields: [{ kind: "enum" }],
+      componentOptions: {
+        list__has_toggle_checkbox: true,
+        list__has_enum_badge: true,
+        list__has_priority_badges: true,
+      },
+    });
+    // No form / delete / clear-completed decided → no Button anywhere.
+    expect(derived).toEqual(["badge", "card", "checkbox"]);
+    // Priority badges alone (Pass 1) also decide the badge component.
+    const priorityOnly = deriveRequiredShadcnComponents({
+      regions: [{ type: "list" }],
+      outerSurface: "plain",
+      fields: [{ kind: "enum" }],
+      componentOptions: { list__has_priority_badges: true },
+    });
+    expect(priorityOnly).toContain("badge");
   });
 });

@@ -1,5 +1,5 @@
 export { runOrionCheck } from "./check-runner";
-export type { CheckExec, OrionCheckOptions } from "./check-runner";
+export type { CheckCommand, CheckExec, OrionCheckOptions } from "./check-runner";
 export { auditDependencies } from "./dep-audit";
 export { verifyMcpLockIntegrity } from "./mcp-integrity";
 export type { McpIntegrityResult } from "./mcp-integrity";

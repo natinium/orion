@@ -1,16 +1,26 @@
 import { EXIT_CODES, OrionError } from "@orionstack/core";
-import type { DecidedUiTree } from "@orionstack/ai";
+import { deriveRequiredShadcnComponents, type DecidedUiTree } from "@orionstack/ai";
 import { createVfs, type VirtualFileSystem } from "./vfs";
 
 /**
- * Pure deterministic TSX emitter (Task 10B STEP 4).
+ * Pure deterministic TSX emitter (Task 10B STEP 4, revised Task 10D STEP 4).
  *
  * Translates a validated `DecidedUiTree` into clean, standard, idiomatic
  * Next.js + React 19 + Tailwind v4 code with ZERO `@orionstack/*` imports,
- * ZERO `json-render` imports, and ZERO unused imports — the import set is
- * derived exactly from the features the tree activates, so every emitted
- * file is designed to pass `oxlint --type-aware` and `tsc --noEmit` first
- * try (the loop's hard gates prove it on the real project).
+ * ZERO `json-render` imports, and ZERO unused imports/state — the import set
+ * is derived EXACTLY from `deriveRequiredShadcnComponents(tree)` (the single
+ * source of truth shared with `buildDecidedUiTree`, Task 10D STEP 4), so the
+ * shadcn registry install set and the emitted import set can never drift
+ * again (the historical bug: a boolean form field importing
+ * `@/components/ui/checkbox` that was never installed).
+ *
+ * Every emitted handler carries explicit parameter types
+ * (`(checked: boolean | "indeterminate")`, `(event: React.ChangeEvent<…>)`),
+ * state/handlers are emitted ONLY when rendered, checklists and tables ship
+ * complete interactive CRUD (add, toggle, delete, clear-completed, enum
+ * badges, filter tabs, hydration-safe `localStorage` persistence), and data
+ * tables gain client-side search, click-to-sort columns, and row selection
+ * exactly when the decided `table__has_*` flags say so.
  *
  * Files:
  * - `src/app/page.tsx` — clean Server Component rendering the workspace.
@@ -95,36 +105,43 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   const Item = `${entityPascal}Item`;
   const Workspace = `${entityPascal}Workspace`;
 
-  // ── feature flags (single source of truth for imports + JSX) ──────────
-  const hasList = tree.regions.some((region) => region.type === "list" || region.type === "table");
-  const isTable = tree.regions.some((region) => region.type === "table");
-  const hasForm = tree.regions.some((region) => region.type === "form");
-  const hasToggle = hasList && tree.componentOptions["list__has_toggle_checkbox"] === true;
-  const hasDelete = hasList && tree.componentOptions["list__has_delete_button"] === true;
-  const hasEmptyState = hasList && tree.componentOptions["list__has_empty_state"] === true;
-  const hasTabs = hasList && tree.regions.some((region) => region.type === "filter_tabs");
-  const hasStats = hasList && tree.regions.some((region) => region.type === "stats_bar");
-  const needsDone = hasToggle || hasStats || hasTabs;
-
-  const engineRaw = tree.componentOptions["form__engine"];
-  const useTanstackForm = hasForm && engineRaw === "tanstack_form";
+  // ── feature flags (aligned 1:1 with deriveRequiredShadcnComponents) ───
+  const regionTypes = new Set(tree.regions.map((region) => region.type));
+  const hasForm = regionTypes.has("form");
+  const hasList = regionTypes.has("list") || regionTypes.has("table");
+  const isTable = regionTypes.has("table");
+  const hasTabs = regionTypes.has("filter_tabs");
+  const hasStats = regionTypes.has("stats_bar");
 
   const enumFields = tree.fields.filter((field) => field.kind === "enum");
   const textFields = tree.fields.filter((field) => field.kind === "text");
-  const booleanFields = tree.fields.filter((field) => field.kind === "boolean");
   const hasEnumField = enumFields.length > 0;
+
+  const hasToggle =
+    hasList && !isTable && tree.componentOptions["list__has_toggle_checkbox"] === true;
+  const hasDelete = hasList && tree.componentOptions["list__has_delete_button"] === true;
+  const hasEmptyState = hasList && tree.componentOptions["list__has_empty_state"] === true;
+  const hasBadge =
+    hasList &&
+    hasEnumField &&
+    (tree.componentOptions["list__has_enum_badge"] === true ||
+      tree.componentOptions["list__has_priority_badges"] === true);
+  const hasSearch = isTable && tree.componentOptions["table__has_search"] === true;
+  const hasSorting = isTable && tree.componentOptions["table__has_sorting"] === true;
+  const hasSelection = isTable && tree.componentOptions["table__has_selection"] === true;
+  const miniCards =
+    hasList &&
+    (tree.componentOptions["list__item_style"] === "mini_cards" ||
+      tree.componentOptions["layout__primary_display"] === "cards");
+  const hasClearCompleted = hasList && hasToggle && hasStats;
+  const hasPersistence = hasList; // hydration-safe localStorage on every item region
+
+  const useTanstackForm = hasForm && tree.componentOptions["form__engine"] === "tanstack_form";
   const hasEnumSelect =
     hasForm && hasEnumField && tree.componentOptions["form__has_enum_select"] !== false;
-  const primaryText = textFields[0]?.name ?? "value";
   const hasTextarea = hasForm && tree.componentOptions["form__input_kind"] === "textarea";
-  const hasInput = hasForm && !hasTextarea;
-  const hasCheckbox = hasToggle;
-  const hasBadge =
-    hasList && hasEnumField && tree.componentOptions["list__has_enum_badge"] === true;
-  const miniCards = hasList && tree.componentOptions["list__item_style"] === "mini_cards";
-  const usesCn = miniCards;
-  const usesMemo = hasStats || hasTabs || isTable;
   const hasHeader = tree.layout.hasHeader;
+  const needsDone = hasToggle || hasStats || hasTabs;
 
   const buttonVariant = clampVariant(
     tree.componentOptions["shadcn__button_variant"],
@@ -137,70 +154,96 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
     "secondary",
   );
 
+  // The single source of truth — imports come from the same derivation the
+  // install set used, so an emitted import can never miss its component.
+  const derivedComponents = new Set(
+    deriveRequiredShadcnComponents({
+      regions: tree.regions,
+      outerSurface: tree.layout.outerSurface,
+      fields: tree.fields,
+      componentOptions: tree.componentOptions,
+    }),
+  );
+
   // ── imports (exactly the used set) ────────────────────────────────────
-  // useCallback only when a delete/toggle handler exists; useMemo only when
-  // tabs/stats/table derivations exist (unused hooks fail noUnusedLocals).
+  const usesMemo = hasStats || hasTabs || isTable;
   const usesCallback = hasDelete || hasToggle;
-  const reactImport =
-    usesMemo && usesCallback
-      ? 'import { useCallback, useMemo, useState } from "react";'
-      : usesMemo
-        ? 'import { useMemo, useState } from "react";'
-        : usesCallback
-          ? 'import { useCallback, useState } from "react";'
-          : 'import { useState } from "react";';
-  const imports: string[] = [reactImport];
+  const usesEffect = hasPersistence;
+  const reactParts = [
+    ...(usesCallback ? ["useCallback"] : []),
+    ...(usesEffect ? ["useEffect"] : []),
+    ...(usesMemo ? ["useMemo"] : []),
+    "useState",
+  ];
+  const imports: string[] = [
+    reactParts.length === 1
+      ? `import { ${reactParts[0]} } from "react";`
+      : `import { ${reactParts.join(", ")} } from "react";`,
+  ];
   if (useTanstackForm) {
     imports.push('import { useForm } from "@tanstack/react-form";');
     imports.push('import { z } from "zod";');
   }
   if (isTable) {
-    imports.push(
-      'import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";',
-    );
+    const tableImports = [
+      "createColumnHelper",
+      "tableFeatures",
+      "useTable",
+      ...(hasSorting ? ["createSortedRowModel", "rowSortingFeature"] : []),
+      ...(hasSorting ? ["type SortingState"] : []),
+    ];
+    imports.push(`import { ${tableImports.join(", ")} } from "@tanstack/react-table";`);
   }
-  if (hasBadge) {
+  if (hasBadge && derivedComponents.has("badge")) {
     imports.push(`import { Badge } from "${uiAlias}/badge";`);
   }
-  if (hasForm || hasDelete) {
+  if (derivedComponents.has("button")) {
     imports.push(`import { Button } from "${uiAlias}/button";`);
   }
-  if (hasStats) {
-    imports.push(`import { Card, CardContent, CardHeader, CardTitle } from "${uiAlias}/card";`);
-  } else if (tree.layout.outerSurface === "card") {
-    imports.push(`import { Card } from "${uiAlias}/card";`);
+  if (derivedComponents.has("card")) {
+    imports.push(
+      hasStats
+        ? `import { Card, CardContent, CardHeader, CardTitle } from "${uiAlias}/card";`
+        : `import { Card } from "${uiAlias}/card";`,
+    );
   }
-  if (hasCheckbox || (hasForm && booleanFields.length > 0 && !useTanstackForm)) {
+  if (derivedComponents.has("checkbox")) {
     imports.push(`import { Checkbox } from "${uiAlias}/checkbox";`);
   }
-  if (hasInput) {
+  if (derivedComponents.has("input") || hasSearch) {
     imports.push(`import { Input } from "${uiAlias}/input";`);
   }
-  if (hasEnumSelect) {
+  if (derivedComponents.has("select")) {
     imports.push(
       `import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "${uiAlias}/select";`,
     );
   }
-  if (hasTabs) {
+  if (derivedComponents.has("tabs")) {
     imports.push(`import { Tabs, TabsList, TabsTrigger } from "${uiAlias}/tabs";`);
   }
-  if (isTable) {
+  if (derivedComponents.has("table")) {
     imports.push(
       `import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "${uiAlias}/table";`,
     );
   }
-  if (hasTextarea) {
+  if (derivedComponents.has("textarea")) {
     imports.push(`import { Textarea } from "${uiAlias}/textarea";`);
   }
-  if (usesCn) {
+  if (miniCards) {
     imports.push(`import { cn } from "${utilsAlias}";`);
   }
 
   // ── constants + types ─────────────────────────────────────────────────
   const constBlocks: string[] = [];
-  for (const field of enumFields) {
-    const values = (field.enumValues ?? ["other"]).map((value) => JSON.stringify(value)).join(", ");
-    constBlocks.push(`const ${pascalCase(field.name)}_VALUES = [${values}] as const;`);
+  if (hasForm && hasEnumSelect) {
+    // The VALUES constants are referenced only by the Select rendering path —
+    // a table-only app with enum fields would emit an unused const.
+    for (const field of enumFields) {
+      const values = (field.enumValues ?? ["other"])
+        .map((value) => JSON.stringify(value))
+        .join(", ");
+      constBlocks.push(`const ${pascalCase(field.name)}_VALUES = [${values}] as const;`);
+    }
   }
   if (hasTabs) {
     constBlocks.push(`const FILTERS = [
@@ -209,29 +252,56 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   { label: "Completed", value: "completed" },
 ] as const;`);
   }
-  const itemFields = [
-    "  id: string;",
-    ...tree.fields.map(
-      (field) => `  ${field.name}: ${field.kind === "boolean" ? "boolean" : "string"};`,
-    ),
-    ...(needsDone ? ["  done: boolean;"] : []),
-  ].join("\n");
+  const itemFields = hasList
+    ? [
+        "  id: string;",
+        ...tree.fields.map(
+          (field) => `  ${field.name}: ${field.kind === "boolean" ? "boolean" : "string"};`,
+        ),
+        ...(needsDone ? ["  done: boolean;"] : []),
+      ].join("\n")
+    : "";
   const itemLiteral = [
     "id: crypto.randomUUID(),",
     ...tree.fields.map((field) =>
-      useTanstackForm
-        ? field.kind === "boolean"
-          ? `${field.name}: Boolean(value.${field.name}),`
-          : `${field.name}: value.${field.name},`
-        : field.kind === "boolean"
-          ? `${field.name}: Boolean(${field.name}),`
-          : `${field.name}: ${field.name}.trim(),`,
+      field.kind === "boolean"
+        ? `${field.name}: Boolean(${field.name}),`
+        : `${field.name}: ${field.name}.trim(),`,
     ),
     ...(needsDone ? ["done: false,"] : []),
   ].join(" ");
 
-  // ── state + handlers ──────────────────────────────────────────────────
-  const stateLines: string[] = ["  const [items, setItems] = useState<" + Item + "[]>([]);"];
+  // ── state + handlers (ONLY what the render reads) ─────────────────────
+  const stateLines: string[] = [];
+  if (hasList) {
+    stateLines.push(`  const [items, setItems] = useState<${Item}[]>([]);
+  const [hydrated, setHydrated] = useState(false);`);
+    if (hasPersistence) {
+      stateLines.push(`  // Hydration-safe persistence: first paint matches the server (empty),
+  // then the saved list loads in an effect — no SSR mismatch.
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(${JSON.stringify(`orion:${tree.entityName}`)});
+      if (raw !== null) {
+        setItems(JSON.parse(raw) as ${Item}[]);
+      }
+    } catch {
+      // Corrupt or unavailable storage — start with an empty list.
+    }
+    setHydrated(true);
+  }, []);
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(${JSON.stringify(`orion:${tree.entityName}`)}, JSON.stringify(items));
+    } catch {
+      // Storage unavailable (private mode) — in-memory only.
+    }
+  }, [hydrated, items]);`);
+    }
+  }
   if (hasTabs) {
     stateLines.push('  const [filter, setFilter] = useState<string>("all");');
   }
@@ -246,8 +316,6 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
       );
     }
   }
-  // removeItem is emitted ONLY when a delete affordance is decided — an
-  // unused local fails `tsc --noEmit` (noUnusedLocals) on the canvas.
   if (hasDelete) {
     stateLines.push(`  const removeItem = useCallback((id: string) => {
     setItems((current) => current.filter((item) => item.id !== id));
@@ -275,8 +343,17 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
     [items],
   );`);
   }
+  if (hasSearch) {
+    stateLines.push('  const [query, setQuery] = useState("");');
+  }
+  if (hasSorting) {
+    stateLines.push("  const [sorting, setSorting] = useState<SortingState>([]);");
+  }
+  if (hasSelection) {
+    stateLines.push("  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());");
+  }
 
-  const formStateBlock =
+  const tanstackFormBlock =
     useTanstackForm && hasForm
       ? `  const formSchema = z.object({
 ${tree.fields
@@ -302,24 +379,36 @@ ${tree.fields
     } as z.infer<typeof formSchema>,
     validators: { onChange: formSchema },
     onSubmit: ({ value }) => {
-      setItems((current) => [
-        { ${itemLiteral} },
+      ${
+        hasList
+          ? `setItems((current) => [
+        {
+          id: crypto.randomUUID(),
+          ${tree.fields.map((field) => `${field.name}: value.${field.name}`).join(", ")},
+          ${needsDone ? "done: false," : ""}
+        },
         ...current,
-      ]);
+      ]);`
+          : "// No item region decided — the validated submit simply resets."
+      }
       form.reset();
     },
   });`
       : "";
 
-  const submitHandler =
+  const plainFormHandler =
     hasForm && !useTanstackForm
       ? `  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 ${textFields.map((field) => `    if (${field.name}.trim() === "") return;`).join("\n")}
-    setItems((current) => [
+    ${
+      hasList
+        ? `setItems((current) => [
       { ${itemLiteral} },
       ...current,
-    ]);
+    ]);`
+        : "// No item region decided — the validated submit simply resets."
+    }
 ${tree.fields
   .map((field) =>
     field.kind === "enum"
@@ -333,37 +422,71 @@ ${tree.fields
       : "";
 
   // ── table setup ───────────────────────────────────────────────────────
-  const tableSetup =
-    isTable && hasList
-      ? `  const columns = useMemo(() => {
-    const columnHelper = createColumnHelper<${Item}>();
-    return [
+  const searchableFieldNames = [
+    ...tree.fields.filter((field) => field.kind !== "boolean").map((field) => `item.${field.name}`),
+    "item.id",
+  ];
+  const tableSetup = !isTable
+    ? ""
+    : `${
+        hasSearch
+          ? `  const filteredItems = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle === "") return items;
+    return items.filter((item) =>
+      [${searchableFieldNames.join(", ")}].some((value) =>
+        value.toLowerCase().includes(needle),
+      ),
+    );
+  }, [items, query]);
+
+`
+          : ""
+      }  const todoTableFeatures = tableFeatures({
+    ${
+      hasSorting
+        ? `rowSortingFeature,
+    sortedRowModel: createSortedRowModel(),`
+        : ""
+    }
+  });
+
+  const todoColumnHelper = createColumnHelper<typeof todoTableFeatures, ${Item}>();
+  const columns = useMemo(
+    () =>
+      todoColumnHelper.columns([
 ${[
   ...tree.fields.map(
     (field) =>
-      `      columnHelper.accessor("${field.name}", { header: ${JSON.stringify(field.label)} }),`,
+      `        todoColumnHelper.accessor("${field.name}", { header: ${JSON.stringify(field.label)} }),`,
   ),
-  ...(needsDone ? [`      columnHelper.accessor("done", { header: "Done" }),`] : []),
+  ...(needsDone ? [`        todoColumnHelper.accessor("done", { header: "Done" }),`] : []),
 ].join("\n")}
-    ];
-  }, []);
+      ]),
+    [],
+  );
 
-  const table = useReactTable({
-    data: ${hasTabs ? "visibleItems" : "items"},
-    columns,
-    getCoreRowModel: getCoreRowModel(),
-  });`
-      : "";
+  const table = useTable({
+    features: todoTableFeatures,
+    data: ${hasTabs ? "visibleItems" : hasSearch ? "filteredItems" : "items"},
+    columns,${
+      hasSorting
+        ? `
+    state: { sorting },
+    onSortingChange: setSorting,`
+        : ""
+    }
+    getRowId: (row) => row.id,
+  });`;
 
   // ── form JSX ──────────────────────────────────────────────────────────
   let formJsx = "";
-  if (hasForm) {
+  if (hasForm && useTanstackForm) {
     const fieldJsx: string[] = [];
-    if (useTanstackForm) {
-      for (const field of tree.fields) {
-        const label = JSON.stringify(field.label);
-        if (field.kind === "enum" && hasEnumSelect) {
-          fieldJsx.push(`        <form.Field name="${field.name}">
+    for (const field of tree.fields) {
+      const label = JSON.stringify(field.label);
+      if (field.kind === "enum" && hasEnumSelect) {
+        fieldJsx.push(`        <form.Field name="${field.name}">
           {(field) => (
             <Select value={field.state.value} onValueChange={(value) => field.handleChange(value)}>
               <SelectTrigger aria-label={${label}} className="w-40">
@@ -379,35 +502,41 @@ ${[
             </Select>
           )}
         </form.Field>`);
-        } else if (field.kind === "boolean") {
-          fieldJsx.push(`        <form.Field name="${field.name}">
+      } else if (field.kind === "boolean") {
+        fieldJsx.push(`        <form.Field name="${field.name}">
           {(field) => (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={field.state.value}
-                onCheckedChange={(checked) => field.handleChange(checked === true)}
+                onCheckedChange={(checked: boolean | "indeterminate") =>
+                  field.handleChange(checked === true)
+                }
               />
               {${label}}
             </label>
           )}
         </form.Field>`);
-        } else {
-          const control = hasTextarea
-            ? `<Textarea
-              name={field.name}
+      } else {
+        const control = hasTextarea
+          ? `<Textarea
+              name="${field.name}"
               value={field.state.value}
               onBlur={field.handleBlur}
-              onChange={(event) => field.handleChange(event.target.value)}
+              onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) =>
+                field.handleChange(event.target.value)
+              }
               placeholder=${JSON.stringify(tree.inputPlaceholder)}
             />`
-            : `<Input
-              name={field.name}
+          : `<Input
+              name="${field.name}"
               value={field.state.value}
               onBlur={field.handleBlur}
-              onChange={(event) => field.handleChange(event.target.value)}
+              onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                field.handleChange(event.target.value)
+              }
               placeholder=${JSON.stringify(tree.inputPlaceholder)}
             />`;
-          fieldJsx.push(`        <form.Field name="${field.name}">
+        fieldJsx.push(`        <form.Field name="${field.name}">
           {(field) => (
             <label className="flex flex-col gap-1 text-sm">
               {${label}}
@@ -415,9 +544,9 @@ ${[
             </label>
           )}
         </form.Field>`);
-        }
       }
-      formJsx = `        <form
+    }
+    formJsx = `        <form
           onSubmit={(event) => {
             event.preventDefault();
             void form.handleSubmit();
@@ -429,11 +558,12 @@ ${fieldJsx.join("\n")}
             ${tree.submitLabel}
           </Button>
         </form>`;
-    } else {
-      for (const field of tree.fields) {
-        const label = JSON.stringify(field.label);
-        if (field.kind === "enum" && hasEnumSelect) {
-          fieldJsx.push(`        <div className="flex flex-col gap-1 text-sm">
+  } else if (hasForm) {
+    const fieldJsx: string[] = [];
+    for (const field of tree.fields) {
+      const label = JSON.stringify(field.label);
+      if (field.kind === "enum" && hasEnumSelect) {
+        fieldJsx.push(`        <div className="flex flex-col gap-1 text-sm">
           {${label}}
           <Select value={${field.name}} onValueChange={set${pascalCase(field.name)}}>
             <SelectTrigger aria-label={${label}} className="w-40">
@@ -448,54 +578,98 @@ ${fieldJsx.join("\n")}
             </SelectContent>
           </Select>
         </div>`);
-        } else if (field.kind === "boolean") {
-          fieldJsx.push(`        <label className="flex items-center gap-2 text-sm">
+      } else if (field.kind === "boolean") {
+        fieldJsx.push(`        <label className="flex items-center gap-2 text-sm">
           <Checkbox
             checked={${field.name}}
-            onCheckedChange={(checked) => set${pascalCase(field.name)}(checked === true)}
+            onCheckedChange={(checked: boolean | "indeterminate") =>
+              set${pascalCase(field.name)}(checked === true)
+            }
           />
           {${label}}
         </label>`);
-        } else {
-          const control = hasTextarea
-            ? `<Textarea
+      } else {
+        const control = hasTextarea
+          ? `<Textarea
             value={${field.name}}
-            onChange={(event) => set${pascalCase(field.name)}(event.target.value)}
+            onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) =>
+              set${pascalCase(field.name)}(event.target.value)
+            }
             placeholder=${JSON.stringify(tree.inputPlaceholder)}
           />`
-            : `<Input
+          : `<Input
             value={${field.name}}
-            onChange={(event) => set${pascalCase(field.name)}(event.target.value)}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+              set${pascalCase(field.name)}(event.target.value)
+            }
             placeholder=${JSON.stringify(tree.inputPlaceholder)}
           />`;
-          fieldJsx.push(`        <label className="flex flex-col gap-1 text-sm">
+        fieldJsx.push(`        <label className="flex flex-col gap-1 text-sm">
           {${label}}
           ${control}
         </label>`);
-        }
       }
-      formJsx = `        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+    }
+    formJsx = `        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
 ${fieldJsx.join("\n")}
           <Button type="submit" variant="${buttonVariant}">
             ${tree.submitLabel}
           </Button>
         </form>`;
-    }
   }
 
   // ── list / table JSX ──────────────────────────────────────────────────
   let listJsx = "";
   if (hasList && isTable) {
-    listJsx = `        <div className="overflow-hidden rounded-md border">
+    const selectionCell = hasSelection
+      ? `                  <TableCell>
+                    <Checkbox
+                      checked={selected.has(row.id)}
+                      onCheckedChange={(checked: boolean | "indeterminate") =>
+                        setSelected((current) => {
+                          const next = new Set(current);
+                          if (checked === true) {
+                            next.add(row.id);
+                          } else {
+                            next.delete(row.id);
+                          }
+                          return next;
+                        })
+                      }
+                      aria-label="Select ${tree.entityName} row"
+                    />
+                  </TableCell>
+`
+      : "";
+    listJsx = `        <div className="flex flex-col gap-3">
+          ${
+            hasSearch
+              ? `<Input
+            value={query}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
+            placeholder="Search ${tree.entityName}s"
+            className="max-w-xs"
+            aria-label="Search ${tree.entityName}s"
+          />`
+              : ""
+          }
+          <div className="overflow-hidden rounded-md border">
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
                 <TableRow key={headerGroup.id}>
+                  ${hasSelection ? '<TableHead className="w-10" />' : ""}
                   {headerGroup.headers.map((header) => (
-                    <TableHead key={header.id}>
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(header.column.columnDef.header, header.getContext())}
+                    <TableHead
+                      key={header.id}${
+                        hasSorting
+                          ? `
+                      onClick={header.column.getToggleSortingHandler()}
+                      className="cursor-pointer select-none"`
+                          : ""
+                      }
+                    >
+                      {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                     </TableHead>
                   ))}
                   ${hasDelete ? "<TableHead />" : ""}
@@ -505,38 +679,50 @@ ${fieldJsx.join("\n")}
             <TableBody>
               {table.getRowModel().rows.map((row) => (
                 <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
+                  ${selectionCell}{row.getAllCells().map((cell) => (
                     <TableCell key={cell.id}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      <table.FlexRender cell={cell} />
                     </TableCell>
                   ))}
                   ${
                     hasDelete
                       ? `<TableCell>
-                      <Button variant="ghost" size="sm" onClick={() => removeItem(row.original.id)}>
-                        Delete
-                      </Button>
-                      </TableCell>`
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => removeItem(row.original.id)}
+                    >
+                      Delete
+                    </Button>
+                  </TableCell>`
                       : ""
                   }
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          </div>
         </div>`;
   } else if (hasList) {
-    const displayField = primaryText;
+    const displayField = textFields[0]?.name ?? "value";
     const itemChildren: string[] = [];
-    if (hasCheckbox) {
+    if (hasToggle) {
       itemChildren.push(`              <Checkbox
                 checked={item.done}
-                onCheckedChange={(checked) => toggleItem(item.id, checked === true)}
+                onCheckedChange={(checked: boolean | "indeterminate") =>
+                  toggleItem(item.id, checked === true)
+                }
                 aria-label="Toggle ${tree.entityName}"
               />`);
     }
     itemChildren.push(
       miniCards
-        ? `              <span className={cn("flex-1 text-sm", item.done && "line-through text-muted-foreground")}>
+        ? `              <span
+                className={cn(
+                  "flex-1 text-sm",
+                  item.done && "line-through text-muted-foreground",
+                )}
+              >
                 {item.${displayField}}
               </span>`
         : `              <span className="flex-1 text-sm">
@@ -551,7 +737,11 @@ ${fieldJsx.join("\n")}
       }
     }
     if (hasDelete) {
-      itemChildren.push(`              <Button variant="ghost" size="sm" onClick={() => removeItem(item.id)}>
+      itemChildren.push(`              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => removeItem(item.id)}
+              >
                 Delete
               </Button>`);
     }
@@ -607,6 +797,19 @@ ${itemChildren.join("\n")}
         </div>`
       : "";
 
+  const clearCompletedJsx =
+    hasClearCompleted && hasList
+      ? `        <div className="flex justify-end">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setItems((current) => current.filter((item) => !item.done))}
+          >
+            Clear completed
+          </Button>
+        </div>`
+      : "";
+
   // ── layout shell ──────────────────────────────────────────────────────
   const widthClass = MAX_WIDTH_CLASS[tree.layout.maxWidth] ?? "max-w-none";
   const shellOpen =
@@ -628,24 +831,37 @@ ${tree.subtitle === undefined ? "" : `            <p className="text-sm text-mut
           </header>`
     : "";
 
-  const bodyBlocks = [headerJsx, filterTabsJsx, statsJsx, formJsx, listJsx, emptyStateJsx]
+  const bodyBlocks = [
+    headerJsx,
+    filterTabsJsx,
+    statsJsx,
+    clearCompletedJsx,
+    formJsx,
+    listJsx,
+    emptyStateJsx,
+  ]
     .filter((block) => block !== "")
     .join("\n");
 
   const stateBlock = stateLines.join("\n");
+  const blocks = [tanstackFormBlock, tableSetup, plainFormHandler].filter((block) => block !== "");
 
   return `"use client";
 
 ${imports.join("\n")}
 
-${constBlocks.length > 0 ? `${constBlocks.join("\n\n")}\n\n` : ""}type ${Item} = {
+${constBlocks.length > 0 ? `${constBlocks.join("\n\n")}\n\n` : ""}${
+    itemFields === ""
+      ? ""
+      : `type ${Item} = {
 ${itemFields}
 };
 
-export function ${Workspace}() {
+`
+  }export function ${Workspace}() {
 ${stateBlock}
 
-${formStateBlock}${formStateBlock === "" ? "" : "\n\n"}${tableSetup}${tableSetup === "" ? "" : "\n\n"}${submitHandler}${submitHandler === "" ? "" : "\n\n"}  return (
+${blocks.join("\n\n")}  return (
     ${shellOpen}
     ${outerOpen}
 ${bodyBlocks}

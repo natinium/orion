@@ -8,8 +8,15 @@ import type { RegionType } from "./grammar";
  *
  * `buildDecidedUiTree` merges `(FreeformUiSpec, Pass1Answers, Pass2Answers)`
  * into a `DecidedUiTree` with the exact `requiredShadcnComponents` and
- * `requiredNpmDeps` the compiler must satisfy. Everything here is plain
- * data: the emitter never re-derives decisions.
+ * `requiredNpmDeps` the compiler must satisfy.
+ *
+ * `deriveRequiredShadcnComponents` is the SINGLE SOURCE OF TRUTH shared with
+ * the JSX emitter (Task 10D STEP 4): every component the emitter imports is
+ * in this set, and every component in this set is imported by the emitter —
+ * the historical bug (boolean form fields importing `@/components/ui/checkbox`
+ * without `checkbox` in `requiredShadcnComponents`) is structurally
+ * impossible now. Everything here is plain data: the emitter never re-derives
+ * decisions.
  */
 
 /** Root shells the emitter implements (mirrors the Pass 1 grammar). */
@@ -79,7 +86,7 @@ export interface Pass1Answers {
   readonly outerSurface: (typeof OUTER_SURFACES)[number];
   readonly maxWidth: (typeof MAX_WIDTHS)[number];
   readonly hasHeader: boolean;
-  readonly regionCount: number;
+  /** Regions derived deterministically from the independent presence/display answers. */
   readonly activeRegions: readonly RegionType[];
   /** All Pass 1 answers (structural + reflected) by key. */
   readonly answers: Readonly<Record<string, unknown>>;
@@ -90,17 +97,85 @@ export interface Pass2Answers {
   readonly answers: Readonly<Record<string, unknown>>;
 }
 
-/** shadcn components implied by each region type. */
-const REGION_COMPONENTS: Record<(typeof REGION_KINDS)[number], readonly string[]> = {
-  header: [],
-  form: ["input", "textarea", "select"],
-  filter_tabs: ["tabs"],
-  list: ["checkbox", "badge"],
-  table: ["table", "checkbox"],
-  stats_bar: ["card"],
-  footer: [],
-  other: [],
-};
+/** Input shape for the shared shadcn-derivation (tree subset). */
+export interface ShadcnDerivationInput {
+  readonly regions: readonly { readonly type: string }[];
+  readonly outerSurface: string;
+  readonly fields: readonly { readonly kind: string }[];
+  readonly componentOptions: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * SINGLE SOURCE OF TRUTH for the shadcn registry components a decided tree
+ * needs (Task 10D STEP 4). Used by `buildDecidedUiTree` (what gets installed)
+ * AND by the JSX emitter (what gets imported) — the two can never drift.
+ */
+export function deriveRequiredShadcnComponents(input: ShadcnDerivationInput): readonly string[] {
+  const components = new Set<string>();
+  const options = input.componentOptions;
+
+  const regionTypes = new Set(input.regions.map((region) => region.type));
+  const hasForm = regionTypes.has("form");
+  const hasList = regionTypes.has("list") || regionTypes.has("table");
+  const isTable = regionTypes.has("table");
+  const hasStats = regionTypes.has("stats_bar");
+  const hasTabs = regionTypes.has("filter_tabs");
+  const hasEnumField = input.fields.some((field) => field.kind === "enum");
+  const hasBoolField = input.fields.some((field) => field.kind === "boolean");
+  const hasToggle = hasList && !isTable && options["list__has_toggle_checkbox"] === true;
+  const hasDelete = hasList && options["list__has_delete_button"] === true;
+  const hasClearCompleted = hasList && hasToggle && hasStats;
+
+  // Button: submit (form), per-row delete, or clear-completed.
+  if (hasForm || hasDelete || hasClearCompleted) {
+    components.add("button");
+  }
+  // Card surface wrapper + stats cards.
+  if (input.outerSurface === "card" || hasStats) {
+    components.add("card");
+  }
+  if (hasTabs) {
+    components.add("tabs");
+  }
+
+  if (hasForm) {
+    if (hasEnumField && options["form__has_enum_select"] !== false) {
+      components.add("select");
+    }
+    if (options["form__input_kind"] === "textarea") {
+      components.add("textarea");
+    } else {
+      components.add("input");
+    }
+    // Boolean form fields render a Checkbox (react_state + tanstack engines
+    // both emit `<Checkbox checked onCheckedChange>` inside form.Field).
+    if (hasBoolField) {
+      components.add("checkbox");
+    }
+  }
+
+  if (hasList && isTable) {
+    components.add("table");
+    if (options["table__has_selection"] === true) {
+      components.add("checkbox");
+    }
+    // The table search input is a real shadcn Input.
+    if (options["table__has_search"] === true) {
+      components.add("input");
+    }
+  } else if (hasList && hasToggle) {
+    components.add("checkbox");
+  }
+  if (
+    hasList &&
+    hasEnumField &&
+    (options["list__has_enum_badge"] === true || options["list__has_priority_badges"] === true)
+  ) {
+    components.add("badge");
+  }
+
+  return [...components].sort();
+}
 
 /** npm deps implied by the decided engine options. */
 const ENGINE_DEPS: Readonly<Record<string, readonly string[]>> = {
@@ -110,9 +185,9 @@ const ENGINE_DEPS: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * Merges the freeform spec, Pass 1 and Pass 2 answers into a validated
- * `DecidedUiTree`. Throws a typed OrionError (via the Zod gate) when the
- * decision answers cannot form a compilable tree — callers surface it as a
- * hard loop failure, never as a silent default.
+ * `DecidedUiTree`. Throws a typed error (via the Zod gate) when the decision
+ * answers cannot form a compilable tree — callers surface it as a hard loop
+ * failure, never as a silent default.
  */
 export function buildDecidedUiTree(
   spec: FreeformUiSpec,
@@ -121,18 +196,14 @@ export function buildDecidedUiTree(
 ): DecidedUiTree {
   const allAnswers: Record<string, unknown> = { ...pass1.answers, ...pass2.answers };
 
-  const requiredComponents = new Set<string>(["button"]);
+  const requiredComponents = deriveRequiredShadcnComponents({
+    regions: pass1.activeRegions.map((type) => ({ type })),
+    outerSurface: pass1.outerSurface,
+    fields: spec.fields,
+    componentOptions: allAnswers,
+  });
+
   const requiredDeps = new Set<string>(["zod"]);
-  for (const region of pass1.activeRegions) {
-    for (const component of REGION_COMPONENTS[region] ?? []) {
-      requiredComponents.add(component);
-    }
-  }
-  // A card outer surface emits real Card markup — the component must ship
-  // with it (Task 10C live fix: emitted imports must always be installable).
-  if (pass1.outerSurface === "card") {
-    requiredComponents.add("card");
-  }
   if (allAnswers["form__engine"] === "tanstack_form") {
     for (const dep of ENGINE_DEPS.tanstack_form ?? []) {
       requiredDeps.add(dep);
@@ -163,7 +234,7 @@ export function buildDecidedUiTree(
     regions: pass1.activeRegions.map((type, index) => ({ index, type })),
     themeTokens: pickThemeTokens(allAnswers),
     componentOptions: allAnswers,
-    requiredShadcnComponents: [...requiredComponents].sort(),
+    requiredShadcnComponents: requiredComponents,
     requiredNpmDeps: [...requiredDeps].sort(),
   });
 

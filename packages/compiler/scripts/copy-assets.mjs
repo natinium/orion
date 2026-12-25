@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * Copies Orion's runtime asset into `dist/` so the published
+ * Copies Orion's runtime assets into `dist/` so the published
  * `@orionstack/compiler` package (and therefore the packed
  * `@orionstack/cli` tarball) works far outside the monorepo:
  *
- * 1. `templates/base` → `dist/template-base` (clean-room canvas)
+ * 1. `packages/compiler/overlays` → `dist/overlays` (Task 10D STEP 1)
  *
- * `resolveTemplateRoot()` already probes these candidate paths; this script
- * guarantees the bundled copy exists after `pnpm build`. Agent docs
- * (`AGENTS.md`, `CLAUDE.md`) ship inside the template and `.gitkeep` files
- * are dropped from the copy (Task 08 D3.1).
+ * The scaffold BASE itself is NOT bundled any more — it comes from the
+ * official `create-next-app@16.5.3` dependency at `orion init` time.
+ * `resolveOverlayRoot()` probes these candidate paths; this script
+ * guarantees the bundled overlay copy exists after `pnpm build`.
  */
 
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -17,7 +17,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const compilerRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const workspaceRoot = resolve(compilerRoot, "..", "..");
 
 const EXCLUDED_DIRS = new Set([
   ".data",
@@ -28,14 +27,11 @@ const EXCLUDED_DIRS = new Set([
   "coverage",
   "dist",
   "node_modules",
-  "playwright-report",
-  "test-results",
 ]);
 const EXCLUDED_FILES = new Set([".gitkeep"]);
 
 /** Recursively copies `from` → `to` skipping excluded names and symlinks. */
 function copyTree(from, to) {
-  mkdirSync(to, { recursive: true });
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
@@ -49,18 +45,33 @@ function copyTree(from, to) {
   }
 }
 
-/** Copies `templates/base` into `dist/template-base`. */
+/** Copies `overlays/` into `dist/overlays` and verifies required files. */
 function main() {
-  const source = join(workspaceRoot, "templates", "base");
-  const target = join(compilerRoot, "dist", "template-base");
+  const source = join(compilerRoot, "overlays");
+  const target = join(compilerRoot, "dist", "overlays");
   if (!existsSync(source)) {
-    console.error(`copy-assets: template source missing: ${source}`);
+    console.error(`copy-assets: overlay source missing: ${source}`);
     process.exit(1);
   }
   rmSync(target, { recursive: true, force: true });
+  mkdirSync(target, { recursive: true });
   copyTree(source, target);
+  const required = [
+    "components.json",
+    "AGENTS-orion.md",
+    "src/app/globals.css",
+    "src/app/page.tsx",
+    "src/lib/utils.ts",
+    "vitest.config.ts",
+  ];
+  for (const file of required) {
+    if (!existsSync(join(target, file))) {
+      console.error(`copy-assets: overlay copy missing required file: ${file}`);
+      process.exit(1);
+    }
+  }
   const fileCount = countFiles(target);
-  console.log(`copy-assets: templates/base → dist/template-base (${fileCount} files)`);
+  console.log(`copy-assets: overlays → dist/overlays (${fileCount} files)`);
 }
 
 function countFiles(dir) {

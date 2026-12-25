@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { isRunnerUnavailable as isRunnerUnavailableShared, runProjectTool } from "@orionstack/exec";
 import { join } from "node:path";
 import { EXIT_CODES } from "@orionstack/core";
 import { auditDependencies } from "./dep-audit";
@@ -24,39 +24,31 @@ import {
  * Tool executions are injectable so unit tests never spawn processes.
  */
 
-/** Injectable process runner for deterministic tests. */
-export type CheckExec = (command: {
+/** One project toolchain command descriptor (resolved via @orionstack/exec). */
+export interface CheckCommand {
+  readonly pkg: string;
+  readonly bin: string;
   readonly args: readonly string[];
-  readonly cmd: string;
-  readonly cwd: string;
-}) => { readonly status: number; readonly stderr: string; readonly stdout: string };
+}
 
-/** Default runner: spawns through the shell on Windows (pnpm.cmd). */
-const defaultExec: CheckExec = ({ args, cmd, cwd }) => {
-  const result = spawnSync(cmd, args, {
-    cwd,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return {
-    status: result.status ?? (result.error ? 127 : 0),
-    stderr: result.stderr ?? "",
-    stdout: result.stdout ?? "",
-  };
+/** Injectable process runner for deterministic tests. */
+export type CheckExec = (command: CheckCommand & { readonly cwd: string }) => {
+  readonly status: number;
+  readonly stderr: string;
+  readonly stdout: string;
 };
 
-/** Detects "tool runner unreachable" — not a lint/type/test violation. */
+/**
+ * Default runner: resolves the tool's real JS bin from the project's own
+ * `node_modules` via `@orionstack/exec` (`process.execPath`, `shell: false`)
+ * — the Task 10D STEP 2 fix for Windows `.cmd` shim resolution failures and
+ * Node 24 `[DEP0190]` warnings. No `pnpm exec` indirection, no shell.
+ */
+const defaultExec: CheckExec = ({ args, bin, cwd, pkg }) => runProjectTool(cwd, pkg, bin, args);
+
+/** Detects "tool runner unreachable" — shared with the exec package. */
 function isRunnerUnavailable(status: number, output: string): boolean {
-  return (
-    status === 127 ||
-    output.includes("ERR_PNPM_RECURSIVE_EXEC_NO_PACKAGE") ||
-    output.includes("ERR_PNPM_NO_MATCHING_VERSION") ||
-    // pnpm exec: requested binary not installed in this workspace.
-    /Command "\w+" not found/.test(output) ||
-    /command not found/i.test(output)
-  );
+  return isRunnerUnavailableShared(status, output);
 }
 
 export interface OrionCheckOptions {
@@ -74,11 +66,11 @@ export interface OrionCheckOptions {
 function runToolStage(
   id: string,
   label: string,
-  command: { readonly args: readonly string[]; readonly cmd: string },
+  command: CheckCommand,
   projectRoot: string,
   exec: CheckExec,
 ): CheckStageResult {
-  const result = exec({ args: command.args, cmd: command.cmd, cwd: projectRoot });
+  const result = exec({ args: command.args, bin: command.bin, cwd: projectRoot, pkg: command.pkg });
   const combined = `${result.stdout}\n${result.stderr}`;
   const tail = combined.trim().split("\n").slice(-12).join("\n");
   if (result.status === 0) {
@@ -231,7 +223,7 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
       runToolStage(
         "lint",
         "oxlint",
-        { args: ["exec", "oxlint", "."], cmd: "pnpm" },
+        { args: ["."], bin: "oxlint", pkg: "oxlint" },
         projectRoot,
         exec,
       ),
@@ -240,7 +232,7 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
       runToolStage(
         "format",
         "oxfmt --check",
-        { args: ["exec", "oxfmt", "--check", "."], cmd: "pnpm" },
+        { args: ["--check", "."], bin: "oxfmt", pkg: "oxfmt" },
         projectRoot,
         exec,
       ),
@@ -251,7 +243,7 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
       runToolStage(
         "typecheck",
         "tsc --noEmit",
-        { args: ["exec", "tsc", "--noEmit"], cmd: "pnpm" },
+        { args: ["--noEmit"], bin: "tsc", pkg: "typescript" },
         projectRoot,
         exec,
       ),
@@ -264,7 +256,7 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
         "vitest run",
         // --passWithNoTests: projects without a test suite pass the gate
         // instead of failing on an empty include glob.
-        { args: ["exec", "vitest", "run", "--passWithNoTests"], cmd: "pnpm" },
+        { args: ["run", "--passWithNoTests"], bin: "vitest", pkg: "vitest" },
         projectRoot,
         exec,
       ),
@@ -275,7 +267,7 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
       runToolStage(
         "e2e",
         "playwright test",
-        { args: ["exec", "playwright", "test"], cmd: "pnpm" },
+        { args: ["test"], bin: "playwright", pkg: "@playwright/test" },
         projectRoot,
         exec,
       ),

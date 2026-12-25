@@ -33,8 +33,11 @@
   "dependencies": {
     "@orionstack/ai": "workspace:*",
     "@orionstack/core": "workspace:*",
+    "@orionstack/exec": "workspace:*",
+    "create-next-app": "16.5.3",
     "diff": "9.0.0",
     "memfs": "4.80.1",
+    "oxfmt": "0.83.0",
     "postcss": "8.5.35",
     "postcss-selector-parser": "7.2.1",
     "ts-morph": "29.0.1"

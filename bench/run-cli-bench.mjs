@@ -32,7 +32,9 @@ const WARMUPS = 3;
 // candidate regression must exceed BOTH bounds to fail the gate.
 const REGRESSION_THRESHOLD = 0.25;
 /** Bump when the benchmarked command set changes semantically (skips cross-version compares). */
-const COMMANDS_VERSION = "v3";
+// v4: `orion init` now scaffolds via the OFFICIAL create-next-app@16.5.3
+// (Task 10D) — semantically different command set, fresh baseline required.
+const COMMANDS_VERSION = "v4";
 
 const env = { ...process.env, NO_COLOR: "1", CI: undefined };
 delete env.CI;

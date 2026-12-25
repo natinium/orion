@@ -169,6 +169,12 @@ export async function extractFreeformUiSpec(
       state: prompt,
       fields: buildExtractionFields() as never,
       maxRetries: 0,
+      // Task 10D STEP 3 dogfood fix: the SDK's default reasoning "none" is
+      // not directly supported by `gemini-3.5-flash` — the provider silently
+      // mapped it to effort "minimal" while printing a compatibility warning
+      // on every extraction call. Passing "minimal" explicitly produces the
+      // IDENTICAL wire behavior with zero warning.
+      reasoning: "minimal",
     });
   } catch (error) {
     if (error instanceof OrionError) {

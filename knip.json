@@ -20,8 +20,9 @@
     "packages/adapters": {
       "ignoreDependencies": ["tailwindcss", "@tanstack/react-form", "@tanstack/react-table", "next"]
     },
-    "templates/base": {
-      "ignoreDependencies": ["class-variance-authority", "lucide-react", "@tailwindcss/postcss"]
+    "packages/compiler": {
+      "ignoreDependencies": ["create-next-app", "oxfmt"],
+      "ignore": ["overlays/**"]
     }
   },
   "ignore": [
