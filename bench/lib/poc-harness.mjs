@@ -14,12 +14,31 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
+/**
+ * Absolute repo root, derived from this module's own URL so every bench
+ * script works from any cwd (repo checkout, GitHub Actions, packed tarball).
+ * `bench/lib/` → `bench/` → repo root.
+ */
+export const WORKSPACE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Results directory for every benchmark envelope (created on demand). */
+export const RESULTS_DIR = join(WORKSPACE_ROOT, "bench", "results");
+
+/** Built CLI entry used by the benchmarks (built via `pnpm build`). */
 export const CLI_BIN = join(WORKSPACE_ROOT, "packages", "cli", "dist", "bin.mjs");
 
 /** Paid-tier reference price per 1M input tokens (Free Tier bills $0.00). */
@@ -165,6 +184,7 @@ export function runnerMeta(extra = {}) {
 
 /** Writes a results envelope; returns the absolute path. */
 export function writeResults(fileName, data) {
+  mkdirSync(RESULTS_DIR, { recursive: true });
   const path = join(RESULTS_DIR, fileName);
   writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`, "utf8");
   return path;

@@ -124,6 +124,74 @@ describe("orion key set", () => {
   });
 });
 
+describe("orion key shorthand (apiKeyArg)", () => {
+  it('stores `orion key "test-secret-value"` with zero reader ceremony', async () => {
+    const dir = scratch();
+    const { command, io } = commandFor(dir);
+    // NO readKey injection — the argument itself is the key (shorthand UX).
+    const code = await runKey("set", "google", { apiKeyArg: "test-secret-value" }, command, {
+      ...keystoreDeps(dir),
+    });
+    expect(code).toBe(0);
+    const stored = JSON.parse(
+      readFileSync(join(dir, "orion", "credentials.json"), "utf8"),
+    ) as Record<string, string>;
+    expect(stored.google).toBe("test-secret-value");
+    // Security note about shell history on stderr; raw bytes never echoed.
+    expect(io.err()).toContain("shell history");
+    expect(io.err()).not.toContain("test-secret-value");
+    expect(io.out()).not.toContain("test-secret-value");
+  });
+
+  it("marks viaArgument in the JSON envelope and never leaks the bytes", async () => {
+    const dir = scratch();
+    const { command, io } = commandFor(dir);
+    const code = await runKey(
+      "set",
+      "google",
+      { json: true, apiKeyArg: "sk-json-arg-secret-12345" },
+      command,
+      keystoreDeps(dir),
+    );
+    expect(code).toBe(0);
+    const parsed = lastEnvelope<{ ok: boolean; viaArgument: boolean; source: string }>(io);
+    expect(parsed.command).toBe("key.set");
+    expect(parsed.data.viaArgument).toBe(true);
+    expect(parsed.data.ok).toBe(true);
+    expect(JSON.stringify(parsed)).not.toContain("sk-json-arg-secret-12345");
+  });
+
+  it("omits viaArgument=false only when the reader supplied the key (explicit flag)", async () => {
+    const dir = scratch();
+    const { command, io } = commandFor(dir);
+    const code = await runKey("set", "google", { json: true }, command, {
+      ...keystoreDeps(dir),
+      readKey: async () => "reader-key",
+    });
+    expect(code).toBe(0);
+    const parsed = lastEnvelope<{ viaArgument?: boolean }>(io);
+    expect(parsed.data.viaArgument).toBe(false);
+  });
+
+  it("status --json after a shorthand set never leaks the stored secret", async () => {
+    const dir = scratch();
+    const { command, io } = commandFor(dir);
+    await runKey(
+      "set",
+      "google",
+      { apiKeyArg: "sk-very-secret-abc12345" },
+      command,
+      keystoreDeps(dir),
+    );
+    const code = await runKey("status", "google", { json: true }, command, keystoreDeps(dir));
+    expect(code).toBe(0);
+    const everything = `${io.out()}${io.err()}`;
+    expect(everything).not.toContain("sk-very-secret-abc12345");
+    const parsed = lastEnvelope<{ configured: boolean; source: string }>(io);
+    expect(parsed.data).toEqual({ ok: true, provider: "google", configured: true, source: "file" });
+  });
+});
+
 describe("orion key remove", () => {
   it("removes the stored key and reports the empty state", async () => {
     const dir = scratch();

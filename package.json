@@ -16,6 +16,7 @@
     "test": "turbo test",
     "test:coverage": "vitest run --coverage",
     "test:cli-smoke": "node scripts/cli-e2e-smoke.mjs",
+    "install:local": "node scripts/install-local.mjs",
     "test:related": "vitest related --run --passWithNoTests",
     "lint": "oxlint --type-aware .",
     "format": "oxfmt --write .",
