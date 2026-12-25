@@ -21,6 +21,26 @@ export const ORION_PACKAGE_NAME = "@orionstack/cli";
 /** Version of the CLI package (mirrors the workspace release). */
 export const ORION_VERSION = "0.1.0";
 
+/**
+ * The 4-step workflow printed in every `--help` — the exact sequence a
+ * coding harness (Claude Code, Cursor, Antigravity, Codex) invoked in an
+ * empty folder must follow, before `orion init` has created any AGENTS.md.
+ */
+const QUICKSTART_WORKFLOW_HELP = `
+Quickstart — one-time setup, then the 4-step build loop:
+
+  Setup (once per machine):
+    orion key "YOUR_GEMINI_API_KEY"      # BYOK: OS keychain / 0600 file, no env vars
+    orion key test                       # live smoke against the decision engine
+
+  Workflow (in any empty folder):
+    1. orion init my-app --yes --json    # scaffold the clean Next.js canvas
+    2. cd my-app
+    3. orion build "a dark minimal Todo app with priority badges and filter tabs" --json
+       # (or a typed spec: orion build "<prompt>" --spec '{ ... }' --json)
+    4. orion check --json                # gates  ·  orion dev for live watch
+`;
+
 /** Programmatic entry options for {@link runCli}. */
 export interface RunCliOptions {
   /** Invoked binary name (`orion` | `create-orion`); routes bare calls. */
@@ -63,6 +83,7 @@ function buildProgram(options: {
   );
   program.version(ORION_VERSION, "-v, --version", "Print the Orion CLI version");
   program.showHelpAfterError("(run `orion --help` for the full command list)");
+  program.addHelpText("after", QUICKSTART_WORKFLOW_HELP);
   program.configureOutput({
     writeErr: (data: string): void => commandContext.io.stderr(data),
     writeOut: (data: string): void => commandContext.io.stdout(data),
@@ -207,29 +228,93 @@ function buildProgram(options: {
     );
   });
 
-  // ── orion key <set|status|remove|test> [provider] ────────────────────
+  // ── orion key "<KEY>" / <set|status|remove|test> [provider] ───────────
+  // The root command doubles as the ergonomic shorthand: `orion key "<KEY>"`
+  // stores the key under the default provider (`google`) with zero env vars
+  // and zero subcommand ceremony — the exact surface a coding agent or a
+  // fresh user reaches for. Bare `orion key` falls back to a status readout.
   const key = withHelp(
     program
-      .command("key")
+      .command("key [apiKey]")
       .description(
-        "BYOK keystore: store the decision-model API key once per machine (env → OS keychain → 0600 file).",
+        'BYOK keystore: `orion key "<KEY>"` stores the decision-model API key once per machine (env → OS keychain → 0600 file).',
       ),
   );
-  const keySet = withHelp(
-    key
-      .command("set [provider]")
-      .description("Store the key (masked TTY prompt or piped stdin; never echoed).")
-      .option("--json", "Emit the machine envelope on stdout", false),
-  );
-  keySet.action(async (provider: string | undefined, opts: Record<string, unknown>) => {
+  key.action(async (apiKey: string | undefined, opts: Record<string, unknown>) => {
     const mod = await import("./commands/key.js");
+    if (apiKey === undefined) {
+      // Bare `orion key` → status readout (fast, non-destructive).
+      exitCode.current = await mod.runKey(
+        "status",
+        undefined,
+        { json: opts["json"] === true },
+        commandContext,
+      );
+      return;
+    }
+    const keyLiteral = String(apiKey);
+    if (keyLiteral.toLowerCase() === "google") {
+      throw new OrionError(
+        '`orion key google` would store the literal provider name as a key. Use `orion key set google` (masked prompt) or quote the actual key: `orion key "<KEY>"`.',
+        {
+          code: "MISSING_REQUIRED_FLAGS",
+          exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+          fixCommand: 'orion key "<KEY>"',
+        },
+      );
+    }
     exitCode.current = await mod.runKey(
       "set",
-      provider === undefined ? undefined : String(provider),
-      { json: opts["json"] === true },
+      "google",
+      { json: opts["json"] === true, apiKeyArg: keyLiteral },
       commandContext,
     );
   });
+  const keySet = withHelp(
+    key
+      .command("set [provider] [apiKey]")
+      .description(
+        'Store the key: `orion key set google "<KEY>"`, `orion key set` (masked prompt), or piped stdin; never echoed.',
+      )
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  keySet.action(
+    async (
+      provider: string | undefined,
+      apiKey: string | undefined,
+      opts: Record<string, unknown>,
+    ) => {
+      const mod = await import("./commands/key.js");
+      // `orion key set "<KEY>"` — provider omitted and the first token
+      // plausibly IS the key literal (≥20 key-shaped chars, no spaces): store
+      // it under the default provider instead of failing provider validation.
+      // Anything short/provider-shaped (e.g. `openai`) keeps the strict
+      // unknown-provider error.
+      if (
+        apiKey === undefined &&
+        provider !== undefined &&
+        provider.toLowerCase() !== "google" &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{19,}$/.test(provider)
+      ) {
+        exitCode.current = await mod.runKey(
+          "set",
+          "google",
+          { json: opts["json"] === true, apiKeyArg: String(provider) },
+          commandContext,
+        );
+        return;
+      }
+      exitCode.current = await mod.runKey(
+        "set",
+        provider === undefined ? undefined : String(provider),
+        {
+          json: opts["json"] === true,
+          ...(apiKey === undefined ? {} : { apiKeyArg: String(apiKey) }),
+        },
+        commandContext,
+      );
+    },
+  );
   const keyStatus = withHelp(
     key
       .command("status [provider]")
