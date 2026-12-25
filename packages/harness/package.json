@@ -33,6 +33,7 @@
   "dependencies": {
     "@orionstack/adapters": "workspace:*",
     "@orionstack/core": "workspace:*",
+    "@orionstack/exec": "workspace:*",
     "@orionstack/security": "workspace:*"
   },
   "devDependencies": {

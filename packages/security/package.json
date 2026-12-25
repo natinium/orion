@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@orionstack/core": "workspace:*",
+    "@orionstack/exec": "workspace:*",
     "@orionstack/testing": "workspace:*",
     "ts-morph": "29.0.1"
   },

@@ -22,23 +22,26 @@ export const ORION_PACKAGE_NAME = "@orionstack/cli";
 export const ORION_VERSION = "0.1.0";
 
 /**
- * The 4-step workflow printed in every `--help` — the exact sequence a
- * coding harness (Claude Code, Cursor, Antigravity, Codex) invoked in an
- * empty folder must follow, before `orion init` has created any AGENTS.md.
+ * The 3-command fast path printed in every `--help` — the exact sequence a
+ * coding harness (Claude Code, Cursor, Antigravity, OpenCode, Codex)
+ * invoked in an empty folder must follow, in seconds instead of 15
+ * exploratory turns (Task 10D STEP 5 dogfood fix).
  */
 const QUICKSTART_WORKFLOW_HELP = `
-Quickstart — one-time setup, then the 4-step build loop:
+Quickstart — one-time setup, then the 3-command fast path:
 
   Setup (once per machine):
     orion key "YOUR_GEMINI_API_KEY"      # BYOK: OS keychain / 0600 file, no env vars
     orion key test                       # live smoke against the decision engine
 
-  Workflow (in any empty folder):
-    1. orion init my-app --yes --json    # scaffold the clean Next.js canvas
-    2. cd my-app
-    3. orion build "a dark minimal Todo app with priority badges and filter tabs" --json
-       # (or a typed spec: orion build "<prompt>" --spec '{ ... }' --json)
-    4. orion check --json                # gates  ·  orion dev for live watch
+  Fast path (in any empty folder — run these three commands in order):
+    1. orion init . --yes --json         # official create-next-app scaffold (+ orion init <name>)
+    2. orion build "<prompt>" --json     # ONE command: Decisions + shadcn + JSX + verification
+    3. orion check --json                # security + quality gates · orion dev for live watch
+
+  Optional deep option inspection (never required):
+    orion cli search "<query>"           # ranked offline option registry search
+    orion schema <key>                   # one option's Google/AI-SDK question schema
 `;
 
 /** Programmatic entry options for {@link runCli}. */

@@ -42,6 +42,9 @@ interface PackageJsonLike {
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly devDependencies?: Readonly<Record<string, string>>;
   readonly repository?: string | { readonly url?: string };
+  /** Private apps never publish npm provenance — the repository-field warn
+   * does not apply (Task 10D STEP 1.6 dogfood fix). */
+  readonly private?: boolean;
 }
 
 const SQUAT_SET = new Set<string>(SQUAT_BLOCKLIST);
@@ -123,7 +126,7 @@ export function auditDependencies(packageJson: PackageJsonLike): SecurityFinding
 
   const repository = packageJson.repository;
   const repoUrl = typeof repository === "string" ? repository : repository?.url;
-  if (repoUrl === undefined || repoUrl === "") {
+  if ((repoUrl === undefined || repoUrl === "") && packageJson.private !== true) {
     findings.push({
       file: "package.json",
       fixHint: 'Add a "repository" field so provenance checks can resolve the source.',

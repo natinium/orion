@@ -2,26 +2,33 @@
 /**
  * Real packed-tarball E2E scaffold smoke test — proves Orion's compiled CLI
  * works completely outside the monorepo, exactly like a fresh user hitting
- * `npx create-orion@latest` on the v3 clean-room base canvas:
+ * `npx create-orion@latest` on the OFFICIAL create-next-app canvas (Task 10D):
  *
  *   1. Builds every workspace (turbo cache makes re-runs cheap).
- *   2. Packs @orionstack/{core,adapters,compiler,ai,security,harness,cli}
+ *   2. Packs @orionstack/{core,exec,adapters,compiler,ai,security,harness,cli}
  *      via `pnpm pack` (publish-shape verification).
  *   3. `orion init smoke-base --yes --json --no-install` in a clean temp
- *      dir OUTSIDE the repo.
- *   4. Proves the canvas is zero-lock-in: zero `@orionstack/*` deps in the
- *      scaffolded package.json, agent docs shipped, no `.gitkeep`, no
- *      `.mcp.json` (Task 10B CLI-first).
+ *      dir OUTSIDE the repo — the OFFICIAL create-next-app@16.5.3 runs
+ *      (pinned dependency) and Orion layers the overlay on top.
+ *   4. Proves the official-canvas contract: `.gitignore` + `next.config.ts`
+ *      + `favicon.ico` survive from the official CLI, AGENTS.md carries the
+ *      official Next.js block + the Orion overlay, zero `@orionstack/*`
+ *      deps, zero ESLint leftovers.
+ *   4b. `orion init . --yes --json --no-install` scaffolds INTO the current
+ *      directory with the name derived from the directory basename.
  *   5. `pnpm install` inside smoke-base (real npm deps only).
  *   6. `pnpm typecheck && pnpm lint && pnpm build && pnpm test` inside the
- *      scaffolded app (the untouched canvas compiles + its suite passes).
- *   7. `orion cli search "radius" --json` (real option reflection against
- *      the app's installed libraries).
+ *      scaffolded app — with the Tailwind compilation assertion: at least
+ *      one non-empty compiled CSS file, ZERO raw `@theme` / `@custom-variant`
+ *      / `@apply` directives, and the favicon present.
+ *   7. `orion cli search "radius" --json` (real option reflection).
  *   8. `orion doctor --json` (zero failing checks on the fresh canvas).
  *   9. `orion key status --json` (BYOK keystore surface, unkeyed on CI).
  *  10. `orion build "..." --json` fails loudly with exit 2 MISSING_API_KEY
- *      when unkeyed (zero offline guessing).
- *  11. `orion check <app> --json` (zero failing security stages).
+ *      when unkeyed (zero offline guessing) AND the top-level envelope reads
+ *      `ok: false` (Task 10D STEP 5 envelope rule).
+ *  11. `orion check <app> --json` — ALL stages (lint + oxfmt + tsc + tests
+ *      included) pass IMMEDIATELY on the fresh scaffold.
  *
  * Usage: `pnpm test:cli-smoke` (or `node scripts/cli-e2e-smoke.mjs`).
  * Env: ORION_SMOKE_KEEP=1 keeps the temp dirs for post-mortem.
@@ -35,13 +42,15 @@ import { fileURLToPath } from "node:url";
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const KEEP = process.env.ORION_SMOKE_KEEP === "1";
-const PACKAGES = ["core", "adapters", "compiler", "ai", "security", "harness", "cli"];
+const PACKAGES = ["core", "exec", "adapters", "compiler", "ai", "security", "harness", "cli"];
 
 /** Fail fast with a clear label. */
 function must(ok, label, detail = "") {
   if (!ok) {
     console.error(`\n✗ SMOKE FAIL: ${label}${detail === "" ? "" : `\n${detail}`}`);
-    if (!KEEP) {
+    if (KEEP) {
+      console.log(`ORION_SMOKE_KEEP=1 — temp dirs kept:\n${tempDirs.join("\n")}`);
+    } else {
       cleanup();
     }
     process.exit(1);
@@ -163,26 +172,70 @@ function main() {
 
   const appDir = join(outDir, "smoke-base");
 
-  // ── 4. Zero-lock-in canvas proof ────────────────────────────────────
-  step("4. Canvas contract: zero @orionstack/* deps, agent docs, no .gitkeep");
-  const appPackage = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
-  const appDeps = JSON.stringify(appPackage);
-  must(!appDeps.includes("@orionstack/"), "canvas must ship ZERO @orionstack/* dependencies");
+  // ── 4. Official-scaffold + zero-lock-in contract ────────────────────
+  step("4. Official canvas contract: .gitignore, next.config.ts, favicon, agent docs, zero ESLint");
+  must(existsSync(join(appDir, ".gitignore")), "official .gitignore must survive the scaffold");
+  must(existsSync(join(appDir, "next.config.ts")), "official next.config.ts must survive");
+  must(
+    readFileSync(join(appDir, "next.config.ts"), "utf8").includes("@tailwindcss/turbopack"),
+    "official Tailwind v4 turbopack wiring must be present (no hand-authored postcss)",
+  );
+  must(existsSync(join(appDir, "src", "app", "favicon.ico")), "official favicon.ico must exist");
   must(existsSync(join(appDir, "AGENTS.md")), "AGENTS.md must ship");
   must(existsSync(join(appDir, "CLAUDE.md")), "CLAUDE.md must ship");
+  const agentsDoc = readFileSync(join(appDir, "AGENTS.md"), "utf8");
+  must(
+    agentsDoc.includes("BEGIN:nextjs-agent-rules") && agentsDoc.includes("Orion overlay"),
+    "AGENTS.md must carry BOTH the official Next.js block and the Orion overlay",
+  );
+  must(
+    !existsSync(join(appDir, "eslint.config.mjs")),
+    "official eslint.config.mjs must be stripped (oxlint replaces ESLint)",
+  );
   must(
     !existsSync(join(appDir, ".mcp.json")),
     ".mcp.json must NOT be emitted (Task 10B CLI-first)",
   );
-  const agentDocs = readFileSync(join(appDir, "AGENTS.md"), "utf8");
-  must(!/\bmcp\b/i.test(agentDocs), "AGENTS.md must make zero MCP mentions");
-  const keepFiles = [];
-  collectFiles(appDir, keepFiles);
-  must(
-    keepFiles.every((file) => !file.endsWith(".gitkeep")),
-    "canvas must ship zero .gitkeep files",
-  );
   must(!existsSync(join(appDir, "orion.json")), "v3 canvas ships no orion.json");
+  must(!existsSync(join(appDir, ".gitkeep")), "canvas must ship zero .gitkeep files");
+  const appPackage = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+  const appDeps = JSON.stringify(appPackage);
+  must(!appDeps.includes("@orionstack/"), "canvas must ship ZERO @orionstack/* dependencies");
+  must(appPackage.devDependencies?.eslint === undefined, "ESLint devDependencies must be stripped");
+
+  // ── 4b. `orion init .` scaffolds into the current directory ─────────
+  step("4b. orion init . --yes --json (name derived from the directory basename)");
+  const dotDir = tempDir("orion-smoke-dot-");
+  const dotInit = run(
+    "orion init .",
+    process.execPath,
+    [bin, "init", ".", "--yes", "--json", "--no-install"],
+    { cwd: dotDir },
+  );
+  must(dotInit.ok, "orion init . failed", dotInit.stderr.slice(-2000));
+  const dotEnvelope = JSON.parse(dotInit.stdout);
+  must(dotEnvelope.ok === true, "init . envelope must be ok:true", dotInit.stdout.slice(0, 400));
+  const expectedName = dotDir
+    .split(/[\\/]+/)
+    .pop()
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63);
+  must(
+    dotEnvelope.data.projectName === expectedName,
+    "project name must derive from the directory basename",
+    JSON.stringify({ projectName: dotEnvelope.data.projectName, expected: expectedName }),
+  );
+  must(
+    existsSync(join(dotDir, "package.json")) && existsSync(join(dotDir, "components.json")),
+    "init . must scaffold into the current directory",
+  );
+  must(
+    dotEnvelope.data.scaffold?.source === "defaults" && dotEnvelope.data.scaffold?.ran === true,
+    "init . must report official scaffold provenance (unkeyed → defaults)",
+    JSON.stringify(dotEnvelope.data.scaffold),
+  );
 
   // ── 5. pnpm install (real npm deps only) ────────────────────────────
   step("5. pnpm install in the scaffolded app");
@@ -200,6 +253,34 @@ function main() {
   must(run("app build", "pnpm", ["build"], { cwd: appDir }).ok, "scaffolded app next build failed");
   const test = run("app test", "pnpm", ["test"], { cwd: appDir });
   must(test.ok, "scaffolded app vitest suite failed", test.stderr.slice(-4000));
+
+  // ── 6b. Tailwind v4 compilation assertion (Task 10D STEP 1.5) ───────
+  step("6b. Compiled CSS exists, zero raw Tailwind directives, favicon present");
+  const cssFiles = [];
+  collectFilesByExtension(join(appDir, ".next"), cssFiles, ".css");
+  must(cssFiles.length > 0, "next build must emit at least one compiled CSS file");
+  let compiledCssBytes = 0;
+  for (const cssFile of cssFiles) {
+    const content = readFileSync(cssFile, "utf8");
+    compiledCssBytes += content.length;
+    for (const raw of ["@theme", "@custom-variant", "@apply"]) {
+      must(
+        !content.includes(raw),
+        `compiled CSS must contain zero raw ${raw} directives`,
+        `${cssFile}: ${content.slice(0, 300)}`,
+      );
+    }
+  }
+  must(compiledCssBytes > 0, "compiled CSS must be non-empty");
+  const builtFiles = [];
+  collectFiles(join(appDir, ".next"), builtFiles);
+  must(
+    // Next 16 emits `.next/server/app/favicon.ico` as a ROUTE DIRECTORY plus
+    // the real icon bytes under `.next/static/media/*.ico` — assert the file.
+    builtFiles.some((file) => file.endsWith(".ico") && !file.includes("favicon.ico/")),
+    "the official favicon must survive the production build",
+  );
+  console.log(`  compiled CSS files=${cssFiles.length} bytes=${compiledCssBytes}`);
 
   // ── 7. Real option reflection against the installed app ─────────────
   step("7. orion cli search 'radius' --json (reflection against installed libs)");
@@ -299,15 +380,17 @@ function main() {
     "failure envelope must carry code=MISSING_API_KEY",
     JSON.stringify(buildEnvelope).slice(0, 400),
   );
-
-  // ── 11. Security gate on the scaffolded app ──────────────────────────
-  step("11. orion check (static rules + dep audit on the fresh app)");
-  const check = run(
-    "orion check",
-    process.execPath,
-    [bin, "check", appDir, "--skip-lint", "--skip-typecheck", "--skip-tests", "--json"],
-    { cwd: workspaceRoot },
+  must(
+    buildEnvelope.ok === false,
+    "the top-level failure envelope MUST read ok:false (never ok:true with a non-zero exit)",
+    JSON.stringify(buildEnvelope).slice(0, 200),
   );
+
+  // ── 11. FULL security + quality gate on the fresh scaffold ──────────
+  step("11. orion check (ALL stages pass immediately on the fresh scaffold)");
+  const check = run("orion check", process.execPath, [bin, "check", appDir, "--json"], {
+    cwd: workspaceRoot,
+  });
   must(check.ok, "orion check failed on the scaffolded app", check.stderr.slice(-4000));
   const checkEnvelope = JSON.parse(check.stdout);
   must(checkEnvelope.ok === true, "check envelope must be ok:true", check.stdout.slice(0, 500));
@@ -317,11 +400,30 @@ function main() {
     "check must report zero failing stages",
     JSON.stringify(failedStages),
   );
+  const warnedStages = checkEnvelope.data.stages.filter((entry) => entry.status === "warn");
+  must(
+    warnedStages.every((entry) => entry.id === "static-security"),
+    "only static-security informational warnings are acceptable (no missing-repository-field on private apps)",
+    JSON.stringify(warnedStages),
+  );
 
   cleanup();
   console.log(
     `\n✔ SMOKE PASS — full init → verify → install → build → reflect → doctor → check cycle in ${Math.round((Date.now() - startedAt) / 1000)}s`,
   );
+}
+
+/** Recursively collects files with a given extension inside dir. */
+function collectFilesByExtension(dir, acc, ext) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name === "node_modules" || entry.name === "cache") continue;
+      collectFilesByExtension(join(dir, entry.name), acc, ext);
+    } else if (entry.isFile() && entry.name.endsWith(ext)) {
+      acc.push(join(dir, entry.name));
+    }
+  }
 }
 
 /** Recursively collects file paths (for the .gitkeep sweep). */

@@ -28,16 +28,17 @@ const SPEC = FreeformUiSpecSchema.parse({
   ],
 });
 
-/** Pass 1 answers: centered card, header, 2 regions (form + list). */
+/** Pass 1 answers: centered card, header, input form + checklist display. */
 const PASS1_TURN: MockDecisionTurn = {
   layout__root_shell: { type: "choice", choice: "centered_card" },
   layout__outer_surface: { type: "choice", choice: "card" },
   layout__max_width: { type: "choice", choice: "lg" },
   layout__has_header: { type: "boolean", probability: 0.95 },
-  layout__region_count: { type: "score", score: 1 },
-  layout__region_0: { type: "choice", choice: "form" },
-  layout__region_1: { type: "choice", choice: "list" },
-  layout__region_2: { type: "choice", choice: "other" },
+  layout__has_input_form: { type: "boolean", probability: 0.9 },
+  layout__has_filter_tabs: { type: "boolean", probability: 0.1 },
+  layout__has_stats_bar: { type: "boolean", probability: 0.1 },
+  layout__primary_display: { type: "choice", choice: "checklist" },
+  list__has_priority_badges: { type: "boolean", probability: 0.9 },
 };
 
 /** Pass 2 answers: react_state form + divider list with all row controls. */
@@ -214,12 +215,22 @@ describe("runDecisionBuildLoop", () => {
   });
 
   it("caps iterations at the hard MAX_LOOP_STEPS ceiling", async () => {
-    // One full (pass1, pass2, completion) turn set per capped iteration.
-    const turns = Array.from({ length: MAX_LOOP_STEPS }, () => [
-      PASS1_TURN,
-      PASS2_TURN,
-      GOAL_UNMET_TURN,
-    ]).flat();
+    // Varying trees per iteration (alternating width) keep the stale
+    // circuit breaker from firing, so the cap itself is what stops the loop.
+    const turns: MockDecisionTurn[] = [];
+    for (let index = 0; index < MAX_LOOP_STEPS; index += 1) {
+      turns.push(
+        {
+          ...PASS1_TURN,
+          layout__max_width: {
+            type: "choice",
+            choice: index % 2 === 0 ? "lg" : "xl",
+          },
+        },
+        PASS2_TURN,
+        GOAL_UNMET_TURN,
+      );
+    }
     const model = createMockDecisionModel(turns);
     const result = await runDecisionBuildLoop({
       prompt: "a compact todo tracker",
@@ -234,6 +245,76 @@ describe("runDecisionBuildLoop", () => {
     expect(result.steps.length).toBe(MAX_LOOP_STEPS);
     expect(result.reason).toContain("bounded loop exhausted");
     expect(DEFAULT_MAX_STEPS).toBe(8);
+  });
+
+  it("stale-iteration circuit breaker stops identical failing repeats", async () => {
+    // Task 10D STEP 3 regression: the dogfood loop burned 8 identical
+    // failing steps (goal=0.0098). Now the second identical iteration stops
+    // immediately instead of re-asking the same questions.
+    const model = createMockDecisionModel([
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_UNMET_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_UNMET_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_UNMET_TURN,
+    ]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 8,
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(false);
+    expect(result.steps.length).toBe(2);
+    expect(result.reason).toContain("stale iteration circuit breaker");
+    // Two iterations = 6 decide calls; the third turn set is NEVER consumed.
+    expect(model.calls.length).toBe(6);
+  });
+
+  it("feeds compact structured diagnostics into subsequent decide state", async () => {
+    const model = createMockDecisionModel([
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_UNMET_TURN,
+      {
+        ...PASS1_TURN,
+        layout__max_width: { type: "choice", choice: "xl" },
+      },
+      PASS2_TURN,
+      GOAL_MET_TURN,
+    ]);
+    const gates = okGates();
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 2,
+      callbacks: {
+        ...gates,
+        verifyTypecheck: async () => ({
+          ok: false,
+          output: "src/app/page.tsx:12:5 - error TS2322: Type 'x' is not assignable.",
+        }),
+      },
+    });
+    expect(result.steps.length).toBe(2);
+    // The second iteration's pass1 state must carry the structured
+    // diagnostics of the failed first iteration. The AI SDK serializes the
+    // shared state into state parts before doDecide, so assert on the
+    // serialized payload.
+    const serializedState = JSON.stringify(model.calls[3]?.state ?? {});
+    expect(serializedState).toContain('"tscOk":false');
+    expect(serializedState).toContain('["form","list"]');
+    expect(serializedState).toContain("TS2322");
   });
 
   it("streams per-step telemetry through onStep", async () => {

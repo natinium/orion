@@ -48,7 +48,9 @@ export function createProcessIo(): CliIo {
 interface JsonOkEnvelope {
   readonly command: string;
   readonly data: Record<string, unknown>;
-  readonly ok: true;
+  /** False when the command itself failed (e.g. `build` not done) — NEVER
+   * `true` alongside a non-zero exit code (Task 10D STEP 5 envelope rule). */
+  readonly ok: boolean;
 }
 
 /** Every envelope `--json` mode can emit on `stdout`. */
@@ -60,19 +62,22 @@ function renderEnvelope(envelope: JsonEnvelope): string {
 }
 
 /**
- * Writes the `--json` success envelope. `null`/`undefined` payloads write
- * nothing at all — an empty stdout is the only unambiguous "no data" signal
- * for `jq -e` pipelines.
+ * Writes the `--json` envelope. `null`/`undefined` payloads write nothing at
+ * all — an empty stdout is the only unambiguous "no data" signal for
+ * `jq -e` pipelines. `ok` defaults to `true`; callers whose command can
+ * FAIL while still producing data (`orion build` not done) MUST pass
+ * `ok: false` so the top-level envelope never reads `ok: true` with exit 1.
  */
 export function writeJsonData(
   io: CliIo,
   command: string,
   data: Record<string, unknown> | null | undefined,
+  options: { readonly ok?: boolean } = {},
 ): void {
   if (data === null || data === undefined) {
     return;
   }
-  const envelope: JsonOkEnvelope = { command, data, ok: true };
+  const envelope: JsonOkEnvelope = { command, data, ok: options.ok ?? true };
   io.stdout(renderEnvelope(envelope));
 }
 

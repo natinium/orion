@@ -44,6 +44,8 @@ export interface RecordedDecisionCall {
   readonly provider: string;
   readonly questionIds: readonly string[];
   readonly questionTypes: Readonly<Record<string, string>>;
+  /** The shared state the caller passed (loop diagnostics, prompt, …). */
+  readonly state: unknown;
 }
 
 export interface MockDecisionModel extends Experimental_DecisionModelV4 {
@@ -99,6 +101,7 @@ export function createMockDecisionModel(
         provider: model.provider,
         questionIds: Object.keys(callOptions.questions),
         questionTypes,
+        state: callOptions.state,
       });
       return {
         answers,

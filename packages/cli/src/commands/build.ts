@@ -10,12 +10,11 @@ import {
   type DecisionLoopResult,
   type DecisionLoopStepTelemetry,
 } from "@orionstack/ai";
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { runProjectTool } from "@orionstack/exec";
 import { isJsonRequested } from "../command-context";
 import type { CommandContext } from "../command-context";
 import { writeJsonData } from "../io";
-
 /**
  * `orion build "<prompt>"` — the bounded Decision Loop build surface
  * (Task 10B STEP 5).
@@ -74,20 +73,23 @@ function loadSpec(raw: string): unknown {
   return JSON.parse(readFileSync(trimmed, "utf8")) as unknown;
 }
 
-/** Runs one project toolchain gate through the canvas scripts. */
+/**
+ * Runs one project toolchain gate DIRECTLY through the project's own bins
+ * (Task 10D STEP 2 — no `pnpm exec`, no `.cmd` shim lookups, no DEP0190):
+ * lint = `oxlint --type-aware .`, typecheck = `tsc --noEmit`.
+ */
 function defaultGate(cwd: string, gate: "lint" | "typecheck"): { ok: boolean; output: string } {
-  const script = gate === "lint" ? "lint" : "typecheck";
-  const result = spawnSync("pnpm", [script], {
-    cwd,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 240_000,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const result =
+    gate === "lint"
+      ? runProjectTool(cwd, "oxlint", "oxlint", ["--type-aware", "."], {
+          timeoutMs: 240_000,
+        })
+      : runProjectTool(cwd, "typescript", "tsc", ["--noEmit"], {
+          timeoutMs: 240_000,
+        });
   return {
     ok: result.status === 0,
-    output: `${result.stdout ?? ""}\n${result.stderr ?? ""}`.slice(-4000),
+    output: `${result.stdout}\n${result.stderr}`.slice(-4000),
   };
 }
 
@@ -241,23 +243,31 @@ export async function runBuild(
             answers: result.tree.componentOptions,
           }
         : undefined;
-      writeJsonData(io, "build", {
-        done: result.done,
-        files: result.files,
-        ok: result.done,
-        reason: result.reason,
-        steps: result.steps,
-        goalThreshold: GOAL_COMPLETE_THRESHOLD,
-        ...(result.extractTelemetry === undefined
-          ? {}
-          : { extractTelemetry: result.extractTelemetry }),
-        ...(decisions === undefined ? {} : { decisions }),
-        pinnedVersions: Object.fromEntries(
-          Object.entries(PINNED_VERSIONS).filter(([name]) =>
-            ["zod", "@tanstack/react-form", "@tanstack/react-table"].includes(name),
+      writeJsonData(
+        io,
+        "build",
+        {
+          done: result.done,
+          files: result.files,
+          ok: result.done,
+          reason: result.reason,
+          steps: result.steps,
+          goalThreshold: GOAL_COMPLETE_THRESHOLD,
+          ...(result.extractTelemetry === undefined
+            ? {}
+            : { extractTelemetry: result.extractTelemetry }),
+          ...(decisions === undefined ? {} : { decisions }),
+          pinnedVersions: Object.fromEntries(
+            Object.entries(PINNED_VERSIONS).filter(([name]) =>
+              ["zod", "@tanstack/react-form", "@tanstack/react-table"].includes(name),
+            ),
           ),
-        ),
-      });
+        },
+        // The top-level envelope MUST read ok:false when the loop finished
+        // without full verification — `ok:true` alongside exit 1 broke every
+        // harness that piped stdout through `jq -e` (Task 10D STEP 5).
+        { ok: result.done },
+      );
     } else {
       io.stderr(
         result.done

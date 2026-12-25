@@ -72,17 +72,41 @@ export {
   type CompileDecidedTreeResult,
 } from "./build-compiler";
 
-// Asset resolution & formatting
+// Asset resolution & formatting (Task 10D: overlay resolver, no vendored template)
 export {
-  TEMPLATE_COPY_EXCLUDES,
-  resolveTemplateRoot,
+  BINARY_SCAFFOLD_EXTENSIONS,
+  OVERLAY_FILES,
+  isBinaryScaffoldAsset,
+  resolveOverlayRoot,
   resolveWorkspaceRoot,
 } from "./templates-loader";
-export { formatPathsWithOxfmt } from "./format";
+export { formatPathsWithOxfmt, type OxfmtFormatResult } from "./format";
+
+// Task 10D — official create-next-app scaffold driver + pinned manifest
+export {
+  CREATE_NEXT_APP_PACKAGE,
+  OFFICIAL_CREATE_NEXT_APP_VERSION,
+  REQUIRED_CNA_FLAGS,
+  officialCnaFlags,
+  resolveCreateNextAppBin,
+  runOfficialCreateNextApp,
+  type CreateNextAppRunOptions,
+  type CreateNextAppRunResult,
+  type CreateNextAppRunner,
+} from "./scaffold/create-next-app";
+export {
+  BASE_DEPENDENCIES,
+  BASE_DEV_DEPENDENCIES,
+  BASE_ENGINES,
+  BASE_SCRIPTS,
+  ORION_TS_COMPILER_OPTIONS,
+  PIPELINE_VERSION_OVERRIDES,
+  REMOVED_OFFICIAL_DEVDEPS,
+} from "./scaffold/manifest";
 
 // Compilers
 export { compileInit } from "./compilers/init-compiler";
-export type { InitOptions, InitResult } from "./compilers/init-compiler";
+export type { InitOptions, InitResult, ScaffoldOutcome } from "./compilers/init-compiler";
 
 // Package identity
 export { ORION_PACKAGE_NAME, ORION_VERSION } from "./identity";

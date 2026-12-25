@@ -7,13 +7,20 @@ import {
 } from "@orionstack/adapters";
 
 /**
- * 2-Pass Batched Structural JSX Grammar (Task 10B STEP 3).
+ * 2-Pass Batched Structural JSX Grammar (Task 10B STEP 3, revised 10D).
  *
- * Pass 1 decides macro layout & theme (root shell, outer surface, max width,
- * header, region count/types) alongside the narrowed `theme_layout` /
- * `page_structure` reflected options. Pass 2 runs ONLY the regions that
- * Pass 1 activated, mixing structural component questions with the real
- * reflected library options (shadcn variants, TanStack form/table).
+ * Pass 1 decides macro layout & theme (root shell, outer surface, max width)
+ * plus INDEPENDENT presence/display questions: one `layout__has_*` boolean
+ * per feature and ONE `layout__primary_display` choice. Positional
+ * `region_0..region_2` slots are gone — under Google's Decisions API the
+ * parallel questions cannot see each other, so the model used to answer
+ * `["form", "form"]` (dropping `list` and `filter_tabs`). Independent
+ * presence questions make that collision mathematically impossible; the
+ * `regions[]` list is derived deterministically from the answers.
+ *
+ * Pass 2 runs ONLY the regions Pass 1 activated, mixing structural component
+ * questions with the real reflected library options (shadcn variants,
+ * TanStack form/table).
  *
  * Every structural question is validated against the Google contract
  * (`validateGoogleQuestion`) before it can reach `gemini-decision-2`, and
@@ -35,7 +42,7 @@ export type GrammarQuestion = {
   readonly criteria?: Record<string, string> | readonly string[];
 };
 
-/** Ordered region types the macro grammar can select. */
+/** Ordered region types the derived layout can activate. */
 export const REGION_TYPES = [
   "header",
   "form",
@@ -48,6 +55,15 @@ export const REGION_TYPES = [
 ] as const;
 
 export type RegionType = (typeof REGION_TYPES)[number];
+
+/**
+ * Primary display shapes Pass 1 can select (independent choice — never a
+ * positional slot). `cards` maps to a list region rendered as mini cards;
+ * `none` produces no item region at all.
+ */
+export const PRIMARY_DISPLAYS = ["checklist", "data_table", "cards", "none"] as const;
+
+export type PrimaryDisplay = (typeof PRIMARY_DISPLAYS)[number];
 
 /** Root shell shapes the emitter implements. */
 export const ROOT_SHELLS = [
@@ -87,12 +103,6 @@ function assertValid(question: GrammarQuestion, defaultValue: unknown): GrammarQ
 
 /** The structural Pass 1 questions (always present, always validated). */
 export function buildStructuralPass1Questions(): readonly GrammarQuestion[] {
-  const regionCriteria = Object.fromEntries(
-    REGION_TYPES.map((region) => [
-      region,
-      `The region renders as a ${region === "other" ? "free-form custom block" : region.replace(/_/g, " ")} area.`,
-    ]),
-  );
   return [
     assertValid(
       {
@@ -154,23 +164,67 @@ export function buildStructuralPass1Questions(): readonly GrammarQuestion[] {
     ),
     assertValid(
       {
-        key: "layout__region_count",
-        type: "score",
-        instructions: "Score how many content regions the page needs (index into the level list).",
-        criteria: ["1 primary region", "2 stacked regions", "3 regions", "4 regions"],
-      },
-      2,
-    ),
-    ...[0, 1, 2].map((index) =>
-      assertValid(
-        {
-          key: `layout__region_${index}`,
-          type: "choice",
-          instructions: `Choose the type of content region slot ${index} (ignored when the region count is lower).`,
-          criteria: regionCriteria,
+        key: "layout__has_input_form",
+        type: "boolean",
+        instructions: "Does the user request adding or creating new items via an input form?",
+        criteria: {
+          true: "Include an input form region (text/enum/boolean fields from the spec).",
+          false: "No input form — the page is read-only or filter-driven.",
         },
-        "other",
-      ),
+      },
+      true,
+    ),
+    assertValid(
+      {
+        key: "layout__has_filter_tabs",
+        type: "boolean",
+        instructions:
+          "Does the user request filter tabs or filtering by status (e.g. All, Active, Done)?",
+        criteria: {
+          true: "Include filter tabs above the item region.",
+          false: "No filter tabs.",
+        },
+      },
+      false,
+    ),
+    assertValid(
+      {
+        key: "layout__has_stats_bar",
+        type: "boolean",
+        instructions: "Does the user request summary counts, remaining tasks, or a stats bar?",
+        criteria: {
+          true: "Include a stats bar with Total/Active/Completed counts.",
+          false: "No stats bar.",
+        },
+      },
+      false,
+    ),
+    assertValid(
+      {
+        key: "layout__primary_display",
+        type: "choice",
+        instructions: "Which primary component best displays the user's items?",
+        criteria: {
+          checklist: "A checklist list with toggle rows.",
+          data_table: "A data table (TanStack table with sortable columns).",
+          cards: "Compact cards in a responsive grid.",
+          none: "No item display region at all.",
+          other: "A different primary display",
+        },
+      },
+      "checklist",
+    ),
+    assertValid(
+      {
+        key: "list__has_priority_badges",
+        type: "boolean",
+        instructions: "Does the request mention priority, status, or category badges on items?",
+        criteria: {
+          true: "Render enum values as colored Badge chips on each item row.",
+          false: "Render enum values as plain text.",
+        },
+      },
+      false,
     ),
   ];
 }
@@ -186,8 +240,9 @@ export interface Pass1Plan {
 }
 
 /**
- * Builds the Pass 1 question map: 9 structural macro questions + narrowed
- * reflected `theme_layout` / `page_structure` options, capped at 25 total.
+ * Builds the Pass 1 question map: 9 structural macro/presence questions +
+ * narrowed reflected `theme_layout` / `page_structure` options, capped at 25
+ * total.
  */
 export function buildPass1Questions(options: readonly UnifiedOption[], prompt: string): Pass1Plan {
   const structural = buildStructuralPass1Questions();
@@ -362,6 +417,47 @@ export function buildStructuralPass2Questions(
     );
   }
 
+  if (activeRegions.includes("table")) {
+    questions.push(
+      assertValid(
+        {
+          key: "table__has_search",
+          type: "boolean",
+          instructions: "Decide whether the table gets a client-side search input.",
+          criteria: {
+            true: "A search Input above the table filters rows by text.",
+            false: "No search input.",
+          },
+        },
+        true,
+      ),
+      assertValid(
+        {
+          key: "table__has_sorting",
+          type: "boolean",
+          instructions: "Decide whether table columns are click-to-sort.",
+          criteria: {
+            true: "Clicking a header toggles ascending/descending order.",
+            false: "Columns keep insertion order.",
+          },
+        },
+        true,
+      ),
+      assertValid(
+        {
+          key: "table__has_selection",
+          type: "boolean",
+          instructions: "Decide whether each table row has a selection checkbox.",
+          criteria: {
+            true: "Rows start with a Checkbox bound to row selection state.",
+            false: "No selection column.",
+          },
+        },
+        true,
+      ),
+    );
+  }
+
   return questions;
 }
 
@@ -410,4 +506,34 @@ export function buildPass2Questions(
     structuralKeys: structural.map((question) => question.key),
     reflectedKeys: reflected.options.map((option) => option.key),
   };
+}
+
+/**
+ * Derives the active region list from the independent Pass 1 presence +
+ * display answers. Deterministic: the same answers always produce the same
+ * regions, and duplicate region types (the historical `["form","form"]`
+ * collision) are impossible by construction.
+ */
+export function deriveActiveRegions(
+  hasInputForm: boolean,
+  hasFilterTabs: boolean,
+  hasStatsBar: boolean,
+  primaryDisplay: PrimaryDisplay,
+): readonly RegionType[] {
+  const regions: RegionType[] = [];
+  if (hasFilterTabs) {
+    regions.push("filter_tabs");
+  }
+  if (hasInputForm) {
+    regions.push("form");
+  }
+  if (primaryDisplay === "data_table") {
+    regions.push("table");
+  } else if (primaryDisplay === "checklist" || primaryDisplay === "cards") {
+    regions.push("list");
+  }
+  if (hasStatsBar) {
+    regions.push("stats_bar");
+  }
+  return regions;
 }

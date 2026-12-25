@@ -8,7 +8,7 @@
  *      - zero lifecycle scripts (preinstall/install/postinstall);
  *      - `publishConfig.access` = public + `provenance` = true;
  *      - every `bin` and `exports` target physically exists in the tarball.
- * 3. Proves bundle assets: compiler ships `dist/template-base`,
+ * 3. Proves bundle assets: compiler ships `dist/overlays` (Task 10D),
  *    adapters ships `dist/_meta/{options,schemas}.json`.
  * 4. Installs the packed tarballs into a clean project (workspace deps
  *    rewritten to `file:` links) and executes:
@@ -28,6 +28,7 @@ import { fileURLToPath } from "node:url";
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = [
   "core",
+  "exec",
   "next",
   "adapters",
   "compiler",
@@ -158,12 +159,12 @@ async function main() {
 
   // ── 3. Bundle assets proof ─────────────────────────────────────────────
   must(
-    existsSync(join(extracted.get("compiler"), "dist", "template-base", "package.json")),
-    "compiler tarball bundles dist/template-base",
+    existsSync(join(extracted.get("compiler"), "dist", "overlays", "components.json")),
+    "compiler tarball bundles dist/overlays",
   );
   must(
-    existsSync(join(extracted.get("compiler"), "dist", "template-base", "AGENTS.md")),
-    "compiler tarball bundles the agent docs inside the template",
+    existsSync(join(extracted.get("compiler"), "dist", "overlays", "AGENTS-orion.md")),
+    "compiler tarball bundles the Orion agent overlay",
   );
   must(
     existsSync(join(extracted.get("adapters"), "dist", "_meta", "options.json")),

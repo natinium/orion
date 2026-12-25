@@ -2,7 +2,7 @@
 /**
  * Task 10C STEP 2 — 3-Style REAL `gemini-decision-2` TODO proof-of-work.
  *
- * Proves that blank `templates/base` + reflected `@orionstack/adapters`
+ * Proves that the official create-next-app canvas + reflected `@orionstack/adapters`
  * options + REAL `gemini-decision-2` + cached upstream shadcn registry +
  * `JsxTreeEmitter` produce three genuinely distinct, working, accessible
  * Next.js apps — covering BOTH agent-harness mode (`--spec`, zero extract
