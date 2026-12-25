@@ -37,8 +37,9 @@ Frontier coding harnesses already write code better than any in-framework agent.
 npx create-orion@latest my-app
 cd my-app && pnpm install
 
-# Store the decision-model key once per machine (BYOK keystore)
-pnpm dlx @orionstack/cli@latest key set google
+# Store the decision-model key once per machine (BYOK keystore — ergonomic shorthand)
+pnpm dlx @orionstack/cli@latest key "YOUR_GEMINI_API_KEY"
+# classic equivalents: `orion key set google` (masked prompt) or piped stdin
 
 # Build UI from a natural-language prompt (real gemini-decision-2 loop)
 pnpm dlx @orionstack/cli@latest build "a warm, compact todo tracker" --watch
@@ -48,11 +49,31 @@ The decision model is **`gemini-decision-2`** (Google `v1beta/decisions`, 0 outp
 
 > **Note:** the Gemini API is only served from supported locations. Running from an unsupported region (e.g. some cloud sandboxes) yields `400 FAILED_PRECONDITION User location is not supported for the API use` — run from a supported machine, or dispatch the opt-in live-bench workflow below from GitHub-hosted runners.
 
+## Quick Local Install
+
+Cloned the repo and want the real global `orion` command in every terminal and every coding agent? One command boots an ephemeral local registry for a few seconds, installs `@orionstack/cli` globally, and tears itself down — generated apps carry **zero** `@orionstack/*` runtime dependencies, so nothing references the local registry afterwards:
+
+```bash
+git clone https://github.com/natinium/orion && cd orion
+pnpm install && pnpm build
+pnpm install:local          # add --dry-run to verify the flow without touching the global prefix
+```
+
+Then, in ANY folder on ANY terminal (Windows, macOS, Linux):
+
+```bash
+orion key "YOUR_GEMINI_API_KEY"   # stored once: OS keychain (Credential Manager / Keychain / secret-service) or 0600 file
+orion key test                    # live smoke against gemini-decision-2
+orion --help                      # the 4-step workflow, printed for every harness
+```
+
+Zero-touch guarantees: your `~/.npmrc` is never read for auth and never written (byte-identical after every run), auth rides a temp userconfig, Windows resolves `npm.cmd`/`orion.cmd` through the shell, and an explicit `--prefix` (resolved from your default npm config) keeps nvm/volta/scoop-style custom global prefixes working.
+
 ## The 30-Second Tour
 
 ```bash
 orion init my-app              # clean-room canvas: zero Orion runtime deps
-orion key set google           # BYOK keystore (env → OS keychain → 0600 file)
+orion key "<YOUR_KEY>"         # BYOK keystore (env → OS keychain → 0600 file); `orion key set google` also works
 orion cli search "button"      # ranked real options of the installed libraries
 orion schema shadcn__button_variant   # exact Google-contract question schema
 orion decide "compact dark dashboard" # single-pass decision query

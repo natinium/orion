@@ -26,11 +26,20 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publishedPackageDirs, stagePackageForPublish } from "./lib/local-publish.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = resolve(scriptDir, "..");
@@ -238,6 +247,30 @@ async function smokeVerify(tempDir) {
     }
   }
   log(`✓ smoke: metadata endpoints OK for @orionstack/cli and @orionstack/core`);
+  // REAL dependency-tree resolution (the step `npm install -g` performs):
+  // an unrewritten `workspace:*` protocol in the published manifest crashes
+  // npm's idealTree build with a silent exit 1 — catch it here, not in a
+  // user's terminal. --dry-run resolves the full tree without writing.
+  const resolveProbeDir = join(tempDir, "resolve-probe");
+  mkdirSync(resolveProbeDir, { recursive: true });
+  const resolveProbe = run(
+    "npm",
+    [
+      "install",
+      "--dry-run",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      `@orionstack/cli@${expected("cli")}`,
+    ],
+    { cwd: resolveProbeDir, env },
+  );
+  if (!resolveProbe.ok) {
+    throw new Error(
+      `smoke: dependency-tree resolution of @orionstack/cli failed:\n${resolveProbe.output.slice(-2000)}`,
+    );
+  }
+  log(`✓ smoke: dependency tree of @orionstack/cli resolves through ${REGISTRY_URL}`);
 }
 
 /** Main. */
@@ -340,30 +373,38 @@ async function main() {
     // honors `--no-provenance` from the command line (CLI flags win over
     // package.json publishConfig), while pnpm's recursive publisher drops
     // the flag and the release OIDC provenance fails on a local registry.
-    const packageDirs = readdirSync(join(workspaceRoot, "packages"), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name)
-      .filter((name) => existsSync(join(workspaceRoot, "packages", name, "package.json")))
-      .sort();
+    // Packages are STAGED first (npm pack → extract → rewrite `workspace:*`
+    // → real versions): `npm publish` does not rewrite pnpm workspace
+    // protocols, and an unrewritten manifest makes any downstream npm
+    // install die with a silent exit 1 on the unresolvable protocol.
+    const stagingRoot = join(tempDir, "staging");
+    mkdirSync(stagingRoot, { recursive: true });
     const publishEnv = {
       ...process.env,
       npm_config_userconfig: join(tempDir, ".npmrc"),
       npm_config_registry: REGISTRY_URL,
     };
+    const packageDirs = publishedPackageDirs(workspaceRoot);
     for (const name of packageDirs) {
+      const { stagedDir, rewrittenCount } = stagePackageForPublish({
+        workspaceRoot,
+        packageDir: join(workspaceRoot, "packages", name),
+        stagingRoot,
+      });
       const result = run(
         "npm",
-        ["publish", "--registry", REGISTRY_URL, "--no-provenance", "--access", "public"],
-        {
-          cwd: join(workspaceRoot, "packages", name),
-          env: publishEnv,
-        },
+        ["publish", stagedDir, "--registry", REGISTRY_URL, "--no-provenance", "--access", "public"],
+        { env: publishEnv },
       );
       if (!result.ok) {
         fail(`npm publish ${name} failed:\n${result.output.slice(-3000)}`);
       }
       const line = result.output.split("\n").find((entry) => entry.startsWith("+ "));
-      log(`  ${line ?? `+ ${name}`}`);
+      const rewrittenNote =
+        rewrittenCount > 0
+          ? ` (rewrote ${rewrittenCount} workspace: spec${rewrittenCount === 1 ? "" : "s"})`
+          : "";
+      log(`  ${line ?? `+ ${name}`}${rewrittenNote}`);
     }
     log(`✓ published ${packageDirs.length} package(s) from packages/*`);
 

@@ -33,6 +33,13 @@ export type KeyCommandAction = "remove" | "set" | "status" | "test";
 /** CLI options for every `orion key` subcommand. */
 export interface KeyCommandOptions {
   readonly json?: boolean;
+  /**
+   * Raw key passed as a positional CLI argument (shorthand `orion key "<KEY>"`
+   * or `orion key set [provider] "<KEY>"`). When present it replaces the
+   * masked-TTY/piped-stdin reader; the command prints a shell-history
+   * security note because raw argv can land in shell history files.
+   */
+  readonly apiKeyArg?: string;
 }
 
 /** Injectable dependencies for deterministic tests. */
@@ -128,22 +135,27 @@ export async function runKey(
   };
 
   if (action === "set") {
-    const raw = await (deps.readKey ?? defaultKeyReader(io))();
+    const viaArgument = options.apiKeyArg !== undefined && options.apiKeyArg.trim() !== "";
+    const raw = viaArgument ? options.apiKeyArg : await (deps.readKey ?? defaultKeyReader(io))();
     const key = raw.trim();
     if (key === "") {
       throw new OrionError("No API key received — input was empty.", {
         code: "MISSING_REQUIRED_FLAGS",
         exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
         fixCommand:
-          "orion key set google   # paste the key, or pipe it: echo <key> | orion key set google",
+          'orion key "<KEY>"   # or: orion key set google   # or pipe it: echo <key> | orion key set google',
       });
     }
     const result = await setGoogleApiKey(key, keystoreOptions);
     if (jsonRequested) {
-      writeJsonData(io, "key.set", { ok: true, ...result });
+      writeJsonData(io, "key.set", { ok: true, viaArgument, ...result });
     } else {
       io.stderr(
-        `✔ Google decision-model key stored (${result.source}). Run \`orion key status\` to verify.\n`,
+        `✔ Google decision-model key stored (${result.source}).\n` +
+          (viaArgument
+            ? "  ▲ The key rode in as a CLI argument — it may sit in your shell history; rotate it if that history is shared.\n"
+            : "") +
+          "  Verify: `orion key status` · live check: `orion key test`\n",
       );
     }
     return EXIT_CODES.OK;
