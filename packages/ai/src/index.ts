@@ -75,19 +75,23 @@ export {
   buildPass2Questions,
   buildStructuralPass1Questions,
   buildStructuralPass2Questions,
+  deriveActiveRegions,
   MAX_WIDTHS,
   OUTER_SURFACES,
   PASS1_QUESTION_CAP,
   PASS2_QUESTION_CAP,
+  PRIMARY_DISPLAYS,
   REGION_TYPES,
   ROOT_SHELLS,
   type GrammarQuestion,
   type Pass1Plan,
   type Pass2Plan,
+  type PrimaryDisplay,
   type RegionType,
 } from "./loop/grammar";
 export {
   buildDecidedUiTree,
+  deriveRequiredShadcnComponents,
   DecidedUiTreeSchema,
   type DecidedUiTree,
   type Pass1Answers,
@@ -103,6 +107,19 @@ export {
   type DecisionLoopResult,
   type DecisionLoopStepTelemetry,
   type LoopCompileResult,
+  type LoopDiagnostics,
   type LoopHttpProbeResult,
   type LoopVerifyResult,
 } from "./loop/decision-loop";
+
+// Task 10D — scaffold decision grammar (official create-next-app flags).
+export {
+  buildScaffoldQuestionMap,
+  buildScaffoldQuestions,
+  scaffoldDecisionsFromAnswers,
+  DEFAULT_SCAFFOLD_DECISIONS,
+  SCAFFOLD_PACKAGE_MANAGERS,
+  type ScaffoldDecisions,
+  type ScaffoldPackageManager,
+  type ScaffoldQuestion,
+} from "./scaffold/scaffold-grammar";

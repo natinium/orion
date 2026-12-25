@@ -2,6 +2,7 @@ import type {
   Experimental_DecisionModelV4,
   Experimental_ExtractionModelV4,
 } from "@ai-sdk/provider";
+import { createHash } from "node:crypto";
 import type { UnifiedOption } from "@orionstack/adapters";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
 import { guardedDecide, type DecisionCallTelemetry } from "../decide/call-guard";
@@ -11,7 +12,13 @@ import {
   type FreeformExtractTelemetry,
   type ExtractTelemetrySink,
 } from "../extract/freeform-extractor";
-import { buildPass1Questions, buildPass2Questions, type RegionType } from "./grammar";
+import {
+  buildPass1Questions,
+  buildPass2Questions,
+  deriveActiveRegions,
+  type PrimaryDisplay,
+  type RegionType,
+} from "./grammar";
 import {
   buildDecidedUiTree,
   type DecidedUiTree,
@@ -161,17 +168,6 @@ function boolAnswer(
   return typeof probability === "number" ? probability >= 0.5 : fallback;
 }
 
-/** Reads a score answer (region count = score index + 1). */
-function scoreAnswer(
-  answers: Readonly<Record<string, unknown>>,
-  key: string,
-  fallback: number,
-): number {
-  const answer = answers[key] as { readonly score?: unknown } | undefined;
-  const score = answer?.score;
-  return typeof score === "number" ? score : fallback;
-}
-
 /** Truncates gate output for the next iteration's diagnostic state. */
 function diagnosticsFrom(
   lint: LoopVerifyResult,
@@ -193,6 +189,51 @@ function diagnosticsFrom(
   return parts.join("\n\n");
 }
 
+/** Compact structured diagnostics passed into subsequent decide calls. */
+export interface LoopDiagnostics {
+  readonly compileOk: boolean;
+  readonly lintOk: boolean;
+  readonly tscOk: boolean;
+  /** Derived region types of the last emitted tree. */
+  readonly regions: readonly string[];
+  /** Compact tail of the oxlint failure output (bounded). */
+  readonly lintErrors?: string;
+  /** Compact tail of the tsc failure output (bounded). */
+  readonly tscErrors?: string;
+}
+
+/** Extracts only error-bearing lines, bounded to ~900 chars. */
+function compactErrors(output: string): string | undefined {
+  const errorLines = output
+    .split("\n")
+    .filter((line) => /error|✖|warning/i.test(line))
+    .slice(0, 12)
+    .join("\n");
+  const tail = (errorLines === "" ? output : errorLines).slice(-900);
+  return tail.trim() === "" ? undefined : tail;
+}
+
+function structuredDiagnosticsFrom(
+  compileOk: boolean,
+  lint: LoopVerifyResult,
+  tsc: LoopVerifyResult,
+  regions: readonly string[],
+): LoopDiagnostics {
+  return {
+    compileOk,
+    lintOk: lint.ok,
+    tscOk: tsc.ok,
+    regions,
+    ...(lint.ok ? {} : { lintErrors: compactErrors(lint.output) }),
+    ...(tsc.ok ? {} : { tscErrors: compactErrors(tsc.output) }),
+  };
+}
+
+/** Canonical hash of (decided tree + diagnostics) for stale detection. */
+function iterationHash(tree: DecidedUiTree, diagnostics: LoopDiagnostics): string {
+  return createHash("sha256").update(JSON.stringify({ tree, diagnostics })).digest("hex");
+}
+
 /**
  * Runs the bounded Decision Loop. See the module docstring for the hard
  * invariants; the loop never invents output and never bypasses the gates.
@@ -206,6 +247,8 @@ export async function runDecisionBuildLoop(
   let files: readonly string[] = [];
   let lastTree: DecidedUiTree | undefined;
   let lastDiagnostics = "";
+  let lastStructuredDiagnostics: LoopDiagnostics | undefined;
+  let lastIterationHash: string | undefined;
 
   // --spec bypasses extraction entirely (zero extract calls).
   let spec: FreeformUiSpec;
@@ -238,8 +281,8 @@ export async function runDecisionBuildLoop(
       spec,
       step,
       lastDiagnostics: lastDiagnostics === "" ? undefined : lastDiagnostics,
+      ...(lastStructuredDiagnostics === undefined ? {} : { lastStep: lastStructuredDiagnostics }),
     };
-
     // ── Pass 1: macro layout & theme ────────────────────────────────────
     const pass1Plan = buildPass1Questions(options.options, options.prompt);
     const pass1 = await guardedDecide({
@@ -251,14 +294,21 @@ export async function runDecisionBuildLoop(
       ...(options.random === undefined ? {} : { random: options.random }),
     });
     const pass1Raw = pass1.result.answers;
-    const regionCount = Math.min(
-      Math.max(scoreAnswer(pass1Raw, "layout__region_count", 2) + 1, 1),
-      3,
+    // Independent presence/display answers → deterministic region list. The
+    // historical positional-slot collision ("form", "form") is impossible by
+    // construction now (Task 10D STEP 3).
+    const rawDisplay = choiceAnswer(pass1Raw, "layout__primary_display", "checklist");
+    const primaryDisplay = (["checklist", "data_table", "cards", "none"] as const).includes(
+      rawDisplay as PrimaryDisplay,
+    )
+      ? (rawDisplay as PrimaryDisplay)
+      : "checklist";
+    const activeRegions: readonly RegionType[] = deriveActiveRegions(
+      boolAnswer(pass1Raw, "layout__has_input_form", true),
+      boolAnswer(pass1Raw, "layout__has_filter_tabs", false),
+      boolAnswer(pass1Raw, "layout__has_stats_bar", false),
+      primaryDisplay,
     );
-    const activeRegions: RegionType[] = [];
-    for (let index = 0; index < regionCount; index += 1) {
-      activeRegions.push(choiceAnswer(pass1Raw, `layout__region_${index}`, "form") as RegionType);
-    }
     const pass1Answers: Pass1Answers = {
       rootShell: choiceAnswer(
         pass1Raw,
@@ -272,7 +322,6 @@ export async function runDecisionBuildLoop(
       ) as Pass1Answers["outerSurface"],
       maxWidth: choiceAnswer(pass1Raw, "layout__max_width", "lg") as Pass1Answers["maxWidth"],
       hasHeader: boolAnswer(pass1Raw, "layout__has_header", true),
-      regionCount,
       activeRegions,
       answers: pass1Raw,
     };
@@ -308,6 +357,11 @@ export async function runDecisionBuildLoop(
         ? undefined
         : await callbacks.probeHttp(options.probeUrl);
 
+    // Compact structured diagnostics ride BOTH the next iteration's shared
+    // state and the completion check — the model sees WHAT failed, not just
+    // that something did (Task 10D STEP 3).
+    const structuredDiagnostics = structuredDiagnosticsFrom(compile.ok, lint, tsc, activeRegions);
+
     const completion = await guardedDecide({
       model: options.decisionModel,
       modelId: options.decisionModelId,
@@ -317,6 +371,7 @@ export async function runDecisionBuildLoop(
         lintOk: lint.ok,
         tscOk: tsc.ok,
         httpOk: http === undefined ? "not-probed" : http.ok,
+        lastStep: structuredDiagnostics,
         lastDiagnostics: lastDiagnostics === "" ? undefined : lastDiagnostics,
       },
       questions: {
@@ -400,7 +455,27 @@ export async function runDecisionBuildLoop(
         ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
       };
     }
+
+    // Stale-iteration circuit breaker (Task 10D STEP 3): when the decided
+    // tree AND the gate diagnostics hash identically to the previous failing
+    // iteration, re-asking the same questions is guaranteed to reproduce the
+    // same failure — stop instead of burning the remaining API calls.
+    const currentHash = iterationHash(tree, structuredDiagnostics);
+    const isStale = lastIterationHash !== undefined && currentHash === lastIterationHash;
+    lastIterationHash = currentHash;
+    if (isStale) {
+      return {
+        done: false,
+        reason: `stale iteration circuit breaker: step ${step + 1} repeated the identical decided tree with failing gates (${reason})`,
+        steps,
+        files,
+        tree: lastTree,
+        spec,
+        ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+      };
+    }
     lastDiagnostics = diagnosticsFrom(lint, tsc, http);
+    lastStructuredDiagnostics = structuredDiagnostics;
   }
 
   return {

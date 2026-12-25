@@ -270,6 +270,9 @@ importers:
       '@orionstack/core':
         specifier: workspace:*
         version: link:../core
+      '@orionstack/exec':
+        specifier: workspace:*
+        version: link:../exec
       '@orionstack/harness':
         specifier: workspace:*
         version: link:../harness
@@ -304,12 +307,21 @@ importers:
       '@orionstack/core':
         specifier: workspace:*
         version: link:../core
+      '@orionstack/exec':
+        specifier: workspace:*
+        version: link:../exec
+      create-next-app:
+        specifier: 16.5.3
+        version: 16.5.3
       diff:
         specifier: 9.0.0
         version: 9.0.0
       memfs:
         specifier: 4.80.1
         version: 4.80.1
+      oxfmt:
+        specifier: 0.83.0
+        version: 0.83.0
       postcss:
         specifier: 8.5.35
         version: 8.5.35
@@ -352,6 +364,21 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(jsdom@31.3.0(@noble/hashes@2.5.1))(msw@3.0.12(@types/node@24.19.5)(typescript@7.1.2)(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
 
+  packages/exec:
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.5
+        version: 24.19.5
+      tsdown:
+        specifier: 0.23.11
+        version: 0.23.11(tsx@4.23.16)(typescript@7.1.2)
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(jsdom@31.3.0(@noble/hashes@2.5.1))(msw@3.0.12(@types/node@24.19.5)(typescript@7.1.2)(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+
   packages/harness:
     dependencies:
       '@orionstack/adapters':
@@ -360,6 +387,9 @@ importers:
       '@orionstack/core':
         specifier: workspace:*
         version: link:../core
+      '@orionstack/exec':
+        specifier: workspace:*
+        version: link:../exec
       '@orionstack/security':
         specifier: workspace:*
         version: link:../security
@@ -431,6 +461,9 @@ importers:
       '@orionstack/core':
         specifier: workspace:*
         version: link:../core
+      '@orionstack/exec':
+        specifier: workspace:*
+        version: link:../exec
       '@orionstack/testing':
         specifier: workspace:*
         version: link:../testing
@@ -478,73 +511,6 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
-
-  templates/base:
-    dependencies:
-      class-variance-authority:
-        specifier: 0.7.1
-        version: 0.7.1
-      clsx:
-        specifier: 2.1.1
-        version: 2.1.1
-      lucide-react:
-        specifier: 1.94.0
-        version: 1.94.0(@types/react@19.3.4)(react@19.3.1)
-      next:
-        specifier: 16.5.3
-        version: 16.5.3(@babel/core@7.29.21)(@opentelemetry/api@1.9.1)(@playwright/test@1.66.1)(@types/node@24.19.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-      tailwind-merge:
-        specifier: 3.7.3
-        version: 3.7.3
-    devDependencies:
-      '@tailwindcss/postcss':
-        specifier: 4.3.5
-        version: 4.3.5
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.5
-        version: 24.19.5
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      '@vitejs/plugin-react':
-        specifier: 6.3.1
-        version: 6.3.1(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
-      jsdom:
-        specifier: 31.3.0
-        version: 31.3.0(@noble/hashes@2.5.1)
-      oxfmt:
-        specifier: 0.83.0
-        version: 0.83.0
-      oxlint:
-        specifier: 1.98.0
-        version: 1.98.0(oxlint-tsgolint@7.1.2000)
-      oxlint-tsgolint:
-        specifier: 7.1.2000
-        version: 7.1.2000
-      tailwindcss:
-        specifier: 4.3.5
-        version: 4.3.5
-      typescript:
-        specifier: 7.1.2
-        version: 7.1.2
-      vitest:
-        specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(jsdom@31.3.0(@noble/hashes@2.5.1))(msw@3.0.12(@types/node@24.19.5)(typescript@7.1.2)(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1)))(vite@8.4.5(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
 
   templates/next-web:
     dependencies:
@@ -4271,6 +4237,11 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  create-next-app@16.5.3:
+    resolution: {integrity: sha512-ki0DZkF2TZdJ7/BdqSWPtTIkf4SLoUor2ZhYVsQVNIN+9VtU1B6trgHQVC2uswoqGwBKf8lRlloGP0XSIj9hJQ==}
+    engines: {node: '>=20.9.0'}
+    hasBin: true
 
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
@@ -10624,6 +10595,8 @@ snapshots:
       parse-json: 5.2.0
     optionalDependencies:
       typescript: 7.1.2
+
+  create-next-app@16.5.3: {}
 
   cross-spawn@7.1.2:
     dependencies:

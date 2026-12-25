@@ -96,3 +96,22 @@ describe("auditDependencies", () => {
     expect(findings).toEqual([]);
   });
 });
+
+describe("auditDependencies — private app repository skip (Task 10D)", () => {
+  it("does NOT warn about a missing repository field on private apps", () => {
+    const findings = auditDependencies({
+      dependencies: { next: "16.5.3", react: "19.3.1" },
+      private: true,
+    });
+    expect(
+      findings.filter((finding) => finding.ruleId === "orion/missing-repository-field"),
+    ).toEqual([]);
+  });
+
+  it("still warns about a missing repository field on publishable apps", () => {
+    const findings = auditDependencies({ dependencies: { next: "16.5.3" } });
+    expect(findings.some((finding) => finding.ruleId === "orion/missing-repository-field")).toBe(
+      true,
+    );
+  });
+});

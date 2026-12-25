@@ -1,6 +1,6 @@
 import { EXIT_CODES, SQUAT_BLOCKLIST } from "@orionstack/core";
 import { getGoogleKeyStatus } from "@orionstack/ai";
-import { spawnSync } from "node:child_process";
+import { detectPackageManager, runPathTool, runProjectTool } from "@orionstack/exec";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isJsonRequested } from "../command-context";
@@ -52,18 +52,26 @@ export interface DoctorCommandOptions {
   readonly json?: boolean;
 }
 
-/** Probes a binary with `--version` through the real process. */
+/** Probes a PATH binary with `--version` (cross-OS, zero DEP0190). */
 function defaultProbe(command: string, args: readonly string[]): DoctorProbeResult {
-  const result = spawnSync(command, [...args], {
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 15_000,
-  });
-  if (result.error !== undefined || result.status !== 0) {
+  const result = runPathTool(command, [...args], { timeoutMs: 15_000 });
+  if (result.status !== 0) {
     return { ok: false };
   }
-  return { ok: true, version: `${result.stdout ?? ""}`.trim().split("\n")[0]?.trim() || undefined };
+  return { ok: true, version: result.stdout.trim().split("\n")[0]?.trim() || undefined };
+}
+
+/** Probes a PROJECT-LOCAL tool bin with `--version` (Task 10D STEP 2). */
+function defaultProjectProbe(projectRoot: string) {
+  return (pkg: string, binName: string): DoctorProbeResult => {
+    const result = runProjectTool(projectRoot, pkg, binName, ["--version"], {
+      timeoutMs: 15_000,
+    });
+    if (result.status !== 0) {
+      return { ok: false };
+    }
+    return { ok: true, version: result.stdout.trim().split("\n")[0]?.trim() || undefined };
+  };
 }
 
 function check(
@@ -144,20 +152,30 @@ export async function runDoctor(
     );
   }
 
-  // 4. Orion tooling binaries (optional-dependency platform packages).
-  for (const tool of ["oxlint", "oxfmt", "oxlint-tsgolint"] as const) {
-    const result = probe(tool, ["--version"]);
+  // 4. Orion tooling binaries — resolved from the PROJECT's own
+  //    node_modules via the shared exec runner (no .cmd shim guesswork).
+  const projectProbe = defaultProjectProbe(projectRoot);
+  for (const [pkg, binName] of [
+    ["oxlint", "oxlint"],
+    ["oxfmt", "oxfmt"],
+    ["oxlint-tsgolint", "oxlint-tsgolint"],
+  ] as const) {
+    const result = projectProbe(pkg, binName);
     if (result.ok) {
       checks.push(
-        check(`tooling:${tool}`, "pass", `${tool} ${result.version ?? ""} available`.trimEnd()),
+        check(
+          `tooling:${binName}`,
+          "pass",
+          `${binName} ${result.version ?? ""} available`.trimEnd(),
+        ),
       );
     } else {
       checks.push(
         check(
-          `tooling:${tool}`,
+          `tooling:${binName}`,
           "warn",
-          `${tool} binary not reachable — optional platform dependency may be missing (npm #4828 fallback).`,
-          "pnpm install",
+          `${binName} binary not resolvable in this project — devDependencies may be missing.`,
+          `${detectPackageManager(projectRoot) ?? "pnpm"} install`,
         ),
       );
     }

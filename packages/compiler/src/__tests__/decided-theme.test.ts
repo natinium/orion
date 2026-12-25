@@ -94,6 +94,31 @@ describe("applyThemeModeToLayout", () => {
   it("returns the source unchanged when no <html> tag exists", () => {
     expect(applyThemeModeToLayout("export {};", "dark")).toBe("export {};");
   });
+
+  it("appends dark INSIDE the official create-next-app template-literal className", () => {
+    // The official CNA 16.5.3 layout spans multiple lines and uses a
+    // dynamic className — the dark class must be appended INSIDE the
+    // template literal without touching the font variables.
+    const layout = `import "./globals.css";
+
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html
+      lang="en"
+      className={\`\${geistSans.variable} \${geistMono.variable} h-full antialiased\`}
+    >
+      <body className="min-h-full flex flex-col">{children}</body>
+    </html>
+  );
+}
+`;
+    const dark = applyThemeModeToLayout(layout, "dark");
+    expect(dark).toContain("h-full antialiased dark");
+    expect(dark).toContain("${geistSans.variable}");
+    expect(dark).toContain("${geistMono.variable}");
+    // Light mode leaves the official layout byte-identical.
+    expect(applyThemeModeToLayout(layout, "light")).toBe(layout);
+  });
 });
 
 describe("decidedThemeMode", () => {
@@ -105,7 +130,6 @@ describe("decidedThemeMode", () => {
         outerSurface: "card",
         maxWidth: "lg",
         hasHeader: true,
-        regionCount: 1,
         activeRegions: ["list"],
         answers: { tailwind__mode: "dark" },
       },
@@ -120,7 +144,6 @@ describe("decidedThemeMode", () => {
         outerSurface: "card",
         maxWidth: "lg",
         hasHeader: true,
-        regionCount: 1,
         activeRegions: ["list"],
         answers: {},
       },

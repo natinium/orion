@@ -1,5 +1,8 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
+import { resolveProjectBinJs } from "@orionstack/exec";
 
 /**
  * `DevServerSupervisor` (Task 10B STEP 5) — boots `next dev --turbopack`
@@ -82,9 +85,50 @@ export async function startDevServer(options: DevServerOptions): Promise<DevServ
   const onLog = options.onLog ?? ((line: string) => process.stderr.write(`${line}\n`));
   const bootTimeoutMs = options.bootTimeoutMs ?? DEV_BOOT_TIMEOUT_MS;
 
-  const child: ChildProcess = spawn("pnpm", ["dev", "--", "--port", String(port)], {
+  // A canvas project always carries a package.json — a directory without one
+  // is not an app, and `next` resolution must not silently walk ancestor
+  // node_modules trees (deterministic CONFIG_INVALID beats a stray spawn).
+  if (!existsSync(join(options.projectRoot, "package.json"))) {
+    throw new OrionError(
+      "`orion dev` needs a project (package.json) in this directory — run `orion init` first.",
+      {
+        code: "CONFIG_INVALID",
+        exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+        fixCommand: "orion init my-app",
+      },
+    );
+  }
+  // A canvas project always carries a package.json — a directory without one
+  // is not an app, and `next` resolution must not silently walk ancestor
+  // node_modules trees (deterministic CONFIG_INVALID beats a stray spawn).
+  if (!existsSync(join(options.projectRoot, "package.json"))) {
+    throw new OrionError(
+      "`orion dev` needs a project (package.json) in this directory — run `orion init` first.",
+      {
+        code: "CONFIG_INVALID",
+        exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+        fixCommand: "orion init my-app",
+      },
+    );
+  }
+  // The official `next` JS bin is resolved straight from the project's own
+  // node_modules and run with process.execPath (shell:false) — the Task 10D
+  // cross-OS policy: no `pnpm dev` indirection, no .cmd shim lookups, no
+  // [DEP0190] warnings.
+  const nextBin = resolveProjectBinJs(options.projectRoot, "next", "next");
+  if (nextBin === undefined) {
+    throw new OrionError(
+      "The `next` package is not installed in this project — run the project's package-manager install first.",
+      {
+        code: "CONFIG_INVALID",
+        exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+        fixCommand: "orion init my-app (or install dependencies in this directory)",
+      },
+    );
+  }
+  const child: ChildProcess = spawn(process.execPath, [nextBin, "dev", "--port", String(port)], {
     cwd: options.projectRoot,
-    shell: process.platform === "win32",
+    shell: false,
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NEXT_DEV_PORT: String(port) },
@@ -199,7 +243,12 @@ async function stopDevServerProcess(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => {
     child.once("exit", () => resolve());
     if (process.platform === "win32") {
-      spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { shell: true, stdio: "ignore" });
+      // taskkill is a real .exe — spawn it directly (shell:false); the old
+      // `shell: true` + args form triggered Node 24 [DEP0190].
+      spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+        shell: false,
+        stdio: "ignore",
+      });
       resolve();
     } else {
       try {

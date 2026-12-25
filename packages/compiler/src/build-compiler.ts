@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { EXIT_CODES, OrionError, PINNED_VERSIONS } from "@orionstack/core";
+import { detectPackageManager, runPackageManager } from "@orionstack/exec";
 import type { DecidedUiTree } from "@orionstack/ai";
 import {
   applyThemeModeToLayout,
@@ -66,18 +66,41 @@ function readProjectFile(projectRoot: string, relPath: string): string | undefin
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
-/** Runs `pnpm install` in the project (best-effort, output captured). */
-function runPnpmInstall(projectRoot: string): { ok: boolean; output: string } {
-  const result = spawnSync("pnpm", ["install", "--no-frozen-lockfile"], {
-    cwd: projectRoot,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 300_000,
+/** The `.orion/scaffold.json` record `orion init` writes (machine-owned). */
+interface ScaffoldRecord {
+  readonly packageManager?: string;
+}
+
+/**
+ * Resolves the package manager that owns the project: the recorded scaffold
+ * decision (`.orion/scaffold.json`) → lockfile evidence → documented pnpm
+ * fallback. Never a raw guess from PATH contents.
+ */
+function resolveProjectPackageManager(projectRoot: string): "bun" | "npm" | "pnpm" | "yarn" {
+  const recordPath = join(projectRoot, ".orion", "scaffold.json");
+  if (existsSync(recordPath)) {
+    try {
+      const record = JSON.parse(readFileSync(recordPath, "utf8")) as ScaffoldRecord;
+      const pm = record.packageManager;
+      if (pm === "bun" || pm === "npm" || pm === "pnpm" || pm === "yarn") {
+        return pm;
+      }
+    } catch {
+      // Unreadable record — fall through to lockfile evidence.
+    }
+  }
+  return detectPackageManager(projectRoot) ?? "pnpm";
+}
+
+/** Runs the project's package-manager install (output captured). */
+function runProjectInstall(projectRoot: string): { ok: boolean; output: string } {
+  const pm = resolveProjectPackageManager(projectRoot);
+  const result = runPackageManager(projectRoot, pm, ["install", "--no-frozen-lockfile"], {
+    timeoutMs: 300_000,
   });
   return {
     ok: result.status === 0,
-    output: `${result.stdout ?? ""}\n${result.stderr ?? ""}`.slice(-2000),
+    output: `${result.stdout}\n${result.stderr}`.slice(-2000),
   };
 }
 
@@ -172,7 +195,7 @@ export async function compileDecidedTree(
   let installRan = false;
   let installOutput = "";
   if (mergedDependencies.length > 0 && options.dryRun !== true && options.noInstall !== true) {
-    const install = runPnpmInstall(projectRoot);
+    const install = runProjectInstall(projectRoot);
     installRan = true;
     installOutput = install.output;
     if (!install.ok) {
@@ -182,7 +205,7 @@ export async function compileDecidedTree(
         mergedDependencies,
         installRan,
         flush,
-        output: `pnpm install failed:\n${installOutput}`,
+        output: `${resolveProjectPackageManager(projectRoot)} install failed:\n${installOutput}`,
       };
     }
   }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -97,8 +97,18 @@ describe("doctor diagnostic branches", () => {
     expect(canvas?.status).toBe("warn");
   });
 
-  it("doctor inside the base template reports a clean canvas + zero lock-in", async () => {
-    const cwd = join(__dirname, "..", "..", "..", "..", "templates", "base");
+  it("doctor inside a scaffolded canvas reports a clean canvas + zero lock-in", async () => {
+    // Minimal official-canvas fixture (what `orion init` produces): shadcn
+    // components.json + globals.css + a zero-lock-in package.json.
+    const cwd = scratch("orion-doctor-canvas-");
+    writeFileSync(join(cwd, "components.json"), "{}", "utf8");
+    mkdirSync(join(cwd, "src", "app"), { recursive: true });
+    writeFileSync(join(cwd, "src", "app", "globals.css"), '@import "tailwindcss";\n', "utf8");
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({ name: "canvas-app", private: true, dependencies: { next: "16.5.3" } }),
+      "utf8",
+    );
     const { command, io } = commandFor(cwd);
     const code = await runDoctor({ json: true }, command);
     expect(code).toBe(0);

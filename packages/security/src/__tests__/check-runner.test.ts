@@ -14,9 +14,8 @@ import type { CheckExec } from "../check-runner";
 const ALL_OK: CheckExec = () => ({ status: 0, stderr: "", stdout: "" });
 
 function execFailingFor(prefix: string, status: number): CheckExec {
-  return ({ cmd, args }) => {
-    const commandLine = `${cmd} ${args.join(" ")}`;
-    if (commandLine.includes(prefix)) {
+  return ({ bin }) => {
+    if (bin.includes(prefix) || prefix.includes(bin)) {
       return { status, stderr: `simulated ${prefix} failure`, stdout: "" };
     }
     return { status: 0, stderr: "", stdout: "" };

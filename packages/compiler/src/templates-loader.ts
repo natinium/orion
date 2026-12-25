@@ -1,30 +1,63 @@
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OrionError } from "@orionstack/core";
 
 /**
- * Resolves Orion's copy asset (the clean-room `templates/base` canvas) in
- * BOTH worlds:
+ * Overlay resolution (Task 10D STEP 1).
  *
- * 1. Monorepo development/tests — the template lives next to the workspace
- *    root.
- * 2. Published npm package — a sanitized copy ships inside `dist/`
- *    (`template-base/`), so consumers never depend on a repository checkout.
+ * Orion no longer ships a vendored `templates/base` canvas: the scaffold
+ * base comes from the OFFICIAL `create-next-app` CLI, and Orion layers a
+ * MINIMAL overlay on top (shadcn config, `cn()` helper, canvas placeholder,
+ * oxlint/oxfmt/vitest tooling, agent docs). This module resolves the overlay
+ * directory in BOTH worlds:
+ *
+ * 1. Monorepo development/tests — `packages/compiler/overlays/` next to the
+ *    workspace root.
+ * 2. Published npm package — the sanitized copy ships inside `dist/`
+ *    (`overlays/`), so consumers never depend on a repository checkout.
  */
 
-/** Directory names never copied from the template into a project. */
-export const TEMPLATE_COPY_EXCLUDES = [
-  ".data",
-  ".git",
-  ".next",
-  ".turbo",
-  "coverage",
-  "dist",
-  "node_modules",
-  "playwright-report",
-  "test-results",
+/** Files shipped inside the overlay (verification + docs). */
+export const OVERLAY_FILES = [
+  "AGENTS-orion.md",
+  "CLAUDE.md",
+  "components.json",
+  "src/app/globals.css",
+  "src/app/page.tsx",
+  "src/lib/utils.ts",
+  "src/proxy.ts",
+  "src/__tests__/base-smoke.test.tsx",
+  "vitest.config.ts",
+  ".oxlintrc.json",
+  ".oxfmtrc.json",
 ] as const;
+
+/**
+ * Binary file extensions copied byte-for-byte OUTSIDE the UTF-8 VFS (the
+ * official scaffold's favicon and any font/image assets the official CLI
+ * generates). Everything else flows through the guardrailed VFS as text.
+ */
+export const BINARY_SCAFFOLD_EXTENSIONS = new Set([
+  ".ico",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".avif",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".eot",
+  ".icns",
+]);
+
+/** True when a scaffold-relative path is a binary asset (never VFS'd). */
+export function isBinaryScaffoldAsset(relPath: string): boolean {
+  return BINARY_SCAFFOLD_EXTENSIONS.has(extname(relPath).toLowerCase());
+}
 
 /** Walks upward from `startDir` until `predicate` matches a directory. */
 function findUp(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -55,34 +88,34 @@ export function resolveWorkspaceRoot(): string | null {
   return findUp(compilerPackageRoot(), (dir) => existsSync(`${dir}/pnpm-workspace.yaml`));
 }
 
-/** Candidate list for the base template directory. */
-function templateCandidates(): string[] {
+/** Candidate list for the Orion overlay directory. */
+function overlayCandidates(): string[] {
   const candidates: string[] = [];
-  if (process.env.ORION_TEMPLATE_DIR) {
-    candidates.push(process.env.ORION_TEMPLATE_DIR);
+  if (process.env.ORION_OVERLAY_DIR) {
+    candidates.push(process.env.ORION_OVERLAY_DIR);
   }
   const workspaceRoot = resolveWorkspaceRoot();
   if (workspaceRoot) {
-    candidates.push(`${workspaceRoot}/templates/base`);
+    candidates.push(`${workspaceRoot}/packages/compiler/overlays`);
   }
-  candidates.push(`${compilerPackageRoot()}/dist/template-base`);
-  candidates.push(`${compilerPackageRoot()}/template-base`);
+  candidates.push(`${compilerPackageRoot()}/dist/overlays`);
+  candidates.push(`${compilerPackageRoot()}/overlays`);
   return candidates;
 }
 
 /**
- * Absolute path of the `templates/base` clean-room canvas.
- * Precedence: `$ORION_TEMPLATE_DIR` → monorepo workspace → bundled copy.
+ * Absolute path of the Orion overlay directory. Precedence:
+ * `$ORION_OVERLAY_DIR` → monorepo workspace → bundled `dist/overlays` copy.
  */
-export function resolveTemplateRoot(): string {
-  for (const candidate of templateCandidates()) {
-    if (existsSync(`${candidate}/package.json`)) {
+export function resolveOverlayRoot(): string {
+  for (const candidate of overlayCandidates()) {
+    if (existsSync(`${candidate}/components.json`)) {
       return candidate;
     }
   }
-  throw new OrionError("Could not locate the base template directory.", {
+  throw new OrionError("Could not locate the Orion overlay directory.", {
     code: "CONFIG_INVALID",
-    details: { candidates: templateCandidates() },
-    fixCommand: "Set ORION_TEMPLATE_DIR to a checkout of templates/base.",
+    details: { candidates: overlayCandidates() },
+    fixCommand: "Rebuild @orionstack/compiler (pnpm build bundles dist/overlays).",
   });
 }
