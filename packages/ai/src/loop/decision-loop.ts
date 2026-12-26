@@ -54,12 +54,53 @@ export interface LoopCompileResult {
   readonly ok: boolean;
   readonly files: readonly string[];
   readonly output?: string;
+  /** Stage timings the compiler measured internally (Task 10E STEP 4c). */
+  readonly timings?: CompileStageTimings;
+}
+
+/** Compiler-side stage timings (mirrors CompileDecidedTreeResult.timingsMs). */
+export interface CompileStageTimings {
+  readonly shadcnMs: number;
+  readonly emitMs: number;
+  readonly flushMs: number;
+  readonly oxfmtMs: number;
+  readonly pnpmInstallMs: number;
 }
 
 /** Result of one verification callback (lint / tsc). */
 export interface LoopVerifyResult {
   readonly ok: boolean;
   readonly output: string;
+}
+
+/** One loop step's measured wall-clock timings (Task 10E STEP 4c). */
+export interface LoopStepTimings {
+  /** The full compile callback (shadcn → emit → flush → oxfmt → install). */
+  readonly compileMs: number;
+  readonly lintMs: number;
+  readonly tscMs: number;
+  /** Compiler-internals when the compile callback reports them. */
+  readonly shadcnMs?: number;
+  readonly pnpmInstallMs?: number;
+  readonly emitMs?: number;
+  readonly oxfmtMs?: number;
+  readonly flushMs?: number;
+}
+
+/** Aggregate run-level timings (sums across steps + decision-call latencies). */
+export interface DecisionRunTimings {
+  /** Standalone extraction latency (absent under `--spec`). */
+  readonly extractMs?: number;
+  readonly decisionPass1Ms: number;
+  readonly decisionPass2Ms: number;
+  readonly decisionCompleteMs: number;
+  readonly shadcnMs: number;
+  readonly pnpmInstallMs: number;
+  readonly emitMs: number;
+  readonly oxfmtMs: number;
+  readonly lintMs: number;
+  readonly tscMs: number;
+  readonly totalMs: number;
 }
 
 /** Result of one dev-server health probe. */
@@ -126,6 +167,8 @@ export interface DecisionLoopStepTelemetry {
   /** Telemetry of the `is_goal_complete` completion check (every step). */
   readonly completion?: DecisionCallTelemetry;
   readonly compile: { readonly ok: boolean; readonly files: readonly string[] };
+  /** Measured stage timings for this step (Task 10E STEP 4c). */
+  readonly timings?: LoopStepTimings;
   readonly lintOk: boolean;
   readonly tscOk: boolean;
   readonly httpOk: boolean | undefined;
@@ -142,6 +185,8 @@ export interface DecisionLoopResult {
   readonly files: readonly string[];
   readonly tree?: DecidedUiTree;
   readonly spec: FreeformUiSpec;
+  /** Aggregate wall-clock timings for the whole run (Task 10E STEP 4c). */
+  readonly timings: DecisionRunTimings;
   /** Real extraction-call usage (present ONLY in standalone mode, no --spec). */
   readonly extractTelemetry?: FreeformExtractTelemetry;
 }
@@ -234,6 +279,31 @@ function iterationHash(tree: DecidedUiTree, diagnostics: LoopDiagnostics): strin
   return createHash("sha256").update(JSON.stringify({ tree, diagnostics })).digest("hex");
 }
 
+/** Sums the per-step timings into the aggregate run report. */
+function aggregateTimings(
+  steps: readonly DecisionLoopStepTelemetry[],
+  extractMs: number | undefined,
+  totalMs: number,
+): DecisionRunTimings {
+  const sum = (pick: (timings: LoopStepTimings) => number | undefined): number =>
+    steps.reduce((total, step) => total + (pick(step.timings as LoopStepTimings) ?? 0), 0);
+  const decisionLatency = (pick: (step: DecisionLoopStepTelemetry) => number | undefined): number =>
+    steps.reduce((total, step) => total + (pick(step) ?? 0), 0);
+  return {
+    ...(extractMs === undefined ? {} : { extractMs }),
+    decisionPass1Ms: decisionLatency((step) => step.pass1?.latencyMs),
+    decisionPass2Ms: decisionLatency((step) => step.pass2?.latencyMs),
+    decisionCompleteMs: decisionLatency((step) => step.completion?.latencyMs),
+    shadcnMs: sum((timings) => timings.shadcnMs),
+    pnpmInstallMs: sum((timings) => timings.pnpmInstallMs),
+    emitMs: sum((timings) => timings.emitMs),
+    oxfmtMs: sum((timings) => timings.oxfmtMs),
+    lintMs: sum((timings) => timings.lintMs),
+    tscMs: sum((timings) => timings.tscMs),
+    totalMs,
+  };
+}
+
 /**
  * Runs the bounded Decision Loop. See the module docstring for the hard
  * invariants; the loop never invents output and never bypasses the gates.
@@ -244,6 +314,7 @@ export async function runDecisionBuildLoop(
   const maxSteps = Math.min(Math.max(options.maxSteps ?? DEFAULT_MAX_STEPS, 1), MAX_LOOP_STEPS);
   const callbacks = options.callbacks;
   const steps: DecisionLoopStepTelemetry[] = [];
+  const runStartedAt = performance.now();
   let files: readonly string[] = [];
   let lastTree: DecidedUiTree | undefined;
   let lastDiagnostics = "";
@@ -347,11 +418,17 @@ export async function runDecisionBuildLoop(
     // ── Merge → compile → verify → completion check ─────────────────────
     const tree = buildDecidedUiTree(spec, pass1Answers, pass2Answers);
     lastTree = tree;
+    const compileStartedAt = performance.now();
     const compile = await callbacks.compile(tree, step);
+    const compileMs = performance.now() - compileStartedAt;
     files = compile.files.length > 0 ? compile.files : files;
 
+    const lintStartedAt = performance.now();
     const lint = await callbacks.verifyLint();
+    const lintMs = performance.now() - lintStartedAt;
+    const tscStartedAt = performance.now();
     const tsc = await callbacks.verifyTypecheck();
+    const tscMs = performance.now() - tscStartedAt;
     const http =
       options.probeUrl === undefined || callbacks.probeHttp === undefined
         ? undefined
@@ -433,6 +510,20 @@ export async function runDecisionBuildLoop(
             },
           }),
       compile: { ok: compileOk, files: compile.files },
+      timings: {
+        compileMs,
+        lintMs,
+        tscMs,
+        ...(compile.timings === undefined
+          ? {}
+          : {
+              shadcnMs: compile.timings.shadcnMs,
+              pnpmInstallMs: compile.timings.pnpmInstallMs,
+              emitMs: compile.timings.emitMs,
+              oxfmtMs: compile.timings.oxfmtMs,
+              flushMs: compile.timings.flushMs,
+            }),
+      },
       completion: completion.telemetry,
       lintOk,
       tscOk,
@@ -452,6 +543,11 @@ export async function runDecisionBuildLoop(
         files,
         tree: lastTree,
         spec,
+        timings: aggregateTimings(
+          steps,
+          extractTelemetry?.latencyMs,
+          performance.now() - runStartedAt,
+        ),
         ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
       };
     }
@@ -471,6 +567,11 @@ export async function runDecisionBuildLoop(
         files,
         tree: lastTree,
         spec,
+        timings: aggregateTimings(
+          steps,
+          extractTelemetry?.latencyMs,
+          performance.now() - runStartedAt,
+        ),
         ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
       };
     }
@@ -485,6 +586,7 @@ export async function runDecisionBuildLoop(
     files,
     tree: lastTree,
     spec,
+    timings: aggregateTimings(steps, extractTelemetry?.latencyMs, performance.now() - runStartedAt),
     ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
   };
 }

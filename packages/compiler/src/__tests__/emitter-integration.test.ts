@@ -420,6 +420,39 @@ function shapeTrees(): readonly { readonly name: string; readonly tree: DecidedU
         list__has_empty_state: true,
       },
     ),
+    // 5. Task 10E STEP 1 — reserved-field collisions: the spec still lists
+    //    title/done (plus a duplicate "title" — case variants like "Title"
+    //    are additionally covered at the tree level in jsx-emitter tests,
+    //    where raw --spec input skips the field-name regex). The dedup must
+    //    drop ALL reserved names so the emitted Item type carries each
+    //    property exactly once (TS2300/TS1117 guard).
+    make(
+      "reserved-collision-fields",
+      [
+        { name: "title", label: "Title", kind: "text" },
+        { name: "done", label: "Done", kind: "boolean" },
+        { name: "title", label: "Title (dup)", kind: "text" },
+        {
+          name: "priority",
+          label: "Priority",
+          kind: "enum",
+          enumValues: ["low", "medium", "high"],
+        },
+      ],
+      {
+        activeRegions: ["filter_tabs", "form", "list"],
+        answers: { tailwind__mode: "dark", layout__primary_display: "checklist" },
+      },
+      {
+        form__engine: "react_state",
+        form__has_enum_select: true,
+        list__item_style: "divider_rows",
+        list__has_toggle_checkbox: true,
+        list__has_delete_button: true,
+        list__has_enum_badge: true,
+        list__has_empty_state: true,
+      },
+    ),
   ];
 }
 
@@ -446,7 +479,7 @@ function runTsc(appRoot: string): { status: number; output: string } {
   }
 }
 
-describe("emitter integration — real tsc --noEmit over 4 decided shapes", () => {
+describe("emitter integration — real tsc --noEmit over 5 decided shapes", () => {
   for (const { name, tree } of shapeTrees()) {
     it(`shape "${name}" compiles with zero tsc errors and zero oxlint findings`, () => {
       const root = stageCanvas();
@@ -467,6 +500,29 @@ describe("emitter integration — real tsc --noEmit over 4 decided shapes", () =
       expect(readFileSync(join(root, workspacePath), "utf8")).toContain('"use client";');
     }, 240_000);
   }
+
+  it("Task 10E STEP 1: reserved fields are deduplicated out of the emitted Item type", () => {
+    const { tree } = shapeTrees().find((shape) => shape.name === "reserved-collision-fields") as {
+      name: string;
+      tree: DecidedUiTree;
+    };
+    const vfs = createVfs();
+    emitDecidedUiTree(tree, vfs);
+    const workspace = vfs.readFile("src/components/todo-workspace.tsx");
+    // The built-in title exists exactly once; no duplicated properties.
+    const itemType = workspace.slice(workspace.indexOf("type TodoItem = {"));
+    const itemBody = itemType.slice(0, itemType.indexOf("};"));
+    for (const property of ["id", "title", "priority", "done"]) {
+      expect(
+        itemBody.split(`${property}:`).length - 1,
+        `Item.${property} must appear exactly once`,
+      ).toBe(1);
+    }
+    expect(itemBody).not.toContain("Title:");
+    // The state seed and the form carry title exactly once too.
+    expect(workspace.split("const [title, setTitle]").length - 1).toBe(1);
+    expect(workspace.split("title: title.trim(),").length - 1).toBe(1);
+  });
 
   it("emits ZERO imports missing from requiredShadcnComponents across all shapes", () => {
     for (const { tree } of shapeTrees()) {

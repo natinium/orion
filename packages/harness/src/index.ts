@@ -23,12 +23,26 @@ export {
   type KernelMode,
 } from "./kernel";
 
-// Dev-server supervision (orion dev / build --watch)
+// Dev-server supervision (orion dev / build --watch) + detached lifecycle
+// (orion dev start --open / stop / status — Task 10E STEP 5)
 export {
   startDevServer,
   probeHealthUrl,
+  startDetachedDevServer,
+  stopDetachedDevServer,
+  devServerStatus,
+  openInBrowser,
+  readDevPid,
+  readDevPort,
+  isPidAlive,
   DEFAULT_DEV_PORT,
   DEV_BOOT_TIMEOUT_MS,
+  DEV_PID_FILE,
+  DEV_LOG_FILE,
+  type DetachedDevServerDeps,
+  type DetachedDevServerStart,
+  type DetachedDevServerStatus,
+  type DetachedDevServerStop,
   type DevServerHealth,
   type DevServerOptions,
   type DevServerSupervisor,

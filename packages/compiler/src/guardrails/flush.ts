@@ -68,6 +68,14 @@ export interface FlushOptions {
    * `true` for sync-style flows; user-owned files still go through conflicts.
    */
   readonly machineOwnedUpdate?: boolean;
+  /**
+   * Files the CURRENT decision-loop run already created/updated in earlier
+   * steps (Task 10E STEP 2). A multi-step repair MUST be allowed to update
+   * its own earlier output without `--overwrite` — these paths are classified
+   * as loop-owned updates instead of user-owned conflicts. Pre-existing user
+   * files are unaffected.
+   */
+  readonly loopOwnedPaths?: readonly string[];
 }
 
 /** Internal classification of one VFS entry against real disk. */
@@ -82,6 +90,13 @@ type FlushAction =
 function isMachineOwned(relPath: string): boolean {
   return relPath === "orion.json" || relPath.startsWith(".orion/");
 }
+
+/**
+ * Marker line inside the machine-managed canvas smoke test. A disk file that
+ * still carries it is Orion-generated output (not a user document), so the
+ * Decision Loop may regenerate it with the new workspace (Task 10E STEP 3).
+ */
+export const GENERATED_CANVAS_TEST_MARKER = "Machine-managed by Orion";
 
 /** Env files merge keys instead of conflicting. */
 function isEnvFile(relPath: string): boolean {
@@ -149,6 +164,9 @@ export async function flushVfsWithGuardrails(options: FlushOptions): Promise<Flu
   const dryRun = options.dryRun === true || options.diff === true;
   const isTTY = options.isTTY ?? process.stdout.isTTY ?? false;
   const machineOwnedUpdate = options.machineOwnedUpdate ?? true;
+  const loopOwned = new Set(
+    (options.loopOwnedPaths ?? []).map((path) => path.replaceAll("\\", "/")),
+  );
   const root = resolveRoot(options.projectRoot);
 
   // Pass 1 — classify every entry (no writes; unsafe paths abort here).
@@ -186,9 +204,19 @@ export async function flushVfsWithGuardrails(options: FlushOptions): Promise<Flu
       continue;
     }
 
-    // The pristine canvas placeholder and additive-only dependency merges
-    // are Orion-owned by contract — replace/apply without prompting.
+    // Loop-owned: this run wrote the file in an earlier step — updating it
+    // again is the repair path, not a user conflict (Task 10E STEP 2).
+    if (loopOwned.has(relPath)) {
+      actions.set(relPath, { content: intended, kind: "machine-update" });
+      continue;
+    }
+
+    // The machine-managed canvas smoke test, the pristine canvas placeholder
+    // and additive-only dependency merges are Orion-owned by contract —
+    // replace/apply without prompting.
     if (
+      (relPath === "src/__tests__/base-smoke.test.tsx" &&
+        diskContent.includes(GENERATED_CANVAS_TEST_MARKER)) ||
       isPristineCanvasPlaceholder(diskContent) ||
       (relPath === "package.json" && isAdditiveDependencyMerge(diskContent, intended))
     ) {

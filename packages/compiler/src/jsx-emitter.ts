@@ -1,6 +1,11 @@
 import { EXIT_CODES, OrionError } from "@orionstack/core";
-import { deriveRequiredShadcnComponents, type DecidedUiTree } from "@orionstack/ai";
+import {
+  dedupeReservedItemFields,
+  deriveRequiredShadcnComponents,
+  type DecidedUiTree,
+} from "@orionstack/ai";
 import { createVfs, type VirtualFileSystem } from "./vfs";
+import { GENERATED_CANVAS_TEST_MARKER } from "./guardrails/flush";
 
 /**
  * Pure deterministic TSX emitter (Task 10B STEP 4, revised Task 10D STEP 4).
@@ -113,8 +118,14 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   const hasTabs = regionTypes.has("filter_tabs");
   const hasStats = regionTypes.has("stats_bar");
 
-  const enumFields = tree.fields.filter((field) => field.kind === "enum");
-  const textFields = tree.fields.filter((field) => field.kind === "text");
+  // Task 10E STEP 1: `title` (primary text) is a BUILT-IN item property the
+  // emitter manages itself — spec fields describe only EXTRA custom fields.
+  // Specs that still list `title`/`done`/`id`/`createdAt` (case-insensitive)
+  // are deduplicated so the emitted Item type, seed literals, form inputs and
+  // object literals can never carry a duplicate property (TS2300/TS1117).
+  const extraFields = dedupeReservedItemFields(tree.fields);
+  const enumFields = extraFields.filter((field) => field.kind === "enum");
+  const textFields = extraFields.filter((field) => field.kind === "text");
   const hasEnumField = enumFields.length > 0;
 
   const hasToggle =
@@ -160,7 +171,7 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
     deriveRequiredShadcnComponents({
       regions: tree.regions,
       outerSurface: tree.layout.outerSurface,
-      fields: tree.fields,
+      fields: extraFields,
       componentOptions: tree.componentOptions,
     }),
   );
@@ -255,7 +266,8 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   const itemFields = hasList
     ? [
         "  id: string;",
-        ...tree.fields.map(
+        "  title: string;",
+        ...extraFields.map(
           (field) => `  ${field.name}: ${field.kind === "boolean" ? "boolean" : "string"};`,
         ),
         ...(needsDone ? ["  done: boolean;"] : []),
@@ -263,7 +275,8 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
     : "";
   const itemLiteral = [
     "id: crypto.randomUUID(),",
-    ...tree.fields.map((field) =>
+    "title: title.trim(),",
+    ...extraFields.map((field) =>
       field.kind === "boolean"
         ? `${field.name}: Boolean(${field.name}),`
         : `${field.name}: ${field.name}.trim(),`,
@@ -306,7 +319,8 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
     stateLines.push('  const [filter, setFilter] = useState<string>("all");');
   }
   if (hasForm && !useTanstackForm) {
-    for (const field of tree.fields) {
+    stateLines.push('  const [title, setTitle] = useState("");');
+    for (const field of extraFields) {
       stateLines.push(
         field.kind === "enum"
           ? `  const [${field.name}, set${pascalCase(field.name)}] = useState<string>(${pascalCase(field.name)}_VALUES[0]);`
@@ -356,7 +370,8 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   const tanstackFormBlock =
     useTanstackForm && hasForm
       ? `  const formSchema = z.object({
-${tree.fields
+    title: z.string().min(1, "Required"),
+${extraFields
   .map((field) =>
     field.kind === "text"
       ? `    ${field.name}: z.string().min(1, "Required"),`
@@ -367,7 +382,8 @@ ${tree.fields
 
   const form = useForm({
     defaultValues: {
-${tree.fields
+      title: "",
+${extraFields
   .map((field) =>
     field.kind === "boolean"
       ? `      ${field.name}: false,`
@@ -384,7 +400,8 @@ ${tree.fields
           ? `setItems((current) => [
         {
           id: crypto.randomUUID(),
-          ${tree.fields.map((field) => `${field.name}: value.${field.name}`).join(", ")},
+          title: value.title.trim(),
+          ${extraFields.map((field) => `${field.name}: value.${field.name}`).join(", ")},
           ${needsDone ? "done: false," : ""}
         },
         ...current,
@@ -400,6 +417,7 @@ ${tree.fields
     hasForm && !useTanstackForm
       ? `  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (title.trim() === "") return;
 ${textFields.map((field) => `    if (${field.name}.trim() === "") return;`).join("\n")}
     ${
       hasList
@@ -409,7 +427,8 @@ ${textFields.map((field) => `    if (${field.name}.trim() === "") return;`).join
     ]);`
         : "// No item region decided — the validated submit simply resets."
     }
-${tree.fields
+    setTitle("");
+${extraFields
   .map((field) =>
     field.kind === "enum"
       ? `    set${pascalCase(field.name)}(${pascalCase(field.name)}_VALUES[0]);`
@@ -423,7 +442,8 @@ ${tree.fields
 
   // ── table setup ───────────────────────────────────────────────────────
   const searchableFieldNames = [
-    ...tree.fields.filter((field) => field.kind !== "boolean").map((field) => `item.${field.name}`),
+    "item.title",
+    ...extraFields.filter((field) => field.kind !== "boolean").map((field) => `item.${field.name}`),
     "item.id",
   ];
   const tableSetup = !isTable
@@ -456,11 +476,12 @@ ${tree.fields
     () =>
       todoColumnHelper.columns([
 ${[
-  ...tree.fields.map(
+  '        todoColumnHelper.accessor("title", { header: "Title" }),',
+  ...extraFields.map(
     (field) =>
       `        todoColumnHelper.accessor("${field.name}", { header: ${JSON.stringify(field.label)} }),`,
   ),
-  ...(needsDone ? [`        todoColumnHelper.accessor("done", { header: "Done" }),`] : []),
+  ...(needsDone ? ['        todoColumnHelper.accessor("done", { header: "Done" }),'] : []),
 ].join("\n")}
       ]),
     [],
@@ -483,7 +504,34 @@ ${[
   let formJsx = "";
   if (hasForm && useTanstackForm) {
     const fieldJsx: string[] = [];
-    for (const field of tree.fields) {
+    // The built-in `title` input always leads the form (Task 10E STEP 1).
+    fieldJsx.push(`        <form.Field name="title">
+          {(field) => (
+            <label className="flex flex-col gap-1 text-sm">
+              {"Title"}
+              ${
+                hasTextarea
+                  ? `<Textarea
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) =>
+                  field.handleChange(event.target.value)
+                }
+                placeholder=${JSON.stringify(tree.inputPlaceholder)}
+              />`
+                  : `<Input
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                  field.handleChange(event.target.value)
+                }
+                placeholder=${JSON.stringify(tree.inputPlaceholder)}
+              />`
+              }
+            </label>
+          )}
+        </form.Field>`);
+    for (const field of extraFields) {
       const label = JSON.stringify(field.label);
       if (field.kind === "enum" && hasEnumSelect) {
         fieldJsx.push(`        <form.Field name="${field.name}">
@@ -560,7 +608,27 @@ ${fieldJsx.join("\n")}
         </form>`;
   } else if (hasForm) {
     const fieldJsx: string[] = [];
-    for (const field of tree.fields) {
+    // The built-in `title` input always leads the form (Task 10E STEP 1).
+    fieldJsx.push(
+      hasTextarea
+        ? `        <label className="flex flex-col gap-1 text-sm">
+          {"Title"}
+          <Textarea
+            value={title}
+            onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => setTitle(event.target.value)}
+            placeholder=${JSON.stringify(tree.inputPlaceholder)}
+          />
+        </label>`
+        : `        <label className="flex flex-col gap-1 text-sm">
+          {"Title"}
+          <Input
+            value={title}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => setTitle(event.target.value)}
+            placeholder=${JSON.stringify(tree.inputPlaceholder)}
+          />
+        </label>`,
+    );
+    for (const field of extraFields) {
       const label = JSON.stringify(field.label);
       if (field.kind === "enum" && hasEnumSelect) {
         fieldJsx.push(`        <div className="flex flex-col gap-1 text-sm">
@@ -704,7 +772,8 @@ ${fieldJsx.join("\n")}
           </div>
         </div>`;
   } else if (hasList) {
-    const displayField = textFields[0]?.name ?? "value";
+    // `title` is the built-in primary display property (Task 10E STEP 1).
+    const displayField = "title";
     const itemChildren: string[] = [];
     if (hasToggle) {
       itemChildren.push(`              <Checkbox
@@ -869,6 +938,34 @@ ${bodyBlocks}
     </main>
   );
 }
+`;
+}
+
+/**
+ * Generates the machine-managed canvas smoke test for a compiled workspace
+ * (Task 10E STEP 3). The file carries {@link GENERATED_CANVAS_TEST_MARKER}
+ * content so `orion build` may regenerate it for the new workspace without
+ * prompting; `vitest.setup.ts` (overlay) polyfills `ResizeObserver` /
+ * `matchMedia` so the REAL Radix `<Select>`/`<Tabs>`/`<Checkbox>` render
+ * cleanly under jsdom with zero `ResizeObserver is not defined` errors.
+ */
+export function generateCanvasSmokeTest(tree: DecidedUiTree): string {
+  const Workspace = `${pascalCase(tree.entityName)}Workspace`;
+  const headingAssertion = tree.layout.hasHeader
+    ? `\n    expect(screen.getByRole("heading", { name: ${JSON.stringify(tree.heading)} })).toBeTruthy();`
+    : "";
+  return `// ${GENERATED_CANVAS_TEST_MARKER} — regenerated by \`orion build\` for the
+// compiled workspace. Remove this marker line to own the file by hand.
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { ${Workspace} } from "../components/${tree.entityName}-workspace";
+
+describe("${tree.entityName} workspace smoke", () => {
+  it("renders the generated workspace without runtime errors", () => {
+    render(<${Workspace} />);${headingAssertion}
+    expect(document.body.textContent?.length ?? 0).toBeGreaterThan(0);
+  });
+});
 `;
 }
 

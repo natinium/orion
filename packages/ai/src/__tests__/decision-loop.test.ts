@@ -335,4 +335,83 @@ describe("runDecisionBuildLoop", () => {
     expect(seen).toEqual([0]);
     expect(result.steps[0]?.pass1?.structuralKeys.length).toBeGreaterThan(0);
   });
+
+  it("Task 10E STEP 4c: aggregates per-stage timings onto every outcome", async () => {
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      callbacks: {
+        compile: async () => ({
+          ok: true,
+          files: ["src/app/page.tsx"],
+          timings: {
+            shadcnMs: 12,
+            emitMs: 3,
+            flushMs: 4,
+            oxfmtMs: 5,
+            pnpmInstallMs: 0,
+          },
+        }),
+        verifyLint: async () => ({ ok: true, output: "" }),
+        verifyTypecheck: async () => ({ ok: true, output: "" }),
+      },
+    });
+    expect(result.done).toBe(true);
+    expect(result.timings.totalMs).toBeGreaterThanOrEqual(0);
+    // Compiler-internals flow through, decision-call latencies come from the
+    // real call telemetry, and no-extract runs omit the key entirely.
+    expect(result.timings.shadcnMs).toBeGreaterThanOrEqual(12);
+    expect(result.timings.emitMs).toBeGreaterThanOrEqual(3);
+    expect(result.timings.decisionPass1Ms).toBeGreaterThanOrEqual(0);
+    expect(result.timings.decisionCompleteMs).toBeGreaterThanOrEqual(0);
+    expect("extractMs" in result.timings).toBe(false);
+    // Per-step timings ride the telemetry entries too.
+    expect(result.steps[0]?.timings?.compileMs).toBeGreaterThanOrEqual(0);
+    expect(result.steps[0]?.timings?.shadcnMs).toBe(12);
+  });
+
+  it("Task 10E STEP 2: step 1 compile failure → step 2 retry succeeds (loop-level repair path)", async () => {
+    // The dogfood bug: a multi-step run threw MISSING_REQUIRED_FLAGS on the
+    // SECOND compile because the first step's own output counted as
+    // user-owned. The loop contract: compile receives the step number and is
+    // invoked again cleanly — the user-owned plumbing itself is covered by
+    // the compiler's loop-ownership tests.
+    const model = createMockDecisionModel([
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_UNMET_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_MET_TURN,
+    ]);
+    const compileSteps: number[] = [];
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      callbacks: {
+        compile: async (_tree, step) => {
+          compileSteps.push(step);
+          // Step 0 "conflicts" with itself; the retry (step 1) succeeds.
+          return {
+            ok: step >= 1,
+            files: ["src/app/page.tsx", "src/components/todo-workspace.tsx"],
+          };
+        },
+        verifyLint: async () => ({ ok: true, output: "" }),
+        verifyTypecheck: async () => ({ ok: true, output: "" }),
+      },
+    });
+    expect(result.done).toBe(true);
+    expect(compileSteps).toEqual([0, 1]);
+    expect(result.steps.length).toBe(2);
+    expect(result.steps[0]?.done).toBe(false);
+    expect(result.steps[1]?.done).toBe(true);
+  });
 });

@@ -388,11 +388,23 @@ async function main() {
     }
     log("✓ ~/.npmrc byte-identical (zero-touch verified)");
 
+    // Task 10E STEP 6: teach every coding agent the 4-step fast path by
+    // installing the bundled SKILL.md into ~/.agents/skills/orion/ and
+    // ~/.claude/skills/orion/ right after a successful local install.
+    const skillInstall = run("orion", ["skill", "install", "--json"]);
+    if (!skillInstall.ok) {
+      throw new Error(
+        `orion skill install failed (exit ${skillInstall.status}): ${skillInstall.output.slice(-400)}`,
+      );
+    }
+    log("✓ SKILL.md installed to ~/.agents/skills/orion/ + ~/.claude/skills/orion/");
+
     log("");
     log("  Next steps:");
     log('    orion key "<YOUR_GEMINI_API_KEY>"     # one-time — OS keychain / 0600 file');
     log("    orion key test                        # live smoke against the decision API");
     log("    orion init my-app --yes --json        # scaffold + build in one shot");
+    log("    orion dev start --open --json         # live dev server + browser, returns at once");
     log("");
   } catch (error) {
     exitCode = 1;

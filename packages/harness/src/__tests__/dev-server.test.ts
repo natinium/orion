@@ -203,3 +203,126 @@ describe("startDevServer", () => {
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   }, 15_000);
 });
+
+// ── Detached lifecycle (Task 10E STEP 5): start --open / stop / status ────
+
+import { mkdtempSync } from "node:fs";
+import {
+  DEV_PID_FILE,
+  devServerStatus,
+  isPidAlive,
+  openInBrowser,
+  readDevPid,
+  readDevPort,
+  startDetachedDevServer,
+  stopDetachedDevServer,
+  type DetachedDevServerDeps,
+} from "../dev-server";
+import { existsSync, readFileSync } from "node:fs";
+
+describe("detached dev server (orion dev start/stop/status)", () => {
+  it("boots detached, records pid:port, returns immediately, and stops cleanly", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-detached-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    const deps: DetachedDevServerDeps = { env: { CI: "true" } };
+
+    const port = 4310 + (process.pid % 500);
+    const start = await startDetachedDevServer({ projectRoot, port }, deps);
+    expect(start.alreadyRunning).toBe(false);
+    expect(start.opened).toBe(false); // CI guard kept the browser closed
+    expect(start.url).toBe(`http://127.0.0.1:${port}`);
+    expect(start.pid).toBeGreaterThan(0);
+    expect(existsSync(join(projectRoot, DEV_PID_FILE))).toBe(true);
+    expect(readFileSync(join(projectRoot, DEV_PID_FILE), "utf8").trim()).toBe(
+      `${start.pid}:${port}`,
+    );
+    expect(existsSync(join(projectRoot, ".orion/dev.log"))).toBe(true);
+
+    // Idempotent second start → alreadyRunning, SAME pid (no duplicate spawn).
+    const second = await startDetachedDevServer({ projectRoot, port }, deps);
+    expect(second.alreadyRunning).toBe(true);
+    expect(second.pid).toBe(start.pid);
+
+    const status = await devServerStatus(projectRoot, deps);
+    expect(status).toMatchObject({ running: true, pid: start.pid, healthy: true });
+
+    const stop = await stopDetachedDevServer(projectRoot, deps);
+    expect(stop.stopped).toBe(true);
+    expect(stop.pid).toBe(start.pid);
+    expect(existsSync(join(projectRoot, DEV_PID_FILE))).toBe(false);
+    const stopped = await devServerStatus(projectRoot, deps);
+    expect(stopped.running).toBe(false);
+    rmSync(projectRoot, { force: true, recursive: true });
+  }, 30_000);
+
+  it("respawns fresh when the pid file is stale (dead process)", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-stale-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    // A dead-but-integer pid (spawn a short-lived node to get a real dead pid).
+    const dead = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+    await new Promise((resolve) => dead.on("exit", resolve));
+    mkdirSync(join(projectRoot, ".orion"), { recursive: true });
+    writeFileSync(join(projectRoot, DEV_PID_FILE), `${dead.pid}:${4711}\n`, "utf8");
+
+    const start = await startDetachedDevServer(
+      { projectRoot, port: 4311 + (process.pid % 500) },
+      { env: { CI: "true" } },
+    );
+    expect(start.alreadyRunning).toBe(false);
+    expect(start.pid).not.toBe(dead.pid);
+    await stopDetachedDevServer(projectRoot);
+    rmSync(projectRoot, { force: true, recursive: true });
+  }, 30_000);
+
+  it("throws CONFIG_INVALID outside a project (no package.json)", async () => {
+    const empty = mkdtempSync(join(tmpdir(), "orion-dev-empty-"));
+    await expect(
+      startDetachedDevServer({ projectRoot: empty }, { env: { CI: "true" } }),
+    ).rejects.toThrow(/orion init/);
+    rmSync(empty, { force: true, recursive: true });
+  });
+
+  it("openInBrowser respects the CI / ORION_NO_OPEN guards and picks the OS command", async () => {
+    const calls: { args: readonly string[]; cmd: string }[] = [];
+    const spawnImpl = ((cmd: string, args: readonly string[]) => {
+      calls.push({ args, cmd });
+      return { unref() {} } as never;
+    }) as never as typeof spawn;
+    // CI runners set CI=true in process.env — the spawn-path run must pass
+    // an explicit env override instead of inheriting the CI guard.
+    const noCi = { spawnImpl, env: { CI: undefined } } as DetachedDevServerDeps;
+    expect(await openInBrowser("http://127.0.0.1:3000", noCi)).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.cmd).toBe(
+      process.platform === "win32"
+        ? "cmd.exe"
+        : process.platform === "darwin"
+          ? "open"
+          : "xdg-open",
+    );
+    expect(await openInBrowser("http://127.0.0.1:3000", { env: { CI: "true" } } as never)).toBe(
+      false,
+    );
+    expect(
+      await openInBrowser("http://127.0.0.1:3000", { env: { ORION_NO_OPEN: "true" } } as never),
+    ).toBe(false);
+    expect(calls).toHaveLength(1); // guarded runs never spawned
+  });
+
+  it("parses pid:port pid files and rejects garbage", () => {
+    const root = mkdtempSync(join(tmpdir(), "orion-dev-pid-"));
+    mkdirSync(join(root, ".orion"), { recursive: true });
+    writeFileSync(join(root, DEV_PID_FILE), "1234:4567\n", "utf8");
+    expect(readDevPid(root)).toBe(1234);
+    expect(readDevPort(root)).toBe(4567);
+    writeFileSync(join(root, DEV_PID_FILE), "junk\n", "utf8");
+    expect(readDevPid(root)).toBeUndefined();
+    expect(readDevPort(root)).toBe(3000);
+    expect(isPidAlive(process.pid)).toBe(true);
+    rmSync(root, { force: true, recursive: true });
+  });
+});

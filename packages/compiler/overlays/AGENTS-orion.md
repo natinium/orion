@@ -16,12 +16,14 @@ CLI; this section is Orion's overlay. Read both.
 
 ## Non-negotiable rules
 
-1. **Drive Orion instead of inventing boilerplate.** Build through Orion's
-   shell-first surfaces — `orion build "<prompt>" --json` (decision-loop UI
-   assembly), `orion check --json` (gates), `orion dev` (live watch).
-   Optional deep inspection: `orion cli search "<query>"`, `orion schema <key>`,
-   `orion decide "<prompt>"`. Do not hand-write shadcn setup, theme token
-   blocks, or component variants when Orion can decide and emit them.
+1. **Follow the 4-step fast path — do not explore.** `.agents/skills/orion/SKILL.md`
+   (and `.claude/skills/orion/SKILL.md`) is the canonical agent guide:
+   `orion init . --yes --json` → `orion dev start --open --json` →
+   `orion build "<prompt>" --json` → `orion check --json`. Optional deep
+   inspection (`orion cli search "<query>"`, `orion schema <key>`) only when
+   overriding one specific library flag. Do not hand-write shadcn setup,
+   theme token blocks, or component variants when Orion can decide and emit
+   them.
 2. **Keep the canvas zero-lock-in.** Never add `@orionstack/*` runtime
    imports inside `src/`. Every emitted file is standard, readable,
    idiomatic React/TypeScript that any developer or harness can edit.

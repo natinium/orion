@@ -19,6 +19,7 @@ export const BASE_DEPENDENCIES: Readonly<Record<string, string>> = {
 /** npm devDependencies layered onto the official scaffold (tooling). */
 export const BASE_DEV_DEPENDENCIES: Readonly<Record<string, string>> = {
   "@testing-library/dom": "10.4.2",
+  "@testing-library/jest-dom": "6.10.0",
   "@testing-library/react": "16.3.3",
   "@types/node": "24.19.5",
   "@types/react": "19.3.4",

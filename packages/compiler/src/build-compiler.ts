@@ -9,7 +9,11 @@ import {
   decidedThemeMode,
 } from "./ast/decided-theme";
 import { formatPathsWithOxfmt } from "./format";
-import { emitDecidedUiTree, mergeRequiredDependencies } from "./jsx-emitter";
+import {
+  emitDecidedUiTree,
+  generateCanvasSmokeTest,
+  mergeRequiredDependencies,
+} from "./jsx-emitter";
 import { installShadcnComponents } from "./shadcn-cache";
 import { createVfs, type VirtualFileSystem } from "./vfs";
 import { flushVfsWithGuardrails, type FlushResult, type PromptOverwrite } from "./guardrails/flush";
@@ -44,6 +48,21 @@ export interface CompileDecidedTreeOptions {
   readonly cacheDir?: string;
   /** Fetch override forwarded to the shadcn cache (tests). */
   readonly fetchFn?: typeof fetch;
+  /**
+   * Files earlier steps of the SAME decision-loop run already wrote — they
+   * may be updated again without tripping the user-owned guard (10E STEP 2).
+   */
+  readonly loopOwnedPaths?: readonly string[];
+}
+
+/** Per-stage wall-clock timings for one compile (Task 10E STEP 4c). */
+export interface CompileTimingsMs {
+  readonly shadcnMs: number;
+  readonly emitMs: number;
+  readonly flushMs: number;
+  readonly oxfmtMs: number;
+  readonly pnpmInstallMs: number;
+  readonly totalMs: number;
 }
 
 export interface CompileDecidedTreeResult {
@@ -58,6 +77,8 @@ export interface CompileDecidedTreeResult {
   readonly flush: FlushResult;
   /** Human-readable output for diagnostics (loop telemetry). */
   readonly output: string;
+  /** Per-stage wall-clock timings (Task 10E STEP 4c). */
+  readonly timingsMs: CompileTimingsMs;
 }
 
 /** Reads a project file, or undefined when absent. */
@@ -113,6 +134,7 @@ export async function compileDecidedTree(
   options: CompileDecidedTreeOptions,
 ): Promise<CompileDecidedTreeResult> {
   const { projectRoot, tree } = options;
+  const compileStartedAt = performance.now();
 
   if (!existsSync(join(projectRoot, "components.json"))) {
     throw new OrionError(
@@ -127,7 +149,8 @@ export async function compileDecidedTree(
 
   const vfs: VirtualFileSystem = createVfs();
 
-  // 1. shadcn components from the official registry (cached).
+  // 1. shadcn components from the official registry (cached, parallel waves).
+  const shadcnStartedAt = performance.now();
   const shadcn = await installShadcnComponents({
     projectRoot,
     components: tree.requiredShadcnComponents,
@@ -135,9 +158,16 @@ export async function compileDecidedTree(
     ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
     ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
   });
+  const shadcnMs = performance.now() - shadcnStartedAt;
 
-  // 2. Pure TSX emission.
+  // 2. Pure TSX emission + the regenerated machine-managed canvas smoke test.
+  const emitStartedAt = performance.now();
   const emitted: string[] = [...emitDecidedUiTree(tree, vfs)];
+  if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
+    vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
+    emitted.push("src/__tests__/base-smoke.test.tsx");
+  }
+  const emitMs = performance.now() - emitStartedAt;
 
   // 3. Decided theme tokens + light/dark mode.
   const globalsCss = readProjectFile(projectRoot, "src/app/globals.css");
@@ -172,7 +202,9 @@ export async function compileDecidedTree(
     );
   }
 
-  // 5. Guardrail flush + oxfmt.
+  // 5. Guardrail flush + oxfmt. Earlier steps of the SAME loop run own their
+  //    output — updating it again is the repair path, not a conflict.
+  const flushStartedAt = performance.now();
   const flush = await flushVfsWithGuardrails({
     projectRoot,
     vfs,
@@ -180,22 +212,50 @@ export async function compileDecidedTree(
     ...(options.diff === undefined ? {} : { diff: options.diff === true }),
     ...(options.overwrite === undefined ? {} : { overwrite: options.overwrite === true }),
     ...(options.promptOverwrite === undefined ? {} : { promptOverwrite: options.promptOverwrite }),
+    ...(options.loopOwnedPaths === undefined ? {} : { loopOwnedPaths: options.loopOwnedPaths }),
   });
+  const flushMs = performance.now() - flushStartedAt;
   const files = [...flush.written, ...flush.updated];
+  let oxfmtMs = 0;
   if (files.length > 0 && options.dryRun !== true) {
+    const oxfmtStartedAt = performance.now();
     try {
       formatPathsWithOxfmt(projectRoot, files);
     } catch {
       // oxfmt failures never fail the compile — the loop's lint gate owns
       // formatting violations with full output.
     }
+    oxfmtMs = performance.now() - oxfmtStartedAt;
   }
 
-  // 6. Install merged dependencies (unless --no-install / dry-run).
+  // 6. Install merged dependencies (unless --no-install / dry-run) — and
+  //    ONLY when a required package is actually missing from the manifest OR
+  //    from node_modules (Task 10E STEP 4b: a retry step whose dependencies
+  //    are already present must not pay another full install).
   let installRan = false;
+  let pnpmInstallMs = 0;
   let installOutput = "";
-  if (mergedDependencies.length > 0 && options.dryRun !== true && options.noInstall !== true) {
+  const missingOnDisk = requiredDeps.filter(
+    (name) => !existsSync(join(projectRoot, "node_modules", name, "package.json")),
+  );
+  if (
+    requiredDeps.length > 0 &&
+    missingOnDisk.length === 0 &&
+    mergedDependencies.length === 0 &&
+    options.dryRun !== true &&
+    options.noInstall !== true
+  ) {
+    installOutput =
+      "all required packages already present in package.json and node_modules — install skipped";
+  }
+  if (
+    (mergedDependencies.length > 0 || missingOnDisk.length > 0) &&
+    options.dryRun !== true &&
+    options.noInstall !== true
+  ) {
+    const installStartedAt = performance.now();
     const install = runProjectInstall(projectRoot);
+    pnpmInstallMs = performance.now() - installStartedAt;
     installRan = true;
     installOutput = install.output;
     if (!install.ok) {
@@ -205,6 +265,14 @@ export async function compileDecidedTree(
         mergedDependencies,
         installRan,
         flush,
+        timingsMs: {
+          shadcnMs,
+          emitMs,
+          flushMs,
+          oxfmtMs,
+          pnpmInstallMs,
+          totalMs: performance.now() - compileStartedAt,
+        },
         output: `${resolveProjectPackageManager(projectRoot)} install failed:\n${installOutput}`,
       };
     }
@@ -216,6 +284,14 @@ export async function compileDecidedTree(
     mergedDependencies,
     installRan,
     flush,
+    timingsMs: {
+      shadcnMs,
+      emitMs,
+      flushMs,
+      oxfmtMs,
+      pnpmInstallMs,
+      totalMs: performance.now() - compileStartedAt,
+    },
     output: [
       shadcn.cacheHits > 0
         ? `shadcn cache hits: ${shadcn.cacheHits}/${shadcn.components.length}`
