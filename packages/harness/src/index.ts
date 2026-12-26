@@ -35,6 +35,7 @@ export {
   readDevPid,
   readDevPort,
   isPidAlive,
+  isDevServerPidAlive,
   DEFAULT_DEV_PORT,
   DEV_BOOT_TIMEOUT_MS,
   DEV_PID_FILE,

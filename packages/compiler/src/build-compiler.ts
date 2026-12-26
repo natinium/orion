@@ -13,13 +13,20 @@ import {
   emitDecidedUiTree,
   generateCanvasSmokeTest,
   mergeRequiredDependencies,
+  type EmitWaveStage,
 } from "./jsx-emitter";
 import { installShadcnComponents } from "./shadcn-cache";
 import { createVfs, type VirtualFileSystem } from "./vfs";
-import { flushVfsWithGuardrails, type FlushResult, type PromptOverwrite } from "./guardrails/flush";
+import {
+  flushVfsWithGuardrails,
+  PRISTINE_TRACKED_PATHS,
+  sha256Hex,
+  type FlushResult,
+  type PromptOverwrite,
+} from "./guardrails/flush";
 
 /**
- * Build compiler (Task 10B STEP 4) — the loop's `compile` callback.
+ * Build compiler (Task 10B STEP 4, revised Task 10E STEP 4, Task 10G STEP 2/4).
  *
  * Orchestrates the deterministic pipeline for one decided tree:
  * shadcn registry cache (official upstream payloads) → pure TSX emitter →
@@ -27,6 +34,22 @@ import { flushVfsWithGuardrails, type FlushResult, type PromptOverwrite } from "
  * VFS guardrail flush → oxfmt. `--no-install` / `--dry-run` are honored;
  * the actual `pnpm install` runs only when real deps were merged and the
  * run is not a preview.
+ *
+ * Task 10G STEP 4 — progressive live HMR waves: when `progressive` is set
+ * (auto-enabled by the CLI while a dev server is live), the decided UI is
+ * flushed in up to 4 COMPILABLE waves — theme & shell → +input form →
+ * +display list & badges → +filter tabs/stats — so a live dev server
+ * visibly assembles the app wave-by-wave in the browser. The single
+ * `pnpm install` and every shadcn component land BEFORE wave 1, so no wave
+ * can ever trigger a Next.js broken-import error overlay. Every wave
+ * flushes through the same guardrails and produces valid TS; the final
+ * wave's output is byte-identical to a non-progressive compile.
+ *
+ * Task 10G STEP 2 — pristineHashes: `.orion/scaffold.json`'s recorded
+ * post-init hashes let a clean canvas update `page.tsx` / `layout.tsx` /
+ * `globals.css` / the smoke test WITHOUT `--overwrite` (the user never
+ * edited them), and the record is refreshed with the post-oxfmt hashes of
+ * everything the build wrote so repeat builds stay clean too.
  */
 
 export interface CompileDecidedTreeOptions {
@@ -53,6 +76,38 @@ export interface CompileDecidedTreeOptions {
    * may be updated again without tripping the user-owned guard (10E STEP 2).
    */
   readonly loopOwnedPaths?: readonly string[];
+  /**
+   * Progressive live HMR mode (Task 10G STEP 4): flush the decided UI in up
+   * to 4 compilable waves. Auto-enabled by the CLI when `--watch` is set or
+   * a detached dev server is alive; dry-run keeps the single atomic flush.
+   */
+  readonly progressive?: boolean;
+  /**
+   * Wave pause override in ms (Task 10G STEP 4). Default:
+   * `ORION_PROGRESSIVE_DELAY_MS` env, else 450ms when progressive (real
+   * Turbopack HMR paint time), else 0. Tests pass `0`.
+   */
+  readonly waveDelayMs?: number;
+  /** Per-wave flush sink (stderr progress + tests). */
+  readonly onWaveFlush?: (event: WaveFlushEvent) => void;
+  /** Sleep override for deterministic wave delays in tests. */
+  readonly sleep?: (ms: number) => Promise<void>;
+}
+
+/** One progressive wave's guarded flush, reported to `onWaveFlush` (10G STEP 4). */
+export interface WaveFlushEvent {
+  /** Canonical wave number 1..4 (skipped features keep their number). */
+  readonly wave: number;
+  /** The always-4 wave denominator (`HMR Wave n/4`). */
+  readonly totalWaves: 4;
+  /** Human label (`theme & shell`, `input form`, …). */
+  readonly label: string;
+  /** The emission stage this wave flushed. */
+  readonly stage: EmitWaveStage;
+  /** Files the wave's guarded flush wrote or updated. */
+  readonly files: readonly string[];
+  /** Delay slept AFTER this wave's flush (0 for the final wave). */
+  readonly delayMs: number;
 }
 
 /** Per-stage wall-clock timings for one compile (Task 10E STEP 4c). */
@@ -67,13 +122,13 @@ export interface CompileTimingsMs {
 
 export interface CompileDecidedTreeResult {
   readonly ok: boolean;
-  /** Files the flush wrote (or planned under dry-run). */
+  /** Files the flushes wrote (or planned under dry-run). */
   readonly files: readonly string[];
   /** Dependency packages merged into package.json this run. */
   readonly mergedDependencies: readonly string[];
   /** Whether `pnpm install` ran. */
   readonly installRan: boolean;
-  /** Full guardrail outcome. */
+  /** Full guardrail outcome (the FINAL flush; wave flushes ride `waves`). */
   readonly flush: FlushResult;
   /** Human-readable output for diagnostics (loop telemetry). */
   readonly output: string;
@@ -87,28 +142,14 @@ export interface CompileDecidedTreeResult {
    * reported `shadcnMs / pnpmInstallMs / emitMs / oxfmtMs` as `0`.
    */
   readonly timings: CompileStageTimings;
-}
-
-/** Reads a project file, or undefined when absent. */
-function readProjectFile(projectRoot: string, relPath: string): string | undefined {
-  const path = join(projectRoot, relPath);
-  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
-}
-
-/** Builds the loop-facing stage-timing view (Task 10F STEP 4). */
-function stageTimings(
-  shadcnMs: number,
-  emitMs: number,
-  flushMs: number,
-  oxfmtMs: number,
-  pnpmInstallMs: number,
-): CompileStageTimings {
-  return { shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs };
+  /** Progressive wave events in flush order (empty when non-progressive). */
+  readonly waves: readonly WaveFlushEvent[];
 }
 
 /** The `.orion/scaffold.json` record `orion init` writes (machine-owned). */
 interface ScaffoldRecord {
   readonly packageManager?: string;
+  readonly pristineHashes?: Record<string, string>;
 }
 
 /**
@@ -144,6 +185,118 @@ function runProjectInstall(projectRoot: string): { ok: boolean; output: string }
   };
 }
 
+/** Loads the scaffold record + pristine hashes, or undefined when absent/unreadable. */
+function loadPristineRecord(projectRoot: string):
+  | {
+      record: Record<string, unknown>;
+      pristineHashes: Record<string, string>;
+    }
+  | undefined {
+  const recordPath = join(projectRoot, ".orion", "scaffold.json");
+  if (!existsSync(recordPath)) {
+    return undefined;
+  }
+  try {
+    const record = JSON.parse(readFileSync(recordPath, "utf8")) as Record<string, unknown>;
+    const raw = record["pristineHashes"];
+    const pristineHashes =
+      typeof raw === "object" && raw !== null ? { ...(raw as Record<string, string>) } : {};
+    return { record, pristineHashes };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Refreshes `pristineHashes` with the post-oxfmt disk content of every
+ * tracked file this build actually wrote (Task 10G STEP 2) so REPEAT builds
+ * stay clean without `--overwrite` while a manual user edit still trips the
+ * guard. Rides the guarded flush (`.orion/**` is machine-owned) — the
+ * guarded writer stays the only disk writer.
+ */
+async function refreshPristineHashes(
+  projectRoot: string,
+  entityName: string,
+  writtenOrUpdated: readonly string[],
+  pristine: { record: Record<string, unknown>; pristineHashes: Record<string, string> },
+): Promise<void> {
+  const tracked = new Set<string>([
+    ...PRISTINE_TRACKED_PATHS,
+    `src/components/${entityName}-workspace.tsx`,
+  ]);
+  const refreshed = { ...pristine.pristineHashes };
+  let changed = false;
+  for (const relPath of writtenOrUpdated) {
+    if (!tracked.has(relPath)) {
+      continue;
+    }
+    const absolute = join(projectRoot, relPath);
+    if (!existsSync(absolute)) {
+      continue;
+    }
+    const hash = sha256Hex(readFileSync(absolute, "utf8"));
+    if (refreshed[relPath] !== hash) {
+      refreshed[relPath] = hash;
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return;
+  }
+  const refreshVfs = createVfs();
+  refreshVfs.writeFile(
+    ".orion/scaffold.json",
+    `${JSON.stringify({ ...pristine.record, pristineHashes: refreshed }, null, 2)}\n`,
+  );
+  await flushVfsWithGuardrails({
+    projectRoot,
+    vfs: refreshVfs,
+    machineOwnedUpdate: true,
+  });
+}
+
+/** Builds the loop-facing stage-timing view (Task 10F STEP 4). */
+function stageTimings(
+  shadcnMs: number,
+  emitMs: number,
+  flushMs: number,
+  oxfmtMs: number,
+  pnpmInstallMs: number,
+): CompileStageTimings {
+  return { shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs };
+}
+
+/** Reads a project file, or undefined when absent. */
+function readProjectFile(projectRoot: string, relPath: string): string | undefined {
+  const path = join(projectRoot, relPath);
+  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+}
+
+/** Deterministic default wave sleep (real timers). */
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Plans the progressive wave stages for the tree (Task 10G STEP 4): wave 1
+ * (theme & shell) and wave 4 (final complete emission + smoke test) ALWAYS
+ * fire; the form wave and the display wave fire only when their feature was
+ * decided, keeping their canonical numbers so `HMR Wave n/4` stays stable.
+ */
+function planWaves(
+  tree: DecidedUiTree,
+): readonly { readonly wave: number; readonly label: string; readonly stage: EmitWaveStage }[] {
+  const regionTypes = new Set(tree.regions.map((region) => region.type));
+  const hasForm = regionTypes.has("form");
+  const hasList = regionTypes.has("list") || regionTypes.has("table");
+  return [
+    { wave: 1, label: "theme & shell", stage: "shell" },
+    ...(hasForm ? [{ wave: 2, label: "input form", stage: "form" as const }] : []),
+    ...(hasList ? [{ wave: 3, label: "display list & badges", stage: "display" as const }] : []),
+    { wave: 4, label: "filter tabs & stats", stage: "complete" as const },
+  ];
+}
+
 /**
  * Compiles one decided tree into the project. Throws typed OrionErrors for
  * structural problems (missing canvas, unpinned dependency); gate results
@@ -166,9 +319,24 @@ export async function compileDecidedTree(
     );
   }
 
+  const pristine = loadPristineRecord(projectRoot);
+  const waveDelayMs = (() => {
+    if (options.waveDelayMs !== undefined) {
+      return Math.max(0, options.waveDelayMs);
+    }
+    const raw = Number(
+      process.env["ORION_PROGRESSIVE_DELAY_MS"] ?? (options.progressive === true ? 450 : 0),
+    );
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  })();
+  const sleep = options.sleep ?? defaultSleep;
+
   const vfs: VirtualFileSystem = createVfs();
 
   // 1. shadcn components from the official registry (cached, parallel waves).
+  //    Task 10G STEP 4: this happens BEFORE wave 1 in progressive mode too —
+  //    every wave can then import its components without a broken-import
+  //    error overlay.
   const shadcnStartedAt = performance.now();
   const shadcn = await installShadcnComponents({
     projectRoot,
@@ -179,31 +347,21 @@ export async function compileDecidedTree(
   });
   const shadcnMs = performance.now() - shadcnStartedAt;
 
-  // 2. Pure TSX emission + the regenerated machine-managed canvas smoke test.
-  const emitStartedAt = performance.now();
-  const emitted: string[] = [...emitDecidedUiTree(tree, vfs)];
-  if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
-    vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
-    emitted.push("src/__tests__/base-smoke.test.tsx");
-  }
-  const emitMs = performance.now() - emitStartedAt;
-
-  // 3. Decided theme tokens + light/dark mode.
+  // 2. Decided theme tokens + light/dark mode (flushed by wave 1 or the
+  //    single atomic flush).
   const globalsCss = readProjectFile(projectRoot, "src/app/globals.css");
   if (globalsCss !== undefined && Object.keys(tree.themeTokens).length > 0) {
     vfs.writeFile("src/app/globals.css", applyThemeTokensToGlobals(globalsCss, tree.themeTokens));
-    emitted.push("src/app/globals.css");
   }
   const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
   if (layoutSource !== undefined) {
     const updatedLayout = applyThemeModeToLayout(layoutSource, decidedThemeMode(tree));
     if (updatedLayout !== layoutSource) {
       vfs.writeFile("src/app/layout.tsx", updatedLayout);
-      emitted.push("src/app/layout.tsx");
     }
   }
 
-  // 4. Pinned dependency merge (package.json through the same guardrails).
+  // 3. Pinned dependency merge (package.json through the same guardrails).
   //    Merges BOTH the engine deps the tree requires AND the real npm deps
   //    the upstream shadcn payloads declare (`cn`, `radix-ui`, …) — live
   //    new-york-v4 payloads import `cn` from the `cn` package (Task 10C fix).
@@ -213,7 +371,6 @@ export async function compileDecidedTree(
   if (packageJsonSource !== undefined && requiredDeps.length > 0) {
     const merged = mergeRequiredDependencies(packageJsonSource, requiredDeps, PINNED_VERSIONS);
     vfs.writeFile("package.json", merged);
-    emitted.push("package.json");
     const before = JSON.parse(packageJsonSource) as { dependencies?: Record<string, string> };
     const after = JSON.parse(merged) as { dependencies?: Record<string, string> };
     mergedDependencies = Object.keys(after.dependencies ?? {}).filter(
@@ -221,20 +378,196 @@ export async function compileDecidedTree(
     );
   }
 
-  // 5. Guardrail flush + oxfmt. Earlier steps of the SAME loop run own their
-  //    output — updating it again is the repair path, not a conflict.
-  const flushStartedAt = performance.now();
-  const flush = await flushVfsWithGuardrails({
-    projectRoot,
-    vfs,
-    dryRun: options.dryRun === true,
-    ...(options.diff === undefined ? {} : { diff: options.diff === true }),
-    ...(options.overwrite === undefined ? {} : { overwrite: options.overwrite === true }),
-    ...(options.promptOverwrite === undefined ? {} : { promptOverwrite: options.promptOverwrite }),
-    ...(options.loopOwnedPaths === undefined ? {} : { loopOwnedPaths: options.loopOwnedPaths }),
-  });
-  const flushMs = performance.now() - flushStartedAt;
-  const files = [...flush.written, ...flush.updated];
+  const progressive = options.progressive === true && options.dryRun !== true;
+  const ownedPaths = new Set<string>(
+    (options.loopOwnedPaths ?? []).map((path) => path.replaceAll("\\", "/")),
+  );
+
+  // Shared install decision (Task 10E STEP 4b): only when a required package
+  // is actually missing from the manifest or from node_modules.
+  const missingOnDisk = requiredDeps.filter(
+    (name) => !existsSync(join(projectRoot, "node_modules", name, "package.json")),
+  );
+  const installNeeded =
+    (mergedDependencies.length > 0 || missingOnDisk.length > 0) &&
+    options.dryRun !== true &&
+    options.noInstall !== true;
+  const installSkippedNote =
+    !installNeeded &&
+    requiredDeps.length > 0 &&
+    missingOnDisk.length === 0 &&
+    mergedDependencies.length === 0 &&
+    options.dryRun !== true &&
+    options.noInstall !== true
+      ? "all required packages already present in package.json and node_modules — install skipped"
+      : "";
+
+  const files: string[] = [];
+  const waveEvents: WaveFlushEvent[] = [];
+  let emitMs = 0;
+  let flushMs = 0;
+  let finalFlush: FlushResult | undefined;
+  let installRan = false;
+  let pnpmInstallMs = 0;
+  let installOutput = "";
+
+  /** One guarded flush: accumulates files, ownership, and timings. */
+  const runFlush = async (): Promise<FlushResult> => {
+    const flushStartedAt = performance.now();
+    const flush = await flushVfsWithGuardrails({
+      projectRoot,
+      vfs,
+      dryRun: options.dryRun === true,
+      ...(options.diff === undefined ? {} : { diff: options.diff === true }),
+      ...(options.overwrite === undefined ? {} : { overwrite: options.overwrite === true }),
+      ...(options.promptOverwrite === undefined
+        ? {}
+        : { promptOverwrite: options.promptOverwrite }),
+      ...(ownedPaths.size === 0 ? {} : { loopOwnedPaths: [...ownedPaths] }),
+      ...(pristine === undefined ? {} : { pristineHashes: pristine.pristineHashes }),
+    });
+    flushMs += performance.now() - flushStartedAt;
+    for (const path of [...flush.written, ...flush.updated, ...flush.merged.map((m) => m.path)]) {
+      if (!files.includes(path)) {
+        files.push(path);
+      }
+      ownedPaths.add(path);
+    }
+    finalFlush = flush;
+    return flush;
+  };
+
+  /** Runs the shared install step; ok:false output means the caller returns. */
+  const runInstallIfNeeded = (): { failed: boolean } => {
+    if (!installNeeded) {
+      return { failed: false };
+    }
+    const installStartedAt = performance.now();
+    const install = runProjectInstall(projectRoot);
+    pnpmInstallMs = performance.now() - installStartedAt;
+    installRan = true;
+    installOutput = install.output;
+    return { failed: !install.ok };
+  };
+
+  if (!progressive) {
+    // ── Single atomic flush (the historical, non-progressive path) ──────
+    const emitStartedAt = performance.now();
+    const emitted: string[] = [...emitDecidedUiTree(tree, vfs)];
+    if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
+      vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
+      emitted.push("src/__tests__/base-smoke.test.tsx");
+    }
+    emitMs = performance.now() - emitStartedAt;
+
+    const flush = await runFlush();
+
+    const install = runInstallIfNeeded();
+    if (install.failed) {
+      return {
+        ok: false,
+        files,
+        mergedDependencies,
+        installRan,
+        flush,
+        timings: stageTimings(shadcnMs, emitMs, flushMs, 0, pnpmInstallMs),
+        timingsMs: {
+          shadcnMs,
+          emitMs,
+          flushMs,
+          oxfmtMs: 0,
+          pnpmInstallMs,
+          totalMs: performance.now() - compileStartedAt,
+        },
+        waves: waveEvents,
+        output: `${resolveProjectPackageManager(projectRoot)} install failed:\n${installOutput}`,
+      };
+    }
+  } else {
+    // ── Progressive live HMR waves (Task 10G STEP 4) ────────────────────
+    // Pre-wave: flush the merged package.json + run the SINGLE install so
+    // no wave can ever import a missing package (zero error overlays).
+    if (installNeeded && mergedDependencies.length > 0 && packageJsonSource !== undefined) {
+      const depsVfs = createVfs();
+      depsVfs.writeFile(
+        "package.json",
+        mergeRequiredDependencies(packageJsonSource, requiredDeps, PINNED_VERSIONS),
+      );
+      const depsFlushStartedAt = performance.now();
+      const depsFlush = await flushVfsWithGuardrails({
+        projectRoot,
+        vfs: depsVfs,
+        ...(ownedPaths.size === 0 ? {} : { loopOwnedPaths: [...ownedPaths] }),
+        ...(pristine === undefined ? {} : { pristineHashes: pristine.pristineHashes }),
+      });
+      flushMs += performance.now() - depsFlushStartedAt;
+      for (const path of [...depsFlush.updated, ...depsFlush.written]) {
+        if (!files.includes(path)) {
+          files.push(path);
+        }
+        ownedPaths.add(path);
+      }
+    }
+    const preInstall = runInstallIfNeeded();
+    if (preInstall.failed) {
+      return {
+        ok: false,
+        files,
+        mergedDependencies,
+        installRan,
+        flush: finalFlush ?? {
+          conflicts: [],
+          dryRun: false,
+          merged: [],
+          skipped: [],
+          updated: [],
+          written: [],
+        },
+        timings: stageTimings(shadcnMs, emitMs, flushMs, 0, pnpmInstallMs),
+        timingsMs: {
+          shadcnMs,
+          emitMs,
+          flushMs,
+          oxfmtMs: 0,
+          pnpmInstallMs,
+          totalMs: performance.now() - compileStartedAt,
+        },
+        waves: waveEvents,
+        output: `${resolveProjectPackageManager(projectRoot)} install failed:\n${installOutput}`,
+      };
+    }
+
+    const stages = planWaves(tree);
+    for (const [index, plan] of stages.entries()) {
+      const isFinalWave = index === stages.length - 1;
+      const emitStartedAt = performance.now();
+      emitDecidedUiTree(tree, vfs, { waveStage: plan.stage });
+      if (isFinalWave && existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
+        vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
+      }
+      emitMs += performance.now() - emitStartedAt;
+
+      const flush = await runFlush();
+      const delayMs = isFinalWave ? 0 : waveDelayMs;
+      const event: WaveFlushEvent = {
+        wave: plan.wave,
+        totalWaves: 4,
+        label: plan.label,
+        stage: plan.stage,
+        files: [...flush.written, ...flush.updated],
+        delayMs,
+      };
+      waveEvents.push(event);
+      options.onWaveFlush?.(event);
+      if (delayMs > 0) {
+        await sleep(delayMs);
+      }
+    }
+  }
+
+  // 4. oxfmt over the accumulated file set (after the FINAL flush — both
+  //    paths). oxfmt failures never fail the compile — the loop's lint gate
+  //    owns formatting violations with full output.
   let oxfmtMs = 0;
   if (files.length > 0 && options.dryRun !== true) {
     const oxfmtStartedAt = performance.now();
@@ -247,56 +580,22 @@ export async function compileDecidedTree(
     oxfmtMs = performance.now() - oxfmtStartedAt;
   }
 
-  // 6. Install merged dependencies (unless --no-install / dry-run) — and
-  //    ONLY when a required package is actually missing from the manifest OR
-  //    from node_modules (Task 10E STEP 4b: a retry step whose dependencies
-  //    are already present must not pay another full install).
-  let installRan = false;
-  let pnpmInstallMs = 0;
-  let installOutput = "";
-  const missingOnDisk = requiredDeps.filter(
-    (name) => !existsSync(join(projectRoot, "node_modules", name, "package.json")),
-  );
-  if (
-    requiredDeps.length > 0 &&
-    missingOnDisk.length === 0 &&
-    mergedDependencies.length === 0 &&
-    options.dryRun !== true &&
-    options.noInstall !== true
-  ) {
-    installOutput =
-      "all required packages already present in package.json and node_modules — install skipped";
+  // 5. Pristine-hash refresh (Task 10G STEP 2): the post-oxfmt disk content
+  //    of every tracked file this build wrote becomes the new pristine
+  //    record, so repeat builds stay clean and user edits still conflict.
+  if (pristine !== undefined && files.length > 0 && options.dryRun !== true) {
+    await refreshPristineHashes(projectRoot, tree.entityName, files, pristine);
   }
-  if (
-    (mergedDependencies.length > 0 || missingOnDisk.length > 0) &&
-    options.dryRun !== true &&
-    options.noInstall !== true
-  ) {
-    const installStartedAt = performance.now();
-    const install = runProjectInstall(projectRoot);
-    pnpmInstallMs = performance.now() - installStartedAt;
-    installRan = true;
-    installOutput = install.output;
-    if (!install.ok) {
-      return {
-        ok: false,
-        files,
-        mergedDependencies,
-        installRan,
-        flush,
-        timings: stageTimings(shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs),
-        timingsMs: {
-          shadcnMs,
-          emitMs,
-          flushMs,
-          oxfmtMs,
-          pnpmInstallMs,
-          totalMs: performance.now() - compileStartedAt,
-        },
-        output: `${resolveProjectPackageManager(projectRoot)} install failed:\n${installOutput}`,
-      };
-    }
-  }
+
+  const flush = finalFlush as FlushResult;
+  const timingsMs = {
+    shadcnMs,
+    emitMs,
+    flushMs,
+    oxfmtMs,
+    pnpmInstallMs,
+    totalMs: performance.now() - compileStartedAt,
+  };
 
   return {
     ok: flush.conflicts.length === 0 || options.overwrite === true,
@@ -305,22 +604,19 @@ export async function compileDecidedTree(
     installRan,
     flush,
     timings: stageTimings(shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs),
-    timingsMs: {
-      shadcnMs,
-      emitMs,
-      flushMs,
-      oxfmtMs,
-      pnpmInstallMs,
-      totalMs: performance.now() - compileStartedAt,
-    },
+    timingsMs,
+    waves: waveEvents,
     output: [
       shadcn.cacheHits > 0
         ? `shadcn cache hits: ${shadcn.cacheHits}/${shadcn.components.length}`
         : "",
       mergedDependencies.length > 0 ? `merged deps: ${mergedDependencies.join(", ")}` : "",
-      installOutput,
+      installRan ? installOutput : installSkippedNote,
       flush.conflicts.length > 0
         ? `conflicts: ${flush.conflicts.map((conflict) => conflict.path).join(", ")}`
+        : "",
+      waveEvents.length > 0
+        ? `progressive waves: ${waveEvents.map((wave) => `${wave.wave}/4`).join(" → ")}`
         : "",
     ]
       .filter((line) => line !== "")

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolve, sep } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
@@ -76,6 +77,15 @@ export interface FlushOptions {
    * files are unaffected.
    */
   readonly loopOwnedPaths?: readonly string[];
+  /**
+   * Pristine post-`orion init` content hashes (Task 10G STEP 2), loaded from
+   * `.orion/scaffold.json`. When the on-disk content of a conflicting target
+   * still hashes to its recorded pristine value, the user has NOT edited it
+   * since init and the Decision Loop may update it cleanly WITHOUT
+   * `--overwrite`; a hash mismatch (manual user edit) keeps the strict
+   * MISSING_REQUIRED_FLAGS conflict guard.
+   */
+  readonly pristineHashes?: Readonly<Record<string, string>>;
 }
 
 /** Internal classification of one VFS entry against real disk. */
@@ -144,6 +154,37 @@ function isAdditiveDependencyMerge(diskContent: string, intended: string): boole
   } catch {
     return false;
   }
+}
+
+/**
+ * Files whose PRISTINE post-`orion init` SHA-256 rides `.orion/scaffold.json`
+ * (Task 10G STEP 2). Shared by `orion init` (writes the hashes) and the build
+ * compiler (loads + refreshes them after a successful build).
+ */
+export const PRISTINE_TRACKED_PATHS = [
+  "src/app/page.tsx",
+  "src/app/layout.tsx",
+  "src/app/globals.css",
+  "src/__tests__/base-smoke.test.tsx",
+] as const;
+
+/** SHA-256 of a UTF-8 file content (the pristine-hash primitive). */
+export function sha256Hex(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+/**
+ * True when the on-disk content still matches the recorded PRISTINE
+ * post-`orion init` hash (Task 10G STEP 2): the user never edited the file,
+ * so Orion's own generated update may replace it without `--overwrite`.
+ */
+function isPristineRecordedContent(
+  relPath: string,
+  diskContent: string,
+  pristineHashes: Readonly<Record<string, string>> | undefined,
+): boolean {
+  const pristine = pristineHashes?.[relPath];
+  return pristine !== undefined && sha256Hex(diskContent) === pristine;
 }
 
 /**
@@ -220,6 +261,14 @@ export async function flushVfsWithGuardrails(options: FlushOptions): Promise<Flu
       isPristineCanvasPlaceholder(diskContent) ||
       (relPath === "package.json" && isAdditiveDependencyMerge(diskContent, intended))
     ) {
+      actions.set(relPath, { content: intended, kind: "machine-update" });
+      continue;
+    }
+
+    // Pristine recorded content (Task 10G STEP 2): the disk file still hashes
+    // to the `orion init` value — the user never touched it, so the guarded
+    // update proceeds cleanly instead of demanding `--overwrite`.
+    if (isPristineRecordedContent(relPath, diskContent, options.pristineHashes)) {
       actions.set(relPath, { content: intended, kind: "machine-update" });
       continue;
     }

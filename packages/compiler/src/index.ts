@@ -32,7 +32,11 @@ export type {
   PromptOverwrite,
   PromptOverwriteDecision,
 } from "./guardrails/flush";
-export { GENERATED_CANVAS_TEST_MARKER } from "./guardrails/flush";
+export {
+  GENERATED_CANVAS_TEST_MARKER,
+  PRISTINE_TRACKED_PATHS,
+  sha256Hex,
+} from "./guardrails/flush";
 
 // AST helpers
 export { addPluginToConfig, exportSchemaInIndex } from "./ast/config-mutator";
@@ -67,12 +71,14 @@ export {
   generateCanvasSmokeTest,
   mergeRequiredDependencies,
   type EmitDecidedUiTreeOptions,
+  type EmitWaveStage,
 } from "./jsx-emitter";
 export {
   compileDecidedTree,
   type CompileDecidedTreeOptions,
   type CompileDecidedTreeResult,
   type CompileTimingsMs,
+  type WaveFlushEvent,
 } from "./build-compiler";
 
 // Asset resolution & formatting (Task 10D: overlay resolver, no vendored template)
