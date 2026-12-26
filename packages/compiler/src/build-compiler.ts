@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EXIT_CODES, OrionError, PINNED_VERSIONS } from "@orionstack/core";
 import { detectPackageManager, runPackageManager } from "@orionstack/exec";
-import type { DecidedUiTree } from "@orionstack/ai";
+import type { CompileStageTimings, DecidedUiTree } from "@orionstack/ai";
 import {
   applyThemeModeToLayout,
   applyThemeTokensToGlobals,
@@ -77,14 +77,33 @@ export interface CompileDecidedTreeResult {
   readonly flush: FlushResult;
   /** Human-readable output for diagnostics (loop telemetry). */
   readonly output: string;
-  /** Per-stage wall-clock timings (Task 10E STEP 4c). */
+  /** Per-stage wall-clock timings including the compile total (Task 10E STEP 4c). */
   readonly timingsMs: CompileTimingsMs;
+  /**
+   * The SAME stage timings in the decision-loop `LoopCompileResult.timings`
+   * shape (Task 10F STEP 4): the loop's compile callback returns this result
+   * directly, so the sub-stage timings propagate to `orion build --json`
+   * structurally — the live Round 2 bug was the missing shape bridge, which
+   * reported `shadcnMs / pnpmInstallMs / emitMs / oxfmtMs` as `0`.
+   */
+  readonly timings: CompileStageTimings;
 }
 
 /** Reads a project file, or undefined when absent. */
 function readProjectFile(projectRoot: string, relPath: string): string | undefined {
   const path = join(projectRoot, relPath);
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+}
+
+/** Builds the loop-facing stage-timing view (Task 10F STEP 4). */
+function stageTimings(
+  shadcnMs: number,
+  emitMs: number,
+  flushMs: number,
+  oxfmtMs: number,
+  pnpmInstallMs: number,
+): CompileStageTimings {
+  return { shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs };
 }
 
 /** The `.orion/scaffold.json` record `orion init` writes (machine-owned). */
@@ -265,6 +284,7 @@ export async function compileDecidedTree(
         mergedDependencies,
         installRan,
         flush,
+        timings: stageTimings(shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs),
         timingsMs: {
           shadcnMs,
           emitMs,
@@ -284,6 +304,7 @@ export async function compileDecidedTree(
     mergedDependencies,
     installRan,
     flush,
+    timings: stageTimings(shadcnMs, emitMs, flushMs, oxfmtMs, pnpmInstallMs),
     timingsMs: {
       shadcnMs,
       emitMs,

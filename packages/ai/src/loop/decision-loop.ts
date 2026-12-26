@@ -21,13 +21,14 @@ import {
 } from "./grammar";
 import {
   buildDecidedUiTree,
+  synthesizeUiSpecFields,
   type DecidedUiTree,
   type Pass1Answers,
   type Pass2Answers,
 } from "./ui-tree";
 
 /**
- * The Bounded Decision Loop (Task 10B STEP 3).
+ * The Bounded Decision Loop (Task 10B STEP 3, revised Task 10F STEP 2).
  *
  * Hard invariants:
  * - Strictly decision-model driven: every choice comes from a real
@@ -36,7 +37,12 @@ import {
  * - Bounded: at most `maxSteps` iterations (default 8, hard cap 10).
  * - Terminates `{ done: true }` ONLY when oxlint AND tsc AND (when a probe
  *   URL is configured) HTTP 200-without-Next-error-overlay ALL pass AND the
- *   completion check (`is_goal_complete` noul probability) is >= 0.85.
+ *   completion check (`is_goal_complete` noul probability) clears the
+ *   calibrated threshold: `0.70` when every deterministic gate is green
+ *   (0.85 empirically over-rejected single-pass clean builds on
+ *   `gemini-decision-2` — live Round 2 scored 0.7593 on an all-green step),
+ *   `0.85` otherwise; an identical-repeat step with green gates and
+ *   confidence >= 0.65 also converges cleanly (borderline acceptance).
  * - Full step-by-step telemetry is returned for `--json` consumers.
  */
 
@@ -46,8 +52,30 @@ export const DEFAULT_MAX_STEPS = 8;
 /** Hard iteration ceiling (clamped, never exceeded). */
 export const MAX_LOOP_STEPS = 10;
 
-/** Completion-check probability required to declare the goal met. */
+/**
+ * Completion-check probability required when every deterministic gate
+ * (compile + oxlint + tsc + probe) already passed (Task 10F STEP 2).
+ */
+export const GOAL_COMPLETE_THRESHOLD_GATES_GREEN = 0.7;
+
+/**
+ * Completion-check probability required while any deterministic gate is
+ * still red (kept strict — a failing build must not declare victory).
+ */
 export const GOAL_COMPLETE_THRESHOLD = 0.85;
+
+/**
+ * Identical-repeat acceptance floor (Task 10F STEP 2): when step N repeats
+ * step N-1's exact decided tree AND gate status with ALL gates green, a
+ * completion confidence >= this value converges cleanly instead of burning
+ * identical retries.
+ */
+export const STALE_REPEAT_ACCEPT_THRESHOLD = 0.65;
+
+/** Calibrated completion threshold for the current gate status. */
+export function goalThresholdFor(allGatesGreen: boolean): number {
+  return allGatesGreen ? GOAL_COMPLETE_THRESHOLD_GATES_GREEN : GOAL_COMPLETE_THRESHOLD;
+}
 
 /** Result of one compiler callback invocation. */
 export interface LoopCompileResult {
@@ -138,6 +166,14 @@ export interface DecisionLoopOptions {
   /** Explicit extraction model instance (required only without --spec). */
   readonly extractModel?: Experimental_ExtractionModelV4;
   readonly extractModelId?: string;
+  /**
+   * Automatic fallback extraction model (Task 10F STEP 3): tried after the
+   * primary exhausts its retries. Wired by the registry when the caller did
+   * not pin an explicit extract model (`gemini-3.5-flash-lite` →
+   * `gemini-3.5-flash`).
+   */
+  readonly extractFallbackModel?: Experimental_ExtractionModelV4;
+  readonly extractFallbackModelId?: string;
   /** Iteration bound (default 8, hard cap 10). */
   readonly maxSteps?: number;
   /** Dev-server probe URL (--watch mode). */
@@ -173,6 +209,8 @@ export interface DecisionLoopStepTelemetry {
   readonly tscOk: boolean;
   readonly httpOk: boolean | undefined;
   readonly goalComplete: number | undefined;
+  /** The calibrated completion threshold this step was judged against. */
+  readonly goalThreshold: number;
   readonly done: boolean;
   readonly reason: string;
 }
@@ -187,6 +225,11 @@ export interface DecisionLoopResult {
   readonly spec: FreeformUiSpec;
   /** Aggregate wall-clock timings for the whole run (Task 10E STEP 4c). */
   readonly timings: DecisionRunTimings;
+  /**
+   * True when the stale-repeat circuit breaker stopped the run (Task 10F
+   * STEP 2) — the machine-readable signal behind the breaker reason.
+   */
+  readonly circuitBroken?: boolean;
   /** Real extraction-call usage (present ONLY in standalone mode, no --spec). */
   readonly extractTelemetry?: FreeformExtractTelemetry;
 }
@@ -274,9 +317,50 @@ function structuredDiagnosticsFrom(
   };
 }
 
-/** Canonical hash of (decided tree + diagnostics) for stale detection. */
-function iterationHash(tree: DecidedUiTree, diagnostics: LoopDiagnostics): string {
-  return createHash("sha256").update(JSON.stringify({ tree, diagnostics })).digest("hex");
+/**
+ * Canonical STRUCTURAL fingerprint of a decided tree (Task 10F STEP 2).
+ *
+ * Deliberately EXCLUDES `componentOptions` — the raw answer record carries
+ * per-call noul probabilities (`{ probability: 0.949 }`) that vary between
+ * otherwise-identical decide calls, which defeated the Task 10D breaker on
+ * live clean passes (Round 2 burned 7 identical retries, ~35s). Two steps
+ * that decide the SAME layout/regions/fields/components must fingerprint
+ * identically.
+ */
+function treeFingerprint(tree: DecidedUiTree): string {
+  return JSON.stringify({
+    appTitle: tree.appTitle,
+    entityName: tree.entityName,
+    heading: tree.heading,
+    subtitle: tree.subtitle ?? null,
+    inputPlaceholder: tree.inputPlaceholder,
+    submitLabel: tree.submitLabel,
+    emptyStateText: tree.emptyStateText,
+    fields: tree.fields,
+    filterLabels: tree.filterLabels ?? null,
+    layout: tree.layout,
+    regions: tree.regions,
+    themeTokens: tree.themeTokens,
+    requiredShadcnComponents: tree.requiredShadcnComponents,
+    requiredNpmDeps: tree.requiredNpmDeps,
+  });
+}
+
+/**
+ * Canonical repeat key: structural tree fingerprint + the exact deterministic
+ * gate status. Identical across two steps ⇒ re-deciding cannot change the
+ * outcome (the decisions and the compiler are deterministic functions of it).
+ */
+function repeatKey(
+  tree: DecidedUiTree,
+  compileOk: boolean,
+  lintOk: boolean,
+  tscOk: boolean,
+  httpOk: boolean,
+): string {
+  return createHash("sha256")
+    .update(`${treeFingerprint(tree)}\n${JSON.stringify({ compileOk, lintOk, tscOk, httpOk })}`)
+    .digest("hex");
 }
 
 /** Sums the per-step timings into the aggregate run report. */
@@ -319,7 +403,7 @@ export async function runDecisionBuildLoop(
   let lastTree: DecidedUiTree | undefined;
   let lastDiagnostics = "";
   let lastStructuredDiagnostics: LoopDiagnostics | undefined;
-  let lastIterationHash: string | undefined;
+  let lastRepeatKey: string | undefined;
 
   // --spec bypasses extraction entirely (zero extract calls).
   let spec: FreeformUiSpec;
@@ -330,7 +414,7 @@ export async function runDecisionBuildLoop(
   } else {
     if (options.extractModel === undefined) {
       throw new OrionError(
-        "No --spec provided and no extraction model configured — pass an explicit extractModel (gemini-3.5-flash) or a --spec file.",
+        "No --spec provided and no extraction model configured — pass an explicit extractModel (gemini-3.5-flash-lite) or a --spec file.",
         {
           code: "MISSING_REQUIRED_FLAGS",
           exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
@@ -342,7 +426,21 @@ export async function runDecisionBuildLoop(
       extractTelemetry = telemetry;
       options.onExtractTelemetry?.(telemetry);
     };
-    spec = await extractFreeformUiSpec(options.prompt, options.extractModel, sink);
+    // Task 10F STEP 3: the loop forwards its deterministic sleep/random so
+    // the extractor's jittered backoff is testable, plus the registry's
+    // automatic lite→flash fallback model when the caller did not pin one.
+    spec = await extractFreeformUiSpec(options.prompt, options.extractModel, sink, {
+      ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+      ...(options.random === undefined ? {} : { random: options.random }),
+      ...(options.extractFallbackModel === undefined
+        ? {}
+        : {
+            fallbackModel: options.extractFallbackModel,
+            ...(options.extractFallbackModelId === undefined
+              ? {}
+              : { fallbackModelId: options.extractFallbackModelId }),
+          }),
+    });
     extracted = true;
   }
 
@@ -397,8 +495,20 @@ export async function runDecisionBuildLoop(
       answers: pass1Raw,
     };
 
+    // Task 10F STEP 1: a decided priority/enum badge synthesizes the standard
+    // `priority` enum field into the effective spec when the extraction left
+    // none — Pass 2 can then decide the badge/Select rendering and the built
+    // tree ALWAYS matches the decided badges (buildDecidedUiTree applies the
+    // same synthesis, so direct --spec calls converge identically).
+    const effectiveSpec = synthesizeUiSpecFields(spec, pass1Raw);
+
     // ── Pass 2: child components for ONLY the active regions ───────────
-    const pass2Plan = buildPass2Questions(activeRegions, options.options, options.prompt, spec);
+    const pass2Plan = buildPass2Questions(
+      activeRegions,
+      options.options,
+      options.prompt,
+      effectiveSpec,
+    );
     let pass2Telemetry: DecisionCallTelemetry | undefined;
     let pass2Raw: Record<string, unknown> = {};
     if (Object.keys(pass2Plan.questions).length > 0) {
@@ -442,9 +552,24 @@ export async function runDecisionBuildLoop(
     const completion = await guardedDecide({
       model: options.decisionModel,
       modelId: options.decisionModelId,
+      // Task 10F STEP 2: the completion judge sees the FULL structured
+      // verification evidence — what was decided, what was installed, what
+      // was written, and every deterministic gate result — not just the bare
+      // lint/tsc booleans. Clear noul criteria make the calibration stable.
       state: {
         prompt: options.prompt,
         spec,
+        decidedLayout: {
+          rootShell: pass1Answers.rootShell,
+          outerSurface: pass1Answers.outerSurface,
+          maxWidth: pass1Answers.maxWidth,
+          hasHeader: pass1Answers.hasHeader,
+          primaryDisplay,
+        },
+        decidedRegions: activeRegions,
+        shadcnComponentsInstalled: tree.requiredShadcnComponents,
+        filesWritten: compile.files,
+        compileOk: compile.ok,
         lintOk: lint.ok,
         tscOk: tsc.ok,
         httpOk: http === undefined ? "not-probed" : http.ok,
@@ -455,10 +580,17 @@ export async function runDecisionBuildLoop(
         is_goal_complete: {
           type: "boolean",
           instructions:
-            "Given the shared state (the user's request and the verification results), judge whether the emitted UI fully satisfies the request with no remaining structural problems.",
+            "Judge whether the emitted UI build is COMPLETE and CORRECT for the user's request. " +
+            "The shared state carries the decided layout/regions, the installed shadcn components, " +
+            "the written files, and every deterministic verification gate.",
           criteria: {
-            true: "The emitted UI fully satisfies the request; nothing structural remains broken.",
-            false: "Something structural is still missing, wrong, or broken.",
+            true:
+              "Every deterministic gate passed (compileOk, lintOk, tscOk and, when probed, httpOk) " +
+              "AND the written files implement the decided layout, regions and components — the UI " +
+              "fully satisfies the request with nothing structural missing, wrong, or broken.",
+            false:
+              "Any deterministic gate failed, OR the emitted UI is missing a decided region/component, " +
+              "OR something structural is still missing, wrong, or broken relative to the request.",
           },
         },
       },
@@ -476,21 +608,49 @@ export async function runDecisionBuildLoop(
     const tscOk = tsc.ok;
     const compileOk = compile.ok;
     const httpOk = http === undefined ? true : http.ok && !http.hasNextErrorOverlay;
-    const goalMet = goalProbability !== undefined && goalProbability >= GOAL_COMPLETE_THRESHOLD;
-    const done = compileOk && lintOk && tscOk && httpOk && goalMet;
+    const allGatesGreen = compileOk && lintOk && tscOk && httpOk;
+    // Task 10F STEP 2: calibrated completion threshold — 0.70 once every
+    // deterministic gate is green (0.85 empirically over-rejected all-green
+    // single-pass builds on gemini-decision-2, live Round 2 scored 0.7593),
+    // 0.85 while any gate is still red.
+    const goalThreshold = goalThresholdFor(allGatesGreen);
+    const goalMet = goalProbability !== undefined && goalProbability >= goalThreshold;
+    const unmetGates = [
+      compileOk ? undefined : "compiler reported failure",
+      lintOk ? undefined : "oxlint failed",
+      tscOk ? undefined : "tsc failed",
+      http === undefined ? undefined : httpOk ? undefined : "dev-server probe failed",
+      goalMet ? undefined : `goal complete ${goalProbability ?? "n/a"} < ${goalThreshold}`,
+    ].filter((part) => part !== undefined);
+
+    // Canonical identical-repeat detection (Task 10F STEP 2): structural
+    // tree fingerprint + EXACT gate status — immune to the per-call noul
+    // probability jitter that defeated the Task 10D raw-answer hash on live
+    // clean passes (Round 2 burned 7 identical retries, ~35s). When step N
+    // repeats step N-1 exactly, re-deciding cannot change the outcome: a
+    // green-gate repeat with confidence >= 0.65 converges cleanly
+    // (borderline acceptance); anything else fails fast.
+    const currentRepeatKey = repeatKey(tree, compileOk, lintOk, tscOk, httpOk);
+    const isRepeat = lastRepeatKey !== undefined && currentRepeatKey === lastRepeatKey;
+    lastRepeatKey = currentRepeatKey;
+    const borderlineAccepted =
+      isRepeat &&
+      allGatesGreen &&
+      goalProbability !== undefined &&
+      goalProbability >= STALE_REPEAT_ACCEPT_THRESHOLD;
+    const circuitBroken = isRepeat && !borderlineAccepted;
+
+    const done = (allGatesGreen && goalMet) || borderlineAccepted;
     const reason = done
-      ? "all gates green and goal complete"
-      : [
-          compileOk ? undefined : "compiler reported failure",
-          lintOk ? undefined : "oxlint failed",
-          tscOk ? undefined : "tsc failed",
-          http === undefined ? undefined : httpOk ? undefined : "dev-server probe failed",
-          goalMet
-            ? undefined
-            : `goal complete ${goalProbability ?? "n/a"} < ${GOAL_COMPLETE_THRESHOLD}`,
-        ]
-          .filter((part) => part !== undefined)
-          .join("; ");
+      ? borderlineAccepted
+        ? `all gates green; accepted on identical repeat with borderline completion confidence ` +
+          `${goalProbability} (>= ${STALE_REPEAT_ACCEPT_THRESHOLD}) — re-deciding cannot change the outcome`
+        : "all gates green and goal complete"
+      : circuitBroken
+        ? `stale iteration circuit breaker: step ${step + 1} repeated the identical decided tree with ` +
+          `${allGatesGreen ? "green gates but confidence below acceptance" : "failing"} gates ` +
+          `(${unmetGates.join("; ")})`
+        : unmetGates.join("; ");
 
     const entry: DecisionLoopStepTelemetry = {
       step,
@@ -529,6 +689,7 @@ export async function runDecisionBuildLoop(
       tscOk,
       httpOk: http === undefined ? undefined : httpOk,
       goalComplete: goalProbability,
+      goalThreshold,
       done,
       reason,
     };
@@ -552,21 +713,19 @@ export async function runDecisionBuildLoop(
       };
     }
 
-    // Stale-iteration circuit breaker (Task 10D STEP 3): when the decided
-    // tree AND the gate diagnostics hash identically to the previous failing
-    // iteration, re-asking the same questions is guaranteed to reproduce the
-    // same failure — stop instead of burning the remaining API calls.
-    const currentHash = iterationHash(tree, structuredDiagnostics);
-    const isStale = lastIterationHash !== undefined && currentHash === lastIterationHash;
-    lastIterationHash = currentHash;
-    if (isStale) {
+    // Stale-repeat circuit breaker (Task 10F STEP 2, supersedes the Task 10D
+    // raw-answer hash): an identical tree + identical gate status means the
+    // loop can make no further progress — stop cleanly instead of burning
+    // the remaining decide calls on guaranteed-identical outcomes.
+    if (circuitBroken) {
       return {
         done: false,
-        reason: `stale iteration circuit breaker: step ${step + 1} repeated the identical decided tree with failing gates (${reason})`,
+        reason,
         steps,
         files,
         tree: lastTree,
         spec,
+        circuitBroken: true,
         timings: aggregateTimings(
           steps,
           extractTelemetry?.latencyMs,

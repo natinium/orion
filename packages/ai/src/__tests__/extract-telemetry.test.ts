@@ -8,8 +8,9 @@ import { createOrionGoogleRegistry, DEFAULT_EXTRACT_MODEL_ID } from "../provider
  *   injectable `fetchFn` — zero network, zero transitive imports);
  * - the optional telemetry sink receives the REAL usage + latency reading
  *   so benchmark consumers can account for standalone-mode extraction;
- * - the default extraction model id tracks the CURRENT Gemini generation
- *   (`gemini-2.5-flash` is retired for new Google API users).
+ * - the default extraction model tracks the CURRENT Gemini generation
+ *   (Task 10F STEP 3: `gemini-3.5-flash-lite`; `gemini-2.5-flash` is
+ *   retired for new Google API users).
  */
 
 const EXTRACTED_VALUES: Record<string, unknown> = {
@@ -61,14 +62,14 @@ describe("extractFreeformUiSpec telemetry", () => {
       (telemetry) => seen.push(telemetry),
     );
 
-    expect(DEFAULT_EXTRACT_MODEL_ID).toBe("gemini-3.5-flash");
+    expect(DEFAULT_EXTRACT_MODEL_ID).toBe("gemini-3.5-flash-lite");
     expect(spec.entityName).toBe("todo");
     expect(spec.heading).toBe("My Day");
     expect(spec.fields).toHaveLength(1);
     expect(requests).toHaveLength(1);
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({
-      modelId: "gemini-3.5-flash",
+      modelId: "gemini-3.5-flash-lite",
       inputTokens: 21,
       outputTokens: 34,
     });
@@ -93,7 +94,7 @@ describe("extractFreeformUiSpec telemetry", () => {
     // The extraction path must hit the chat wire (model id in the URL path +
     // `contents` array), proving `experimental_extract` rides the real
     // generateContent contract end-to-end.
-    expect(capturedUrl).toContain("/models/gemini-3.5-flash:generateContent");
+    expect(capturedUrl).toContain("/models/gemini-3.5-flash-lite:generateContent");
     expect(Array.isArray(capturedBody?.contents)).toBe(true);
   });
 });

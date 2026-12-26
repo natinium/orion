@@ -133,11 +133,104 @@ export interface Pass2Answers {
   readonly answers: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * Canonical BOOLEAN reader for decided component options (Task 10F STEP 1).
+ *
+ * Decision answers arrive in TWO shapes depending on the caller: the live
+ * decision loop stores the RAW Google-contract wrappers
+ * (`{ probability: 0.949 }`) while tests and hand-written specs use bare
+ * booleans. The historical dogfood bug: `componentOptions[key] === true`
+ * never matched a `{ probability }` wrapper, so decided
+ * `list__has_toggle_checkbox` / `list__has_priority_badges` flags silently
+ * dropped `checkbox`/`badge` from the install set. Both shapes read
+ * identically now; a probability >= 0.5 means true.
+ */
+export function optionBool(
+  answers: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback = false,
+): boolean {
+  const raw = answers[key] as { readonly probability?: unknown } | boolean | undefined;
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (raw !== undefined && raw !== null && typeof raw === "object") {
+    const probability = raw.probability;
+    if (typeof probability === "number") {
+      return probability >= 0.5;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Canonical CHOICE reader for decided component options (Task 10F STEP 1).
+ * Accepts the raw `{ choice: "…" }` wrapper AND bare strings.
+ */
+export function optionChoice(
+  answers: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback = "",
+): string {
+  const raw = answers[key] as { readonly choice?: unknown } | string | undefined;
+  if (typeof raw === "string") {
+    return raw;
+  }
+  if (raw !== undefined && raw !== null && typeof raw === "object") {
+    const choice = raw.choice;
+    if (typeof choice === "string" && choice !== "") {
+      return choice;
+    }
+  }
+  return fallback;
+}
+
+/** The standard priority field synthesized for decided-but-unextracted badges. */
+export const DEFAULT_PRIORITY_FIELD = {
+  name: "priority",
+  label: "Priority",
+  kind: "enum",
+  enumValues: ["low", "medium", "high"],
+} as const;
+
+/**
+ * Synthesizes the standard `priority` enum field when a badge decision
+ * (`list__has_priority_badges` / `list__has_enum_badge`) is TRUE but the
+ * extracted spec carries NO enum field to badge with (Task 10F STEP 1).
+ * Without this, `gemini-decision-2` decides priority badges (0.986) and the
+ * pipeline renders none — the app contradicts the decision record. Idempotent:
+ * an existing enum field wins, and a spec that already uses the
+ * `priority` name (any kind) is left untouched (no duplicate identifier).
+ */
+export function synthesizeUiSpecFields(
+  spec: FreeformUiSpec,
+  componentOptions: Readonly<Record<string, unknown>>,
+): FreeformUiSpec {
+  const badgesDecided =
+    optionBool(componentOptions, "list__has_priority_badges") ||
+    optionBool(componentOptions, "list__has_enum_badge");
+  if (!badgesDecided) {
+    return spec;
+  }
+  const hasEnumField = spec.fields.some((field) => field.kind === "enum");
+  if (hasEnumField) {
+    return spec;
+  }
+  const nameTaken = spec.fields.some(
+    (field) => field.name.toLowerCase() === DEFAULT_PRIORITY_FIELD.name,
+  );
+  if (nameTaken) {
+    return spec;
+  }
+  return { ...spec, fields: [...spec.fields, { ...DEFAULT_PRIORITY_FIELD }] };
+}
+
 /** Input shape for the shared shadcn-derivation (tree subset). */
 export interface ShadcnDerivationInput {
   readonly regions: readonly { readonly type: string }[];
   readonly outerSurface: string;
   readonly fields: readonly { readonly kind: string }[];
+  /** Raw decision answers (`{probability}`/`{choice}` wrappers or bare values). */
   readonly componentOptions: Readonly<Record<string, unknown>>;
 }
 
@@ -158,8 +251,10 @@ export function deriveRequiredShadcnComponents(input: ShadcnDerivationInput): re
   const hasTabs = regionTypes.has("filter_tabs");
   const hasEnumField = input.fields.some((field) => field.kind === "enum");
   const hasBoolField = input.fields.some((field) => field.kind === "boolean");
-  const hasToggle = hasList && !isTable && options["list__has_toggle_checkbox"] === true;
-  const hasDelete = hasList && options["list__has_delete_button"] === true;
+  // Task 10F STEP 1: read decided flags through the canonical wrapper-aware
+  // readers — raw `{ probability }` answers previously never matched `=== true`.
+  const hasToggle = hasList && !isTable && optionBool(options, "list__has_toggle_checkbox");
+  const hasDelete = hasList && optionBool(options, "list__has_delete_button");
   const hasClearCompleted = hasList && hasToggle && hasStats;
 
   // Button: submit (form), per-row delete, or clear-completed.
@@ -175,10 +270,10 @@ export function deriveRequiredShadcnComponents(input: ShadcnDerivationInput): re
   }
 
   if (hasForm) {
-    if (hasEnumField && options["form__has_enum_select"] !== false) {
+    if (hasEnumField && optionBool(options, "form__has_enum_select", true)) {
       components.add("select");
     }
-    if (options["form__input_kind"] === "textarea") {
+    if (optionChoice(options, "form__input_kind") === "textarea") {
       components.add("textarea");
     } else {
       components.add("input");
@@ -192,20 +287,24 @@ export function deriveRequiredShadcnComponents(input: ShadcnDerivationInput): re
 
   if (hasList && isTable) {
     components.add("table");
-    if (options["table__has_selection"] === true) {
+    if (optionBool(options, "table__has_selection")) {
       components.add("checkbox");
     }
     // The table search input is a real shadcn Input.
-    if (options["table__has_search"] === true) {
+    if (optionBool(options, "table__has_search")) {
       components.add("input");
     }
   } else if (hasList && hasToggle) {
     components.add("checkbox");
   }
+  // Badge: whenever the model decided priority/enum badges. `buildDecidedUiTree`
+  // synthesizes the standard `priority` enum field when the extracted spec has
+  // none, so the flag being true always implies a badgeable enum field here.
   if (
     hasList &&
     hasEnumField &&
-    (options["list__has_enum_badge"] === true || options["list__has_priority_badges"] === true)
+    (optionBool(options, "list__has_enum_badge") ||
+      optionBool(options, "list__has_priority_badges"))
   ) {
     components.add("badge");
   }
@@ -232,10 +331,12 @@ export function buildDecidedUiTree(
 ): DecidedUiTree {
   const allAnswers: Record<string, unknown> = { ...pass1.answers, ...pass2.answers };
 
-  // Task 10E STEP 1: the built-ins (id/title/done/createdAt) are managed by
-  // the emitter itself — a spec that lists them ("title", "done") must not
-  // reach the emitted Item type twice.
-  const fields = dedupeReservedItemFields(spec.fields);
+  // Task 10F STEP 1: a decided priority/enum badge without an extracted enum
+  // field synthesizes the standard `priority` field so the decided badges
+  // ALWAYS have something to render. Task 10E STEP 1: the built-ins
+  // (id/title/done/createdAt) are managed by the emitter itself — a spec that
+  // lists them ("title", "done") must not reach the emitted Item type twice.
+  const fields = dedupeReservedItemFields(synthesizeUiSpecFields(spec, allAnswers).fields);
 
   const requiredComponents = deriveRequiredShadcnComponents({
     regions: pass1.activeRegions.map((type) => ({ type })),
@@ -245,7 +346,7 @@ export function buildDecidedUiTree(
   });
 
   const requiredDeps = new Set<string>(["zod"]);
-  if (allAnswers["form__engine"] === "tanstack_form") {
+  if (optionChoice(allAnswers, "form__engine") === "tanstack_form") {
     for (const dep of ENGINE_DEPS.tanstack_form ?? []) {
       requiredDeps.add(dep);
     }
@@ -292,8 +393,11 @@ export function buildDecidedUiTree(
 /** Extracts `@theme` token overrides from decided tailwind options. */
 function pickThemeTokens(answers: Readonly<Record<string, unknown>>): Record<string, string> {
   const tokens: Record<string, string> = {};
-  const radius = answers["tailwind__radius"];
-  if (typeof radius === "string" && radius.trim() !== "") {
+  // Task 10F STEP 1: raw choice answers are `{ choice }` wrappers — a bare
+  // `typeof === "string"` check never matched them and decided radius/mode
+  // tokens silently never reached globals.css.
+  const radius = optionChoice(answers, "tailwind__radius");
+  if (radius.trim() !== "") {
     tokens["--radius"] = radius;
   }
   return tokens;

@@ -278,6 +278,73 @@ describe("emitDecidedUiTree", () => {
     expect(workspace).toContain('from "@/components/ui/checkbox"');
   });
 
+  it("Task 10F STEP 1: RAW decision wrappers drive Checkbox + Badge on a minimal spec (live Round 2 shape)", () => {
+    // The live dogfood run: `fields: []` from the extractor, but
+    // gemini-decision-2 decided priority badges (0.986), the toggle
+    // checkbox (0.949) and enum badges (0.870) through RAW
+    // `{ probability }` wrapper answers. The bare `=== true` reads dropped
+    // badge AND checkbox from the install set AND the render.
+    const spec = FreeformUiSpecSchema.parse({
+      appTitle: "Orion Todo",
+      entityName: "todo",
+      heading: "Todos",
+      inputPlaceholder: "Add a todo",
+      submitLabel: "Add",
+      emptyStateText: "Nothing here yet.",
+      fields: [],
+    });
+    const tree = buildDecidedUiTree(
+      spec,
+      {
+        rootShell: "centered_card",
+        outerSurface: "card",
+        maxWidth: "lg",
+        hasHeader: true,
+        activeRegions: ["form", "list"],
+        answers: {
+          layout__primary_display: { choice: "checklist" },
+          list__has_priority_badges: { probability: 0.986 },
+        },
+      },
+      {
+        answers: {
+          form__engine: { choice: "react_state" },
+          form__input_kind: { choice: "input" },
+          form__has_enum_select: { probability: 0.9 },
+          list__item_style: { choice: "divider_rows" },
+          list__has_toggle_checkbox: { probability: 0.949 },
+          list__has_delete_button: { probability: 0.9 },
+          list__has_enum_badge: { probability: 0.87 },
+          list__has_empty_state: { probability: 0.9 },
+        },
+      },
+    );
+    // Install set matches the decisions.
+    expect(tree.requiredShadcnComponents).toContain("badge");
+    expect(tree.requiredShadcnComponents).toContain("checkbox");
+    const vfs = createVfs();
+    emitDecidedUiTree(tree, vfs);
+    const workspace = vfs.readFile("src/components/todo-workspace.tsx");
+    assertParses("workspace.tsx", workspace);
+    // Import set matches the install set 1:1.
+    const imports = emittedUiImports(workspace);
+    expect(imports).toContain("badge");
+    expect(imports).toContain("checkbox");
+    expect(imports).toContain("select");
+    for (const name of imports) {
+      expect(tree.requiredShadcnComponents).toContain(name);
+    }
+    // Render set matches too: real <Checkbox>, real <Badge> on the
+    // synthesized priority field, plus the toggle handler and done state.
+    expect(workspace).toContain("<Checkbox");
+    expect(workspace).toContain("<Badge variant=");
+    expect(workspace).toContain("{item.priority}");
+    expect(workspace).toContain("done: boolean;");
+    expect(workspace).toContain("toggleItem");
+    // The priority Select renders in the form (decided form + enum field).
+    expect(workspace).toContain("Priority_VALUES");
+  });
+
   it("imports EXACTLY the SSOT-derived component set (install ⇄ import lockstep)", () => {
     const shapes: Array<{ pass2: Record<string, unknown>; regions: readonly string[] }> = [
       {

@@ -453,6 +453,35 @@ function shapeTrees(): readonly { readonly name: string; readonly tree: DecidedU
         list__has_empty_state: true,
       },
     ),
+    // 6. Task 10F STEP 1 — the live Round 2 shape: minimal spec (fields: [])
+    //    with RAW decision-answer wrappers. The decided priority badges
+    //    (0.986) synthesize the standard priority enum field and BOTH badge
+    //    and checkbox (toggle 0.949) must be installed, imported and render
+    //    with zero tsc errors — this shape is what the real build loop now
+    //    produces when gemini-decision-2 decides badges the extractor
+    //    could not distill into a field.
+    make(
+      "minimal-fields-raw-answers",
+      [],
+      {
+        activeRegions: ["filter_tabs", "form", "list"],
+        answers: {
+          layout__primary_display: { choice: "checklist" },
+          list__has_priority_badges: { probability: 0.986 },
+          tailwind__radius: { choice: "0.625rem" },
+        },
+      },
+      {
+        form__engine: { choice: "react_state" },
+        form__input_kind: { choice: "input" },
+        form__has_enum_select: { probability: 0.9 },
+        list__item_style: { choice: "divider_rows" },
+        list__has_toggle_checkbox: { probability: 0.949 },
+        list__has_delete_button: { probability: 0.9 },
+        list__has_enum_badge: { probability: 0.87 },
+        list__has_empty_state: { probability: 0.9 },
+      },
+    ),
   ];
 }
 
@@ -479,7 +508,7 @@ function runTsc(appRoot: string): { status: number; output: string } {
   }
 }
 
-describe("emitter integration — real tsc --noEmit over 5 decided shapes", () => {
+describe("emitter integration — real tsc --noEmit over 6 decided shapes", () => {
   for (const { name, tree } of shapeTrees()) {
     it(`shape "${name}" compiles with zero tsc errors and zero oxlint findings`, () => {
       const root = stageCanvas();
@@ -522,6 +551,24 @@ describe("emitter integration — real tsc --noEmit over 5 decided shapes", () =
     // The state seed and the form carry title exactly once too.
     expect(workspace.split("const [title, setTitle]").length - 1).toBe(1);
     expect(workspace.split("title: title.trim(),").length - 1).toBe(1);
+  });
+
+  it("Task 10F STEP 1: the raw-answers shape installs, imports and renders Badge + Checkbox", () => {
+    const { tree } = shapeTrees().find((shape) => shape.name === "minimal-fields-raw-answers") as {
+      name: string;
+      tree: DecidedUiTree;
+    };
+    expect(tree.fields.map((field) => field.name)).toEqual(["priority"]);
+    expect(tree.requiredShadcnComponents).toContain("badge");
+    expect(tree.requiredShadcnComponents).toContain("checkbox");
+    const vfs = createVfs();
+    emitDecidedUiTree(tree, vfs);
+    const workspace = vfs.readFile("src/components/todo-workspace.tsx");
+    expect(workspace).toContain("import { Badge }");
+    expect(workspace).toContain("import { Checkbox }");
+    expect(workspace).toContain("<Badge variant=");
+    expect(workspace).toContain("<Checkbox");
+    expect(workspace).toContain("{item.priority}");
   });
 
   it("emits ZERO imports missing from requiredShadcnComponents across all shapes", () => {
