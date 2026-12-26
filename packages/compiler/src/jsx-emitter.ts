@@ -69,11 +69,40 @@ function pascalCase(value: string): string {
   return cased === "" ? "Item" : cased;
 }
 
+/**
+ * Progressive-wave emission stages (Task 10G STEP 4). Each stage emits a
+ * 100%-compilable subset of the decided workspace so a live dev server can
+ * paint the app assembling wave-by-wave through HMR:
+ * - `shell`: theme/layout shell + header only (wave 1),
+ * - `form`: shell + the input form (wave 2),
+ * - `display`: form + checklist/table/badges (wave 3),
+ * - `complete`: everything (wave 4) — byte-identical to a non-progressive
+ *   emission of the same tree.
+ */
+export type EmitWaveStage = "shell" | "form" | "display" | "complete";
+
+/** Region types each progressive wave may render (deterministic gating). */
+function regionsForStage<T extends { readonly type: string }>(
+  regions: readonly T[],
+  stage: EmitWaveStage,
+): readonly T[] {
+  if (stage === "complete") {
+    return regions;
+  }
+  if (stage === "shell") {
+    return [];
+  }
+  const allowed = stage === "form" ? ["form"] : ["form", "list", "table"];
+  return regions.filter((region) => allowed.includes(region.type));
+}
+
 export interface EmitDecidedUiTreeOptions {
   /** Project `components.json` ui alias (default `@/components/ui`). */
   readonly uiAlias?: string;
   /** Project `components.json` utils alias (default `@/lib/utils`). */
   readonly utilsAlias?: string;
+  /** Progressive wave stage (default `complete` — the non-progressive shape). */
+  readonly waveStage?: EmitWaveStage;
 }
 
 /**
@@ -81,6 +110,11 @@ export interface EmitDecidedUiTreeOptions {
  * paths written:
  * - `src/app/page.tsx` (clean Server Component),
  * - `src/components/<entity>-workspace.tsx` (the `"use client"` workspace).
+ *
+ * Task 10G STEP 4: `options.waveStage` narrows the emitted workspace to the
+ * progressive-wave subset (every intermediate wave stays 100% compilable —
+ * Turbopack never flashes a broken-import overlay). The `complete` stage
+ * emits byte-identical output to a non-progressive emission.
  */
 export function emitDecidedUiTree(
   tree: DecidedUiTree,
@@ -89,6 +123,7 @@ export function emitDecidedUiTree(
 ): readonly string[] {
   const uiAlias = options.uiAlias ?? "@/components/ui";
   const utilsAlias = options.utilsAlias ?? "@/lib/utils";
+  const stage = options.waveStage ?? "complete";
   const entity = tree.entityName;
   const WorkspaceName = `${pascalCase(entity)}Workspace`;
   const workspacePath = `src/components/${entity}-workspace.tsx`;
@@ -102,12 +137,24 @@ export default function Home() {
 }
 `,
   );
-  vfs.writeFile(workspacePath, generateWorkspace(tree, uiAlias, utilsAlias));
+  const waveTree: DecidedUiTree =
+    stage === "complete" ? tree : { ...tree, regions: [...regionsForStage(tree.regions, stage)] };
+  vfs.writeFile(
+    workspacePath,
+    generateWorkspace(waveTree, uiAlias, utilsAlias, {
+      buildingIndicator: stage === "shell",
+    }),
+  );
   return ["src/app/page.tsx", workspacePath];
 }
 
 /** Generates the workspace client component source. */
-function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: string): string {
+function generateWorkspace(
+  tree: DecidedUiTree,
+  uiAlias: string,
+  utilsAlias: string,
+  stageOptions: { readonly buildingIndicator?: boolean } = {},
+): string {
   const entityPascal = pascalCase(tree.entityName);
   const Item = `${entityPascal}Item`;
   const Workspace = `${entityPascal}Workspace`;
@@ -188,20 +235,14 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   );
 
   // ── imports (exactly the used set) ────────────────────────────────────
+  // Task 10G STEP 4: the React hooks import is assembled AFTER the state
+  // block below — intermediate progressive waves may carry ZERO interactive
+  // state (the shell wave renders a static header), and an unused `useState`
+  // named import would fail the strict `noUnusedLocals` tsc gate.
   const usesMemo = hasStats || hasTabs || isTable;
   const usesCallback = hasDelete || hasToggle;
   const usesEffect = hasPersistence;
-  const reactParts = [
-    ...(usesCallback ? ["useCallback"] : []),
-    ...(usesEffect ? ["useEffect"] : []),
-    ...(usesMemo ? ["useMemo"] : []),
-    "useState",
-  ];
-  const imports: string[] = [
-    reactParts.length === 1
-      ? `import { ${reactParts[0]} } from "react";`
-      : `import { ${reactParts.join(", ")} } from "react";`,
-  ];
+  const imports: string[] = [];
   if (useTanstackForm) {
     imports.push('import { useForm } from "@tanstack/react-form";');
     imports.push('import { z } from "zod";');
@@ -268,10 +309,19 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
     }
   }
   if (hasTabs) {
+    // Task 10G STEP 1b/4: the decided (or mid-loop enriched) filter labels
+    // drive the tabs — an Invoice app renders All/Unpaid/Paid while a Todo
+    // app renders All/Active/Done. The underlying values stay
+    // all/active/completed so the visibility logic stays label-independent.
+    const labels = tree.filterLabels ?? [];
+    const labelAt = (index: number, fallback: string): string => {
+      const raw = labels[index];
+      return JSON.stringify(raw !== undefined && raw.trim() !== "" ? raw.trim() : fallback);
+    };
     constBlocks.push(`const FILTERS = [
-  { label: "All", value: "all" },
-  { label: "Active", value: "active" },
-  { label: "Completed", value: "completed" },
+  { label: ${labelAt(0, "All")}, value: "all" },
+  { label: ${labelAt(1, "Active")}, value: "active" },
+  { label: ${labelAt(2, "Completed")}, value: "completed" },
 ] as const;`);
   }
   const itemFields = hasList
@@ -376,6 +426,21 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   }
   if (hasSelection) {
     stateLines.push("  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());");
+  }
+
+  // React hooks import — exactly the used set (Task 10G STEP 4). Computed
+  // AFTER the state block so intermediate progressive waves that render no
+  // interactive state emit no unused `useState` import.
+  const reactParts = [
+    ...(usesCallback ? ["useCallback"] : []),
+    ...(usesEffect ? ["useEffect"] : []),
+    ...(usesMemo ? ["useMemo"] : []),
+    ...(stateLines.length > 0 ? ["useState"] : []),
+  ];
+  if (reactParts.length === 1) {
+    imports.unshift(`import { ${reactParts[0]} } from "react";`);
+  } else if (reactParts.length > 1) {
+    imports.unshift(`import { ${reactParts.join(", ")} } from "react";`);
   }
 
   const tanstackFormBlock =
@@ -911,8 +976,19 @@ ${tree.subtitle === undefined ? "" : `            <p className="text-sm text-mut
           </header>`
     : "";
 
+  // Task 10G STEP 4: the shell wave paints a small building indicator so the
+  // very first HMR paint visibly announces the live assembly. It exists ONLY
+  // in wave 1 — every later wave replaces the file and the final output is
+  // byte-identical to the non-progressive emission.
+  const buildingIndicatorJsx = stageOptions.buildingIndicator
+    ? `          <p className="text-sm text-muted-foreground" data-orion-building="wave-1">
+            {"Assembling your workspace — Orion is building live..."}
+          </p>`
+    : "";
+
   const bodyBlocks = [
     headerJsx,
+    buildingIndicatorJsx,
     filterTabsJsx,
     statsJsx,
     clearCompletedJsx,

@@ -4,7 +4,8 @@ import { experimental_extract } from "ai";
 import { z } from "zod";
 
 /**
- * Freeform UI-spec extractor (Task 10B STEP 2, revised Task 10F STEP 3).
+ * Freeform UI-spec extractor (Task 10B STEP 2, revised Task 10F STEP 3,
+ * Task 10G STEP 1).
  *
  * When the calling harness did NOT supply `--spec`, the natural-language
  * prompt is distilled into a typed `FreeformUiSpec` via a REAL
@@ -24,6 +25,19 @@ import { z } from "zod";
  * (transient 429/5xx up to 3 attempts per model) with an automatic
  * `gemini-3.5-flash-lite` → `gemini-3.5-flash` model fallback before
  * `EXTRACT_FAILED` is thrown.
+ *
+ * Task 10G STEP 1 resilience: live Round 3 lost a whole build to
+ * `EXTRACT_INCOMPLETE` because the model left the COSMETIC `appTitle` field
+ * null. Missing optional cosmetic strings now fall back deterministically
+ * (heading ← appTitle ← entity-derived; placeholder/submit/empty-state
+ * defaults) — only STRUCTURAL fields (`entityName`, the fields JSON) remain
+ * hard requirements. The same module also powers the MID-LOOP on-demand
+ * Flash enrichment (`enrichDecidedFeatureText`): when the decision model
+ * turns a feature ON whose domain labels are absent from the spec, the loop
+ * asks the fast Flash tier for exactly those labels (context-accurate
+ * `filterLabels` for an Invoice vs. a Todo, contextual enum badge values)
+ * and falls back cleanly to the deterministic synthesis when Flash omits an
+ * item or the call fails.
  */
 
 /** One freeform entity field distilled from the prompt. */
@@ -137,6 +151,20 @@ function requireValue(answers: Record<string, { value: unknown }>, name: string)
   return answer.value;
 }
 
+/**
+ * Deterministic heading fallback from the entity name (Task 10G STEP 1):
+ * `todo` → `Todo Workspace`, `invoice` → `Invoice Workspace`. Cosmetic only —
+ * the decision model and the spec always win when they supply real text.
+ */
+export function defaultHeadingFromEntity(entityName: string): string {
+  const base = entityName.trim();
+  if (base === "") {
+    return "Workspace";
+  }
+  const cased = base.charAt(0).toUpperCase() + base.slice(1);
+  return `${cased} Workspace`;
+}
+
 /** Coerces an extracted scalar to a trimmed non-empty string. */
 function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : fallback;
@@ -217,12 +245,13 @@ interface ExtractCallOutcome {
 /** Runs ONE `experimental_extract` call (no retry policy of its own). */
 async function runExtractOnce(
   prompt: string,
+  fields: Record<string, ExtractionFieldShape>,
   extractModel: Experimental_ExtractionModelV4,
 ): Promise<ExtractCallOutcome> {
   const result = await experimental_extract({
     model: extractModel,
     state: prompt,
-    fields: buildExtractionFields() as never,
+    fields: fields as never,
     maxRetries: 0,
     // Task 10D STEP 3 dogfood fix: the SDK's default reasoning "none" is
     // not directly supported by `gemini-3.5-flash` — the provider silently
@@ -237,49 +266,66 @@ async function runExtractOnce(
   };
 }
 
+/** Outcome of the shared model-retry extraction helper (10G STEP 1b). */
+interface ModelRetryOutcome {
+  readonly answers: Record<string, { value: unknown }>;
+  readonly usage: { inputTokens?: number; outputTokens?: number } | undefined;
+  /** Wire id of the model that actually produced the answers. */
+  readonly modelId: string;
+}
+
+/** Builds the primary → fallback model chain from the retry options. */
+function modelChain(
+  extractModel: Experimental_ExtractionModelV4,
+  retryOptions: ExtractRetryOptions,
+): readonly { readonly model: Experimental_ExtractionModelV4; readonly id: string }[] {
+  return [
+    { model: extractModel, id: modelIdOf(extractModel) },
+    ...(retryOptions.fallbackModel === undefined
+      ? []
+      : [
+          {
+            model: retryOptions.fallbackModel,
+            id: retryOptions.fallbackModelId ?? modelIdOf(retryOptions.fallbackModel),
+          },
+        ]),
+  ];
+}
+
 /**
- * Runs the REAL `experimental_extract` call with Task 10F STEP 3 resilience:
- * transient 429/5xx failures back off with jittered exponential delay (up to
+ * Shared extraction machinery (Task 10G STEP 1b): ONE `experimental_extract`
+ * call for the given field set with Task 10F STEP 3 resilience — transient
+ * 429/5xx failures back off with jittered exponential delay (up to
  * `maxAttempts` per model), then the fallback model (when wired) takes a
  * full attempt budget before `EXTRACT_FAILED` is thrown. `onTelemetry`
  * receives the real usage/latency of the SUCCESSFUL pass, attributed to the
- * model that actually produced the spec.
+ * model that actually produced the answers.
  */
-export async function extractFreeformUiSpec(
+async function runExtractWithModelFallback(
   prompt: string,
+  fields: Record<string, ExtractionFieldShape>,
   extractModel: Experimental_ExtractionModelV4,
+  retryOptions: ExtractRetryOptions,
   onTelemetry?: ExtractTelemetrySink,
-  retryOptions: ExtractRetryOptions = {},
-): Promise<FreeformUiSpec> {
+): Promise<ModelRetryOutcome> {
   const maxAttempts = Math.max(1, retryOptions.maxAttempts ?? DEFAULT_EXTRACT_ATTEMPTS);
   const sleep = retryOptions.sleep ?? defaultSleep;
   const random = retryOptions.random ?? Math.random;
-  const models: readonly { readonly model: Experimental_ExtractionModelV4; readonly id: string }[] =
-    [
-      { model: extractModel, id: modelIdOf(extractModel) },
-      ...(retryOptions.fallbackModel === undefined
-        ? []
-        : [
-            {
-              model: retryOptions.fallbackModel,
-              id: retryOptions.fallbackModelId ?? modelIdOf(retryOptions.fallbackModel),
-            },
-          ]),
-    ];
+  const models = modelChain(extractModel, retryOptions);
 
   const startedAt = Date.now();
   const failures: string[] = [];
   for (const entry of models) {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
-        const outcome = await runExtractOnce(prompt, entry.model);
+        const outcome = await runExtractOnce(prompt, fields, entry.model);
         onTelemetry?.({
           modelId: entry.id,
           inputTokens: outcome.usage?.inputTokens,
           outputTokens: outcome.usage?.outputTokens,
           latencyMs: Date.now() - startedAt,
         });
-        return validateExtractedSpec(outcome.answers);
+        return { ...outcome, modelId: entry.id };
       } catch (error) {
         // Validation errors mean the model ANSWERED but unusably — they carry
         // their own fix guidance and are never retried or masked.
@@ -312,9 +358,40 @@ export async function extractFreeformUiSpec(
   );
 }
 
-/** Validates the extracted answers into a typed spec (Zod-gated). */
+/**
+ * Runs the REAL `experimental_extract` call with Task 10F STEP 3 resilience
+ * (see {@link runExtractWithModelFallback} for the retry/fallback contract).
+ */
+export async function extractFreeformUiSpec(
+  prompt: string,
+  extractModel: Experimental_ExtractionModelV4,
+  onTelemetry?: ExtractTelemetrySink,
+  retryOptions: ExtractRetryOptions = {},
+): Promise<FreeformUiSpec> {
+  const outcome = await runExtractWithModelFallback(
+    prompt,
+    buildExtractionFields(),
+    extractModel,
+    retryOptions,
+    onTelemetry,
+  );
+  return validateExtractedSpec(outcome.answers);
+}
+
+/**
+ * Validates the extracted answers into a typed spec (Zod-gated).
+ *
+ * Task 10G STEP 1: the model leaving a COSMETIC string null/empty is no
+ * longer fatal — every optional cosmetic field derives a deterministic
+ * fallback (live Round 3 lost `EXTRACT_INCOMPLETE` on `appTitle`). Only the
+ * STRUCTURAL fields (`entityName`, the fields JSON) remain hard failures.
+ */
 function validateExtractedSpec(answers: Record<string, { value: unknown }>): FreeformUiSpec {
-  const fieldsRaw = asString(requireValue(answers, FIELDS_JSON_FIELD));
+  // A null/missing fields JSON degrades to "no custom fields" (the model was
+  // instructed to return [] for none) — only an UNPARSEABLE answer is fatal.
+  const rawFieldsValue = answers[FIELDS_JSON_FIELD]?.value;
+  const fieldsRaw =
+    rawFieldsValue === null || rawFieldsValue === undefined ? "[]" : asString(rawFieldsValue, "[]");
 
   let fieldsParsed: unknown;
   try {
@@ -328,14 +405,24 @@ function validateExtractedSpec(answers: Record<string, { value: unknown }>): Fre
     });
   }
 
+  const rawEntityName = asString(requireValue(answers, "entityName"), "item").replace(
+    /[^a-zA-Z0-9_]/g,
+    "",
+  );
+  const rawAppTitle = asOptionalString(answers.appTitle?.value);
+  const rawHeading = asOptionalString(answers.heading?.value);
+  // heading ← heading || appTitle || entity-derived; appTitle ← appTitle || heading.
+  const heading = rawHeading ?? rawAppTitle ?? defaultHeadingFromEntity(rawEntityName);
+  const appTitle = rawAppTitle ?? heading;
+
   const spec = FreeformUiSpecSchema.safeParse({
-    appTitle: asString(requireValue(answers, "appTitle"), "Orion App"),
-    entityName: asString(requireValue(answers, "entityName"), "item").replace(/[^a-zA-Z0-9_]/g, ""),
-    heading: asString(requireValue(answers, "heading"), "Workspace"),
+    appTitle,
+    entityName: rawEntityName,
+    heading,
     subtitle: asOptionalString(answers.subtitle?.value),
-    inputPlaceholder: asString(requireValue(answers, "inputPlaceholder"), "Add an item"),
-    submitLabel: asString(requireValue(answers, "submitLabel"), "Add"),
-    emptyStateText: asString(requireValue(answers, "emptyStateText"), "Nothing here yet."),
+    inputPlaceholder: asOptionalString(answers.inputPlaceholder?.value) ?? "Add a new item...",
+    submitLabel: asOptionalString(answers.submitLabel?.value) ?? "Add",
+    emptyStateText: asOptionalString(answers.emptyStateText?.value) ?? "No items yet.",
     fields: fieldsParsed,
     filterLabels: Array.isArray(answers.filterLabels?.value)
       ? (answers.filterLabels.value as unknown[]).filter((v): v is string => typeof v === "string")
@@ -353,4 +440,166 @@ function validateExtractedSpec(answers: Record<string, { value: unknown }>): Fre
     });
   }
   return spec.data;
+}
+
+// ── Task 10G STEP 1b — mid-loop on-demand Flash text enrichment ────────────
+
+/** Which decided-feature text the loop still needs (Task 10G STEP 1b). */
+export interface EnrichmentNeeds {
+  /** Decided filter tabs but the spec carries no `filterLabels`. */
+  readonly filterLabels: boolean;
+  /** Decided priority/enum badges but the spec carries no enum field. */
+  readonly enumField: boolean;
+}
+
+/** Context-accurate labels Flash supplied for the missing decided features. */
+export interface FeatureTextEnrichment {
+  readonly filterLabels?: readonly string[];
+  readonly enumField?: FreeformUiField;
+}
+
+/** True when at least one enrichment need is flagged. */
+export function hasEnrichmentNeeds(needs: EnrichmentNeeds): boolean {
+  return needs.filterLabels || needs.enumField;
+}
+
+/** Enrichment extraction field for the missing filter-tab labels. */
+const ENRICH_FILTER_FIELD: ExtractionFieldShape = {
+  type: "list",
+  items: "text",
+  instructions:
+    "Exactly 3 SHORT filter tab labels for THIS app, in order " +
+    "(first = everything, second = not-done, third = done). " +
+    "Example todo: All, Active, Done. Example invoice: All, Unpaid, Paid. " +
+    "Derive them from the shared state's domain; return them ONLY when asked.",
+};
+
+/** Enrichment extraction field for the missing enum badge field (strict JSON). */
+const ENRICH_ENUM_FIELD: ExtractionFieldShape = {
+  type: "text",
+  instructions:
+    "Strict JSON object for the ONE classification entity field whose values render as " +
+    'badges: {"name":"<camelCase identifier>","label":"<Human Label>","kind":"enum",' +
+    '"enumValues":["<v1>","<v2>",...]}. Derive name/label/values from the app domain ' +
+    "(todo → priority [low, medium, high]; invoice → status [draft, sent, paid]). " +
+    "Return ONLY the JSON object.",
+};
+
+/**
+ * Builds the enrichment field set for EXACTLY the missing needs — the Flash
+ * call never carries fields the spec or a previous pass already supplied.
+ */
+function buildEnrichmentFields(missing: EnrichmentNeeds): Record<string, ExtractionFieldShape> {
+  const fields: Record<string, ExtractionFieldShape> = {};
+  if (missing.filterLabels) {
+    fields["filterLabels"] = ENRICH_FILTER_FIELD;
+  }
+  if (missing.enumField) {
+    fields["enumFieldJson"] = ENRICH_ENUM_FIELD;
+  }
+  return fields;
+}
+
+/** Validates the enriched filter labels (≥2 trimmed non-empty, ≤6, deduped). */
+function validateEnrichedFilterLabels(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const labels = [
+    ...new Set(
+      value
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== ""),
+    ),
+  ].slice(0, 6);
+  return labels.length >= 2 ? labels : undefined;
+}
+
+/** Validates the enriched enum badge field (Zod-gated, enum kind required). */
+function validateEnrichedEnumField(value: unknown): FreeformUiField | undefined {
+  if (typeof value !== "string" || value.trim() === "") {
+    return undefined;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  const result = FreeformUiFieldSchema.safeParse(parsed);
+  if (!result.success || result.data.kind !== "enum") {
+    return undefined;
+  }
+  const enumValues = (result.data.enumValues ?? []).map((entry) => entry.trim()).filter(Boolean);
+  return enumValues.length === 0 ? undefined : { ...result.data, kind: "enum", enumValues };
+}
+
+/**
+ * Mid-loop on-demand Flash text enrichment (Task 10G STEP 1b).
+ *
+ * When `gemini-decision-2` turns a feature ON whose domain text is absent
+ * from the `FreeformUiSpec` (decided `filter_tabs` without `filterLabels`,
+ * decided priority/enum badges without an enum field), the loop calls the
+ * fast Flash tier for EXACTLY those missing labels — so an Invoice app gets
+ * `["All", "Unpaid", "Paid"]` while a Todo app gets `["All", "Active",
+ * "Done"]`. BEST-EFFORT by contract: every failure mode (transport death
+ * after retries, omitted/invalid items) resolves to an omitted field and the
+ * loop's deterministic `synthesizeUiSpecFields` defaults take over — a
+ * cosmetic-label enrichment can never fail the build.
+ */
+export async function enrichDecidedFeatureText(params: {
+  /** The original natural-language build request (domain context). */
+  readonly prompt: string;
+  /** The current spec (already-filtered fields provide entity context). */
+  readonly spec: FreeformUiSpec;
+  /** The missing needs (never call with both false — returns `{}`). */
+  readonly missing: EnrichmentNeeds;
+  /** The extraction model instance (gemini-3.5-flash-lite by default). */
+  readonly extractModel: Experimental_ExtractionModelV4;
+  /** Automatic fallback extraction model (registry-wired). */
+  readonly fallbackModel?: Experimental_ExtractionModelV4;
+  readonly fallbackModelId?: string;
+  /** Telemetry sink for the enrichment call's real usage. */
+  readonly onTelemetry?: ExtractTelemetrySink;
+  /** Retry/backoff knobs forwarded to the shared extraction helper. */
+  readonly retryOptions?: ExtractRetryOptions;
+}): Promise<FeatureTextEnrichment> {
+  const fields = buildEnrichmentFields(params.missing);
+  if (Object.keys(fields).length === 0) {
+    return {};
+  }
+  try {
+    const outcome = await runExtractWithModelFallback(
+      params.prompt,
+      fields,
+      params.extractModel,
+      {
+        ...params.retryOptions,
+        ...(params.fallbackModel === undefined
+          ? {}
+          : {
+              fallbackModel: params.fallbackModel,
+              ...(params.fallbackModelId === undefined
+                ? {}
+                : { fallbackModelId: params.fallbackModelId }),
+            }),
+      },
+      params.onTelemetry,
+    );
+    const answers = outcome.answers;
+    return {
+      ...(params.missing.filterLabels
+        ? { filterLabels: validateEnrichedFilterLabels(answers["filterLabels"]?.value) }
+        : {}),
+      ...(params.missing.enumField
+        ? { enumField: validateEnrichedEnumField(answers["enumFieldJson"]?.value) }
+        : {}),
+    };
+  } catch {
+    // Best-effort enrichment: the deterministic synthesis defaults are the
+    // contract-guaranteed floor — Flash being unavailable must never break
+    // a build over cosmetic labels.
+    return {};
+  }
 }

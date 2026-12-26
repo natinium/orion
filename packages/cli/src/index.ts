@@ -384,6 +384,10 @@ function buildProgram(options: {
         .option("--max-steps <n>", "Loop iteration bound (default 8, hard cap 10)")
         .option("--no-install", "Skip `pnpm install` after dependency merges")
         .option("--port <n>", "Dev-server port for --watch (default 3000)")
+        .option(
+          "--progressive",
+          "Progressive live build: flush 4 compilable HMR waves (auto-on while a dev server is live)",
+        )
         .option("--spec <jsonOrFile>", "Typed UI spec (inline JSON or file) — bypasses extraction")
         .option("--watch", "Boot `orion dev` and health-probe every iteration", false),
     ),
@@ -402,6 +406,8 @@ function buildProgram(options: {
         noInstall: opts["install"] === false,
         overwrite: opts["overwrite"] === true,
         port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+        // Commander: --progressive → true, --no-progressive → false, neither → undefined.
+        progressive: typeof opts["progressive"] === "boolean" ? opts["progressive"] : undefined,
         spec: typeof opts["spec"] === "string" ? String(opts["spec"]) : undefined,
         watch: opts["watch"] === true,
       },

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -210,6 +210,118 @@ describe("orion build — --spec --dry-run with injected loop", () => {
     expect(existsSync(join(dir, "src", "components", "todo-workspace.tsx"))).toBe(false);
     // The planned page.tsx write stayed a plan (dry-run touches zero files).
     expect(parsed.data.files).toContain("src/app/page.tsx");
+  }, 60_000);
+});
+
+describe("orion build — progressive live HMR waves (Task 10G STEP 4)", () => {
+  /** Seeds the pristine scaffold record for the writeCanvas files. */
+  function seedPristineRecord(dir: string): void {
+    const { createHash } = require("node:crypto") as typeof import("node:crypto");
+    const hash = (relPath: string): string =>
+      createHash("sha256")
+        .update(readFileSync(join(dir, relPath), "utf8"))
+        .digest("hex");
+    mkdirSync(join(dir, ".orion"), { recursive: true });
+    writeFileSync(
+      join(dir, ".orion", "scaffold.json"),
+      `${JSON.stringify(
+        {
+          packageManager: "pnpm",
+          source: "defaults",
+          pristineHashes: {
+            "src/app/globals.css": hash("src/app/globals.css"),
+            "src/app/layout.tsx": hash("src/app/layout.tsx"),
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+  }
+
+  it("flushes the 4 progressive HMR waves and logs them on stderr", async () => {
+    const dir = scratch();
+    writeCanvas(dir);
+    seedPristineRecord(dir);
+    const { command, io } = commandFor(dir);
+    const code = await runBuild(
+      "a compact todo tracker",
+      {
+        json: true,
+        spec: JSON.stringify(SPEC),
+        progressive: true,
+        noInstall: true,
+        maxSteps: 1,
+      },
+      command,
+      {
+        env: { ...scrubEnv(), GEMINI_API_KEY: "test-only-key" },
+        credentialsPath: join(dir, "orion", "credentials.json"),
+        fetchFn: fixtureFetch(),
+        runGate: (_cwd, gate) => ({ ok: true, output: `${gate} ok` }),
+        runLoop: (async (options: unknown) => {
+          const loopOptions = options as Parameters<
+            typeof import("@orionstack/ai").runDecisionBuildLoop
+          >[0];
+          const { runDecisionBuildLoop } = await import("@orionstack/ai");
+          return runDecisionBuildLoop({
+            ...loopOptions,
+            decisionModel: dynamicMockModel(0.99),
+          });
+        }) as never,
+      },
+    );
+    expect(code).toBe(0);
+    // The 4 canonical waves fired, in order, on the real compiler.
+    const err = io.err();
+    for (const wave of [
+      "HMR Wave 1/4: theme & shell",
+      "HMR Wave 2/4: input form",
+      "HMR Wave 3/4: display list & badges",
+      "HMR Wave 4/4: filter tabs & stats",
+    ]) {
+      expect(err).toContain(wave);
+    }
+    // The app actually assembled on disk.
+    expect(existsSync(join(dir, "src", "components", "todo-workspace.tsx"))).toBe(true);
+  }, 60_000);
+
+  it("--no-progressive keeps the single atomic flush (zero wave lines)", async () => {
+    const dir = scratch();
+    writeCanvas(dir);
+    seedPristineRecord(dir);
+    const { command, io } = commandFor(dir);
+    const code = await runBuild(
+      "a compact todo tracker",
+      {
+        json: true,
+        spec: JSON.stringify(SPEC),
+        progressive: false,
+        noInstall: true,
+        maxSteps: 1,
+      },
+      command,
+      {
+        env: { ...scrubEnv(), GEMINI_API_KEY: "test-only-key" },
+        credentialsPath: join(dir, "orion", "credentials.json"),
+        fetchFn: fixtureFetch(),
+        runGate: (_cwd, gate) => ({ ok: true, output: `${gate} ok` }),
+        runLoop: (async (options: unknown) => {
+          const loopOptions = options as Parameters<
+            typeof import("@orionstack/ai").runDecisionBuildLoop
+          >[0];
+          const { runDecisionBuildLoop } = await import("@orionstack/ai");
+          return runDecisionBuildLoop({
+            ...loopOptions,
+            decisionModel: dynamicMockModel(0.99),
+          });
+        }) as never,
+      },
+    );
+    expect(code).toBe(0);
+    expect(io.err()).not.toContain("HMR Wave");
+    expect(existsSync(join(dir, "src", "components", "todo-workspace.tsx"))).toBe(true);
   }, 60_000);
 });
 

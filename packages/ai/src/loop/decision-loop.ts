@@ -7,7 +7,11 @@ import type { UnifiedOption } from "@orionstack/adapters";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
 import { guardedDecide, type DecisionCallTelemetry } from "../decide/call-guard";
 import {
+  enrichDecidedFeatureText,
   extractFreeformUiSpec,
+  hasEnrichmentNeeds,
+  type EnrichmentNeeds,
+  type FeatureTextEnrichment,
   type FreeformUiSpec,
   type FreeformExtractTelemetry,
   type ExtractTelemetrySink,
@@ -21,6 +25,7 @@ import {
 } from "./grammar";
 import {
   buildDecidedUiTree,
+  optionBool,
   synthesizeUiSpecFields,
   type DecidedUiTree,
   type Pass1Answers,
@@ -119,6 +124,8 @@ export interface LoopStepTimings {
 export interface DecisionRunTimings {
   /** Standalone extraction latency (absent under `--spec`). */
   readonly extractMs?: number;
+  /** Mid-loop on-demand Flash enrichment latency (Task 10G STEP 1b). */
+  readonly enrichMs?: number;
   readonly decisionPass1Ms: number;
   readonly decisionPass2Ms: number;
   readonly decisionCompleteMs: number;
@@ -192,6 +199,10 @@ export interface DecisionLoopStepTelemetry {
   readonly step: number;
   /** Whether a freeform extraction call ran (only step 0 without --spec). */
   readonly extracted: boolean;
+  /** Whether the mid-loop Flash enrichment call ran this step (10G STEP 1b). */
+  readonly enriched?: boolean;
+  /** Telemetry of the enrichment call (only on enriched steps). */
+  readonly enrichTelemetry?: FreeformExtractTelemetry;
   readonly pass1?: DecisionCallTelemetry & {
     readonly structuralKeys: readonly string[];
     readonly reflectedKeys: readonly string[];
@@ -232,6 +243,8 @@ export interface DecisionLoopResult {
   readonly circuitBroken?: boolean;
   /** Real extraction-call usage (present ONLY in standalone mode, no --spec). */
   readonly extractTelemetry?: FreeformExtractTelemetry;
+  /** Real mid-loop enrichment-call usage (10G STEP 1b; last enriched step). */
+  readonly enrichTelemetry?: FreeformExtractTelemetry;
 }
 
 /** Reads a choice answer with a hard default — never guesses silently. */
@@ -363,6 +376,47 @@ function repeatKey(
     .digest("hex");
 }
 
+/**
+ * Computes the mid-loop enrichment needs from the Pass 1 answers (Task 10G
+ * STEP 1b): decided features whose domain text the spec does NOT already
+ * carry. `--spec`/extraction-provided labels skip the Flash call entirely.
+ */
+function computeEnrichmentNeeds(
+  spec: FreeformUiSpec,
+  pass1Answers: Readonly<Record<string, unknown>>,
+): EnrichmentNeeds {
+  const needsFilterLabels =
+    boolAnswer(pass1Answers, "layout__has_filter_tabs", false) &&
+    (spec.filterLabels === undefined || spec.filterLabels.length === 0);
+  const badgesDecided =
+    optionBool(pass1Answers, "list__has_priority_badges") ||
+    optionBool(pass1Answers, "list__has_enum_badge");
+  const needsEnumField = badgesDecided && !spec.fields.some((field) => field.kind === "enum");
+  return { filterLabels: needsFilterLabels, enumField: needsEnumField };
+}
+
+/** Applies a successful enrichment to the spec (omitted items keep defaults). */
+function applyEnrichment(spec: FreeformUiSpec, enrichment: FeatureTextEnrichment): FreeformUiSpec {
+  const filterLabels = enrichment.filterLabels;
+  const enumField = enrichment.enumField;
+  if (filterLabels === undefined && enumField === undefined) {
+    return spec;
+  }
+  const fields =
+    enumField === undefined
+      ? spec.fields
+      : // A name colliding with an existing spec field is dropped (the
+        // reserved-field dedupe would drop it anyway downstream).
+        spec.fields.some((field) => field.name.toLowerCase() === enumField.name.toLowerCase())
+        ? spec.fields
+        : [...spec.fields, enumField];
+  return {
+    ...spec,
+    ...(filterLabels === undefined ? {} : { filterLabels }),
+    ...(fields === spec.fields ? {} : { fields }),
+  };
+}
+
 /** Sums the per-step timings into the aggregate run report. */
 function aggregateTimings(
   steps: readonly DecisionLoopStepTelemetry[],
@@ -373,8 +427,10 @@ function aggregateTimings(
     steps.reduce((total, step) => total + (pick(step.timings as LoopStepTimings) ?? 0), 0);
   const decisionLatency = (pick: (step: DecisionLoopStepTelemetry) => number | undefined): number =>
     steps.reduce((total, step) => total + (pick(step) ?? 0), 0);
+  const enrichMs = steps.reduce((total, step) => total + (step.enrichTelemetry?.latencyMs ?? 0), 0);
   return {
     ...(extractMs === undefined ? {} : { extractMs }),
+    ...(enrichMs > 0 ? { enrichMs } : {}),
     decisionPass1Ms: decisionLatency((step) => step.pass1?.latencyMs),
     decisionPass2Ms: decisionLatency((step) => step.pass2?.latencyMs),
     decisionCompleteMs: decisionLatency((step) => step.completion?.latencyMs),
@@ -409,6 +465,8 @@ export async function runDecisionBuildLoop(
   let spec: FreeformUiSpec;
   let extracted = false;
   let extractTelemetry: FreeformExtractTelemetry | undefined;
+  // Task 10G STEP 1b: last successful mid-loop enrichment call telemetry.
+  let lastEnrichTelemetry: FreeformExtractTelemetry | undefined;
   if (options.spec !== undefined) {
     spec = options.spec;
   } else {
@@ -495,12 +553,56 @@ export async function runDecisionBuildLoop(
       answers: pass1Raw,
     };
 
+    // Task 10G STEP 1b — mid-loop on-demand Flash enrichment: when Pass 1
+    // turned a feature ON whose domain labels the spec does NOT already
+    // carry (decided filter tabs without filterLabels, decided priority/
+    // enum badges without an enum field), the fast Flash tier is asked for
+    // EXACTLY those labels (context-accurate: an Invoice app gets
+    // ["All","Unpaid","Paid"], a Todo app ["All","Active","Done"]). Skipped
+    // ENTIRELY when the spec already provides the fields, and skipped when
+    // no extraction model is wired. Best-effort: Flash omissions/failures
+    // fall back to the deterministic synthesis below.
+    const enrichmentNeeds = computeEnrichmentNeeds(spec, pass1Raw);
+    let specForBuild = spec;
+    let enrichTelemetry: FreeformExtractTelemetry | undefined;
+    if (hasEnrichmentNeeds(enrichmentNeeds) && options.extractModel !== undefined) {
+      const enrichmentSink: ExtractTelemetrySink = (telemetry) => {
+        enrichTelemetry = telemetry;
+        options.onExtractTelemetry?.(telemetry);
+      };
+      const enrichment = await enrichDecidedFeatureText({
+        prompt: options.prompt,
+        spec,
+        missing: enrichmentNeeds,
+        extractModel: options.extractModel,
+        ...(options.extractFallbackModel === undefined
+          ? {}
+          : {
+              fallbackModel: options.extractFallbackModel,
+              ...(options.extractFallbackModelId === undefined
+                ? {}
+                : { fallbackModelId: options.extractFallbackModelId }),
+            }),
+        onTelemetry: enrichmentSink,
+        retryOptions: {
+          ...(options.sleep === undefined ? {} : { sleep: options.sleep }),
+          ...(options.random === undefined ? {} : { random: options.random }),
+        },
+      });
+      specForBuild = applyEnrichment(spec, enrichment);
+      if (enrichTelemetry !== undefined) {
+        lastEnrichTelemetry = enrichTelemetry;
+      }
+    }
+
     // Task 10F STEP 1: a decided priority/enum badge synthesizes the standard
     // `priority` enum field into the effective spec when the extraction left
     // none — Pass 2 can then decide the badge/Select rendering and the built
     // tree ALWAYS matches the decided badges (buildDecidedUiTree applies the
-    // same synthesis, so direct --spec calls converge identically).
-    const effectiveSpec = synthesizeUiSpecFields(spec, pass1Raw);
+    // same synthesis, so direct --spec calls converge identically). With
+    // Task 10G STEP 1b the synthesis runs on the ENRICHED spec, so the
+    // context-accurate Flash enum field wins over the generic default.
+    const effectiveSpec = synthesizeUiSpecFields(specForBuild, pass1Raw);
 
     // ── Pass 2: child components for ONLY the active regions ───────────
     const pass2Plan = buildPass2Questions(
@@ -526,7 +628,7 @@ export async function runDecisionBuildLoop(
     const pass2Answers: Pass2Answers = { answers: pass2Raw };
 
     // ── Merge → compile → verify → completion check ─────────────────────
-    const tree = buildDecidedUiTree(spec, pass1Answers, pass2Answers);
+    const tree = buildDecidedUiTree(specForBuild, pass1Answers, pass2Answers);
     lastTree = tree;
     const compileStartedAt = performance.now();
     const compile = await callbacks.compile(tree, step);
@@ -558,7 +660,7 @@ export async function runDecisionBuildLoop(
       // lint/tsc booleans. Clear noul criteria make the calibration stable.
       state: {
         prompt: options.prompt,
-        spec,
+        spec: specForBuild,
         decidedLayout: {
           rootShell: pass1Answers.rootShell,
           outerSurface: pass1Answers.outerSurface,
@@ -655,6 +757,7 @@ export async function runDecisionBuildLoop(
     const entry: DecisionLoopStepTelemetry = {
       step,
       extracted: extracted && step === 0,
+      ...(enrichTelemetry === undefined ? {} : { enriched: true, enrichTelemetry }),
       pass1: {
         ...pass1.telemetry,
         structuralKeys: pass1Plan.structuralKeys,
@@ -710,6 +813,7 @@ export async function runDecisionBuildLoop(
           performance.now() - runStartedAt,
         ),
         ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+        ...(lastEnrichTelemetry === undefined ? {} : { enrichTelemetry: lastEnrichTelemetry }),
       };
     }
 
@@ -732,6 +836,7 @@ export async function runDecisionBuildLoop(
           performance.now() - runStartedAt,
         ),
         ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+        ...(lastEnrichTelemetry === undefined ? {} : { enrichTelemetry: lastEnrichTelemetry }),
       };
     }
     lastDiagnostics = diagnosticsFrom(lint, tsc, http);
@@ -747,5 +852,6 @@ export async function runDecisionBuildLoop(
     spec,
     timings: aggregateTimings(steps, extractTelemetry?.latencyMs, performance.now() - runStartedAt),
     ...(extractTelemetry === undefined ? {} : { extractTelemetry }),
+    ...(lastEnrichTelemetry === undefined ? {} : { enrichTelemetry: lastEnrichTelemetry }),
   };
 }
