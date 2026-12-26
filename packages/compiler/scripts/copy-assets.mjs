@@ -63,6 +63,9 @@ function main() {
     "src/app/page.tsx",
     "src/lib/utils.ts",
     "vitest.config.ts",
+    "vitest.setup.ts",
+    ".agents/skills/orion/SKILL.md",
+    ".claude/skills/orion/SKILL.md",
   ];
   for (const file of required) {
     if (!existsSync(join(target, file))) {

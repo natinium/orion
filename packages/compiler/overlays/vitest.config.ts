@@ -15,6 +15,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Radix <Select>/<Tabs> need ResizeObserver + matchMedia polyfills in
+    // jsdom (Task 10E STEP 3) — the setup file also loads jest-dom matchers.
+    setupFiles: ["./vitest.setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     env: {
       NODE_ENV: "test",

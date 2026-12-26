@@ -287,37 +287,47 @@ export async function installShadcnComponents(options: {
   const missing = new Set<string>();
   const resolved: string[] = [];
   let cacheHits = 0;
-  const queue = [...options.components];
+  // The manifest never changes during resolution (the caller flushes + merges
+  // later), so it is read ONCE instead of per payload.
+  const projectPackage = readProjectPackage(options.projectRoot);
+  // BFS in PARALLEL WAVES (Task 10E STEP 4b): every uncached component in the
+  // current level is fetched concurrently instead of one-by-one, so a cold
+  // cache pays one round-trip per dependency LEVEL, not per component.
   const seen = new Set<string>();
+  let wave = [...new Set(options.components)];
 
-  while (queue.length > 0) {
-    const name = queue.shift() as string;
-    if (seen.has(name)) {
-      continue;
+  while (wave.length > 0) {
+    const nextWave = new Set<string>();
+    const results = await Promise.all(
+      wave.map(async (name) => ({ name, ...(await cache.fetchComponent(name)) })),
+    );
+    for (const { name, payload, cacheHit } of results) {
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      resolved.push(name);
+      if (cacheHit) {
+        cacheHits += 1;
+      }
+      for (const dependency of collectMissingDependencies(payload, projectPackage)) {
+        missing.add(dependency);
+      }
+      for (const file of payload.files) {
+        // registry:ui payloads write under the project's ui alias path.
+        const base = file.path.split("/").at(-1) ?? `${name}.tsx`;
+        const targetPath = `${aliasToProjectPath(aliases.ui)}/${base}`;
+        options.vfs.writeFile(targetPath, rewriteRegistryImports(file.content, aliases));
+      }
+      for (const dependency of payload.registryDependencies ?? []) {
+        // registryDependencies reference other registry items by path or name.
+        const dependencyName = dependency.split("/").at(-1) ?? dependency;
+        if (!seen.has(dependencyName)) {
+          nextWave.add(dependencyName);
+        }
+      }
     }
-    seen.add(name);
-    const { payload, cacheHit } = await cache.fetchComponent(name);
-    resolved.push(name);
-    if (cacheHit) {
-      cacheHits += 1;
-    }
-    for (const dependency of collectMissingDependencies(
-      payload,
-      readProjectPackage(options.projectRoot),
-    )) {
-      missing.add(dependency);
-    }
-    for (const file of payload.files) {
-      // registry:ui payloads write under the project's ui alias path.
-      const base = file.path.split("/").at(-1) ?? `${name}.tsx`;
-      const targetPath = `${aliasToProjectPath(aliases.ui)}/${base}`;
-      options.vfs.writeFile(targetPath, rewriteRegistryImports(file.content, aliases));
-    }
-    for (const dependency of payload.registryDependencies ?? []) {
-      // registryDependencies reference other registry items by path or name.
-      const dependencyName = dependency.split("/").at(-1) ?? dependency;
-      queue.push(dependencyName);
-    }
+    wave = [...nextWave];
   }
 
   return {

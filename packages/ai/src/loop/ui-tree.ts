@@ -37,6 +37,42 @@ const REGION_KINDS = [
   "other",
 ] as const;
 
+/**
+ * Built-in item properties the emitter MANAGES ITSELF (Task 10E STEP 1).
+ * `extractFreeformUiSpec` output and `--spec` files describe only EXTRA
+ * custom fields; anything whose name collides with one of these (case-
+ * insensitively — `Title`, `DONE`, `createdAt`, …) is dropped before the
+ * tree is built, so the emitted `Item` type / seed literals / form inputs
+ * can never carry a duplicate property (`TS2300` / `TS1117`).
+ */
+export const RESERVED_ITEM_FIELD_NAMES: ReadonlySet<string> = new Set([
+  "id",
+  "title",
+  "done",
+  "createdat",
+]);
+
+/**
+ * Deduplicates `fields` against the reserved built-ins AND itself (first
+ * occurrence wins). Order is preserved so decided forms keep the model's
+ * intended field order for the surviving extras.
+ */
+export function dedupeReservedItemFields<T extends { readonly name: string }>(
+  fields: readonly T[],
+): readonly T[] {
+  const seen = new Set<string>();
+  const kept: T[] = [];
+  for (const field of fields) {
+    const key = field.name.toLowerCase();
+    if (RESERVED_ITEM_FIELD_NAMES.has(key) || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    kept.push(field);
+  }
+  return kept;
+}
+
 /** Zod schema for the decided UI tree. */
 export const DecidedUiTreeSchema = z.object({
   appTitle: z.string().min(1),
@@ -196,10 +232,15 @@ export function buildDecidedUiTree(
 ): DecidedUiTree {
   const allAnswers: Record<string, unknown> = { ...pass1.answers, ...pass2.answers };
 
+  // Task 10E STEP 1: the built-ins (id/title/done/createdAt) are managed by
+  // the emitter itself — a spec that lists them ("title", "done") must not
+  // reach the emitted Item type twice.
+  const fields = dedupeReservedItemFields(spec.fields);
+
   const requiredComponents = deriveRequiredShadcnComponents({
     regions: pass1.activeRegions.map((type) => ({ type })),
     outerSurface: pass1.outerSurface,
-    fields: spec.fields,
+    fields,
     componentOptions: allAnswers,
   });
 
@@ -223,7 +264,7 @@ export function buildDecidedUiTree(
     inputPlaceholder: spec.inputPlaceholder,
     submitLabel: spec.submitLabel,
     emptyStateText: spec.emptyStateText,
-    fields: spec.fields,
+    fields,
     ...(spec.filterLabels === undefined ? {} : { filterLabels: spec.filterLabels }),
     layout: {
       rootShell: pass1.rootShell,

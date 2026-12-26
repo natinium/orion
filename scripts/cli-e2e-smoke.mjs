@@ -183,6 +183,42 @@ function main() {
   must(existsSync(join(appDir, "src", "app", "favicon.ico")), "official favicon.ico must exist");
   must(existsSync(join(appDir, "AGENTS.md")), "AGENTS.md must ship");
   must(existsSync(join(appDir, "CLAUDE.md")), "CLAUDE.md must ship");
+  const appPackage = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+  // Task 10E STEP 3: jsdom polyfills are wired + jest-dom ships in devDeps.
+  must(existsSync(join(appDir, "vitest.setup.ts")), "vitest.setup.ts overlay must ship");
+  must(
+    readFileSync(join(appDir, "vitest.config.ts"), "utf8").includes("setupFiles"),
+    "overlay vitest.config.ts must wire setupFiles",
+  );
+  must(
+    appPackage.devDependencies?.["@testing-library/jest-dom"] !== undefined,
+    "@testing-library/jest-dom must ship in the scaffold devDependencies",
+  );
+  // Task 10E STEP 3/5: runtime artifacts are gitignored.
+  const gitignoreText = readFileSync(join(appDir, ".gitignore"), "utf8");
+  for (const entry of [
+    ".orion/dev.pid",
+    ".orion/dev.log",
+    "tsconfig.tsbuildinfo",
+    "*.tsbuildinfo",
+  ]) {
+    must(
+      gitignoreText.split("\n").some((line) => line.trim() === entry),
+      `.gitignore must ignore ${entry}`,
+    );
+  }
+  // Task 10E STEP 6: the agent skill guide ships in BOTH skill dirs.
+  must(
+    existsSync(join(appDir, ".agents/skills/orion/SKILL.md")) &&
+      existsSync(join(appDir, ".claude/skills/orion/SKILL.md")),
+    "agent SKILL.md overlays (.agents + .claude) must ship",
+  );
+  must(
+    readFileSync(join(appDir, ".agents/skills/orion/SKILL.md"), "utf8").includes(
+      "orion dev start --open --json",
+    ),
+    "the scaffold SKILL.md carries the 4-step fast path",
+  );
   const agentsDoc = readFileSync(join(appDir, "AGENTS.md"), "utf8");
   must(
     agentsDoc.includes("BEGIN:nextjs-agent-rules") && agentsDoc.includes("Orion overlay"),
@@ -198,7 +234,6 @@ function main() {
   );
   must(!existsSync(join(appDir, "orion.json")), "v3 canvas ships no orion.json");
   must(!existsSync(join(appDir, ".gitkeep")), "canvas must ship zero .gitkeep files");
-  const appPackage = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
   const appDeps = JSON.stringify(appPackage);
   must(!appDeps.includes("@orionstack/"), "canvas must ship ZERO @orionstack/* dependencies");
   must(appPackage.devDependencies?.eslint === undefined, "ESLint devDependencies must be stripped");
@@ -245,14 +280,25 @@ function main() {
 
   // ── 6. The canvas must typecheck, lint, build, and pass its tests ───
   step("6. pnpm typecheck && pnpm lint && pnpm build && pnpm test (scaffolded app)");
-  must(
-    run("app typecheck", "pnpm", ["typecheck"], { cwd: appDir }).ok,
-    "scaffolded app typecheck failed",
-  );
-  must(run("app lint", "pnpm", ["lint"], { cwd: appDir }).ok, "scaffolded app lint failed");
-  must(run("app build", "pnpm", ["build"], { cwd: appDir }).ok, "scaffolded app next build failed");
+  const appTypecheck = run("app typecheck", "pnpm", ["typecheck"], { cwd: appDir });
+  must(appTypecheck.ok, "scaffolded app typecheck failed");
+  const appLint = run("app lint", "pnpm", ["lint"], { cwd: appDir });
+  must(appLint.ok, "scaffolded app lint failed");
+  const appBuild = run("app build", "pnpm", ["build"], { cwd: appDir });
+  must(appBuild.ok, "scaffolded app next build failed");
+  // Task 10E STEP 2: zero DEP0190 shell-deprecation warnings anywhere.
+  for (const result of [appTypecheck, appLint, appBuild, install]) {
+    must(
+      !`${result.stdout}\n${result.stderr}`.includes("DEP0190"),
+      "zero DEP0190 shell:true deprecation warnings are tolerated",
+    );
+  }
   const test = run("app test", "pnpm", ["test"], { cwd: appDir });
   must(test.ok, "scaffolded app vitest suite failed", test.stderr.slice(-4000));
+  must(
+    !`${test.stdout}\n${test.stderr}`.includes("ResizeObserver is not defined"),
+    "jsdom tests must never hit ResizeObserver is not defined (polyfill wired)",
+  );
 
   // ── 6b. Tailwind v4 compilation assertion (Task 10D STEP 1.5) ───────
   step("6b. Compiled CSS exists, zero raw Tailwind directives, favicon present");
@@ -309,6 +355,49 @@ function main() {
     typeof searchEnvelope.data.libraries.nextjs === "string",
     "the app's installed next version must be stamped",
     JSON.stringify(searchEnvelope.data.libraries),
+  );
+
+  // ── 7b. Detached dev lifecycle contract (Task 10E STEP 5) ───────────
+  step("7b. orion dev status/stop --json (pid-file contract on a fresh canvas)");
+  const devStatus = run("orion dev status", process.execPath, [bin, "dev", "status", "--json"], {
+    cwd: appDir,
+  });
+  must(devStatus.ok, "orion dev status failed", devStatus.stderr.slice(-2000));
+  const devStatusEnvelope = JSON.parse(devStatus.stdout);
+  must(
+    devStatusEnvelope.data.running === false,
+    "dev status must report running:false with no pid file",
+    devStatus.stdout.slice(0, 300),
+  );
+  const devStop = run("orion dev stop", process.execPath, [bin, "dev", "stop", "--json"], {
+    cwd: appDir,
+  });
+  must(devStop.ok, "orion dev stop failed", devStop.stderr.slice(-2000));
+  must(
+    JSON.parse(devStop.stdout).data.stopped === false,
+    "dev stop with no pid file reports stopped:false",
+  );
+
+  // ── 7c. orion skill install (Task 10E STEP 6) ───────────────────────
+  step("7c. orion skill install --json installs the agent fast-path guide");
+  const skillInstall = run(
+    "orion skill install",
+    process.execPath,
+    [bin, "skill", "install", "--json"],
+    { cwd: appDir, env: { ...process.env, HOME: appDir } },
+  );
+  must(skillInstall.ok, "orion skill install failed", skillInstall.stderr.slice(-2000));
+  const skillEnvelope = JSON.parse(skillInstall.stdout);
+  must(skillEnvelope.ok === true, "skill install envelope must be ok:true");
+  must(
+    skillEnvelope.data.installed.length === 2,
+    "skill install must install into both agent skill dirs",
+    JSON.stringify(skillEnvelope.data),
+  );
+  must(
+    existsSync(join(appDir, ".agents/skills/orion/SKILL.md")) &&
+      existsSync(join(appDir, ".claude/skills/orion/SKILL.md")),
+    "skill install wrote both HOME skill files",
   );
 
   // ── 8. Doctor on the fresh canvas ───────────────────────────────────

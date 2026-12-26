@@ -1,0 +1,72 @@
+---
+name: orion
+description: Drive the Orion decision-model UI compiler (init → dev → build → check) without wasting turns on exploration. Use when a project uses Orion (@orionstack) or the user asks for UI generation via Orion.
+---
+
+# Orion — agent fast path (read this FIRST, then act; no exploration needed)
+
+Orion compiles natural language (or a JSON spec) into a real Next.js 16 +
+Tailwind v4 + shadcn/ui app through a bounded decision loop. Everything is
+verified (oxlint + tsc + vitest). DO NOT hand-code the UI and DO NOT burn
+turns on `cli search` / `schema` unless overriding one specific library flag.
+
+## 0. PATH troubleshooting (Windows, non-interactive shells)
+
+1. Try `orion --version` first — it may already be on PATH.
+2. Missing? Check the global npm/fnm/nvm bin dirs before searching the
+   filesystem: `%APPDATA%\npm`, `fnm env --use-on-cd --shell power-shell`,
+   `$env:NVM_HOME\node_modules\..`, or `npm prefix -g`.
+3. Still missing? `npm ls -g @orionstack/cli` finds the install root; run the
+   bin from `node_modules\@orionstack\cli\dist\bin.mjs` via `node`.
+4. Node must be >= 22.12 (`node -v`). fnm/nvm users: switch before running.
+
+## 1. Mandatory fast workflow (4 commands, in order)
+
+```bash
+orion init . --yes --json          # 1. scaffold (official create-next-app + overlays)
+orion dev start --open --json      # 2. background dev server + opens the browser (returns immediately; CI-safe)
+orion build "<detailed prompt>" --json   # 3. decide → emit → verify (paints live via HMR)
+orion check --json                 # 4. security + lint + format + tsc + vitest gate
+```
+
+- `orion init <name> --yes --json` scaffolds a subdirectory instead of `.`.
+- Have a typed spec? Skip extraction entirely:
+  `orion build "<prompt>" --spec "$(cat spec.json)" --json`.
+- Never hang: `dev start` returns at once. Logs: `.orion/dev.log`,
+  stop with `orion dev stop --json`, health with `orion dev status --json`.
+- On `build` failure read the JSON `steps[].reason` + `lastStep` diagnostics,
+  then RE-RUN `orion build` (the loop repairs its own earlier files — never
+  hand-patch generated files between retries).
+
+## 2. FreeformUiSpec — pass `--spec` for deterministic builds
+
+```json
+{
+  "appTitle": "Task Tracker",
+  "entityName": "task",
+  "heading": "Tasks",
+  "inputPlaceholder": "Add a task",
+  "submitLabel": "Add",
+  "emptyStateText": "No tasks yet.",
+  "fields": [
+    {
+      "name": "priority",
+      "label": "Priority",
+      "kind": "enum",
+      "enumValues": ["low", "medium", "high"]
+    },
+    { "name": "dueTomorrow", "label": "Due tomorrow", "kind": "boolean" }
+  ]
+}
+```
+
+`fields` lists EXTRA custom fields only — `id`, `title`, `done` and
+`createdAt` are built in automatically (duplicates are dropped safely).
+`subtitle` and `filterLabels` are optional.
+
+## 3. Hard rules
+
+- Do NOT manually edit generated UI files when `orion build` succeeds.
+- If `orion check --json` passes, DONE — summarize the live URL
+  (`http://localhost:3000`), the emitted files, and the check metrics.
+- Keep the canvas zero-lock-in: never add `@orionstack/*` imports inside `src/`.
