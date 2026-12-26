@@ -64,7 +64,7 @@ export const FreeformUiSpecSchema = z.object({
   inputPlaceholder: z.string().min(1).max(120),
   submitLabel: z.string().min(1).max(40),
   emptyStateText: z.string().min(1).max(160),
-  fields: z.array(FreeformUiFieldSchema).min(1).max(12),
+  fields: z.array(FreeformUiFieldSchema).min(0).max(12),
   filterLabels: z.array(z.string().min(1).max(24)).max(6).optional(),
 });
 
@@ -101,9 +101,14 @@ function buildExtractionFields(): Record<string, ExtractionFieldShape> {
     [FIELDS_JSON_FIELD]: {
       type: "text",
       instructions:
-        'Strict JSON array describing the entity fields, e.g. [{"name":"title","label":"Title",' +
-        '"kind":"text"},{"name":"done","label":"Done","kind":"boolean"},{"name":"priority",' +
-        '"label":"Priority","kind":"enum","enumValues":["low","medium","high"]}]. ' +
+        "Strict JSON array of EXTRA custom entity fields ONLY. The built-in item " +
+        "properties id, title (primary text), done (toggle state) and createdAt are managed " +
+        'by the pipeline automatically — NEVER list them here (a "title" or "done" entry ' +
+        "would duplicate the emitted type). Example for a todo app with priorities: " +
+        '[{"name":"priority","label":"Priority","kind":"enum","enumValues":["low","medium","high"]}]. ' +
+        "When the prompt mentions priority/status/category badges or filter chips, extract " +
+        "that classification as an enum field with its concrete values. When the prompt " +
+        "mentions no custom fields at all, return []. " +
         "kind is one of text|boolean|enum; enumValues required for enum. Return ONLY the JSON array.",
     },
   };

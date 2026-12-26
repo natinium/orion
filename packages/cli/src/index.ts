@@ -28,16 +28,18 @@ export const ORION_VERSION = "0.1.0";
  * exploratory turns (Task 10D STEP 5 dogfood fix).
  */
 const QUICKSTART_WORKFLOW_HELP = `
-Quickstart — one-time setup, then the 3-command fast path:
+Quickstart — one-time setup, then the 4-command fast path:
 
   Setup (once per machine):
     orion key "YOUR_GEMINI_API_KEY"      # BYOK: OS keychain / 0600 file, no env vars
     orion key test                       # live smoke against the decision engine
+    orion skill install                  # teach every coding agent the fast path
 
-  Fast path (in any empty folder — run these three commands in order):
+  Fast path (in any empty folder — run these four commands in order):
     1. orion init . --yes --json         # official create-next-app scaffold (+ orion init <name>)
-    2. orion build "<prompt>" --json     # ONE command: Decisions + shadcn + JSX + verification
-    3. orion check --json                # security + quality gates · orion dev for live watch
+    2. orion dev start --open --json     # background dev server + opens your browser, returns at once
+    3. orion build "<prompt>" --json     # ONE command: Decisions + shadcn + JSX + verification
+    4. orion check --json                # security + quality gates (lint/format/tsc/vitest)
 
   Optional deep option inspection (never required):
     orion cli search "<query>"           # ranked offline option registry search
@@ -67,6 +69,7 @@ export const KNOWN_COMMANDS: readonly string[] = [
   "init",
   "key",
   "schema",
+  "skill",
 ];
 
 /** Builds the full commander program (commands registered, nothing run). */
@@ -116,7 +119,12 @@ function buildProgram(options: {
     guardrailOptions(program.command("init [name]"))
       .description("Scaffold a clean Next.js base canvas (zero Orion runtime deps).")
       .option("--yes", "Accept defaults without interactive prompts", false)
-      .option("--no-install", "Skip `pnpm install` after scaffolding"),
+      .option("--no-install", "Skip `pnpm install` after scaffolding")
+      .option(
+        "--open",
+        "After scaffolding: boot the dev server detached and open the browser (CI-safe)",
+        false,
+      ),
   );
   init.action(async (name: string | undefined, opts: Record<string, unknown>) => {
     const mod = await import("./commands/init.js");
@@ -127,6 +135,7 @@ function buildProgram(options: {
         json: opts["json"] === true,
         name: name === undefined ? undefined : String(name),
         noInstall: opts["install"] === false,
+        open: opts["open"] === true,
         overwrite: opts["overwrite"] === true,
         yes: opts["yes"] === true,
       },
@@ -426,11 +435,13 @@ function buildProgram(options: {
     );
   });
 
-  // ── orion dev [--port 3000] ─────────────────────────────────────────
+  // ── orion dev / dev start|stop|status ────────────────────────────────
   const dev = withHelp(
     program
       .command("dev")
-      .description("Boot the dev server with clean process-tree ownership (Ctrl-C stops it).")
+      .description(
+        "Foreground dev server (Ctrl-C stops). Subcommands: `dev start --open` (detached, returns at once), `dev stop`, `dev status`.",
+      )
       .option("--json", "Emit the machine envelope on stdout", false),
   );
   dev.action(async (opts: Record<string, unknown>) => {
@@ -443,6 +454,76 @@ function buildProgram(options: {
       },
       commandContext,
     );
+  });
+  const devStart = withHelp(
+    dev
+      .command("start")
+      .description(
+        "Boot the dev server DETACHED (pid file + .orion/dev.log), poll until 200, optionally open the browser, return immediately — agents never hang.",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false)
+      .option("--open", "Open the OS default browser at the dev URL (skipped under CI=true)", false)
+      .option("--port <n>", "Port (default 3000)"),
+  );
+  devStart.action(async (opts: Record<string, unknown>, cmd: Command) => {
+    const mod = await import("./commands/dev.js");
+    const rawPort = opts["port"];
+    // Commander consumes `--json` at the dev PARENT level — merge both opts
+    // maps so `orion dev start --json` and `orion dev --json start` both work.
+    const json = opts["json"] === true || cmd.parent?.opts()["json"] === true;
+    exitCode.current = await mod.runDevStart(
+      {
+        json,
+        open: opts["open"] === true,
+        port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+      },
+      commandContext,
+    );
+  });
+  const devStop = withHelp(
+    dev
+      .command("stop")
+      .description("Kill the detached dev-server process tree and remove .orion/dev.pid.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  devStop.action(async (opts: Record<string, unknown>, cmd: Command) => {
+    const mod = await import("./commands/dev.js");
+    exitCode.current = await mod.runDevStop(
+      { json: opts["json"] === true || cmd.parent?.opts()["json"] === true },
+      commandContext,
+    );
+  });
+  const devStatus = withHelp(
+    dev
+      .command("status")
+      .description("Report the detached dev server: pid liveness + HTTP health probe.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  devStatus.action(async (opts: Record<string, unknown>, cmd: Command) => {
+    const mod = await import("./commands/dev.js");
+    exitCode.current = await mod.runDevStatus(
+      { json: opts["json"] === true || cmd.parent?.opts()["json"] === true },
+      commandContext,
+    );
+  });
+
+  // ── orion skill install ──────────────────────────────────────────────
+  const skill = withHelp(
+    program
+      .command("skill")
+      .description("Agent skill-guide management (SKILL.md fast-path installation)."),
+  );
+  const skillInstall = withHelp(
+    skill
+      .command("install")
+      .description(
+        "Copy the bundled SKILL.md into ~/.agents/skills/orion/ and ~/.claude/skills/orion/ so any agent knows the 4-step workflow on turn 1.",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  skillInstall.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/skill.js");
+    exitCode.current = await mod.runSkillInstall({ json: opts["json"] === true }, commandContext);
   });
 
   // ── orion doctor ────────────────────────────────────────────────────

@@ -29,8 +29,11 @@ export const OVERLAY_FILES = [
   "src/proxy.ts",
   "src/__tests__/base-smoke.test.tsx",
   "vitest.config.ts",
+  "vitest.setup.ts",
   ".oxlintrc.json",
   ".oxfmtrc.json",
+  ".agents/skills/orion/SKILL.md",
+  ".claude/skills/orion/SKILL.md",
 ] as const;
 
 /**

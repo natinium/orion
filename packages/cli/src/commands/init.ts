@@ -30,6 +30,8 @@ import { createPromptOverwrite } from "../prompts";
 /** CLI options for `orion init`. */
 export interface InitCommandOptions extends GuardrailFlags {
   readonly name?: string;
+  /** After a successful scaffold: boot the dev server detached + open the browser (CI-safe). */
+  readonly open?: boolean;
   readonly noInstall?: boolean;
   readonly yes?: boolean;
 }
@@ -201,6 +203,39 @@ export async function runInit(
     runGitInit(projectRoot, io);
   }
 
+  // Task 10E STEP 5: `orion init ... --open` boots the dev server DETACHED
+  // and opens the active browser right after the scaffold — edits made by
+  // every subsequent `orion build` paint live via HMR. CI stays clean
+  // (startDetachedDevServer/openInBrowser skip under CI=true), and failures
+  // never fail the init itself (best-effort DX sugar).
+  let devServer:
+    | { logPath: string; opened: boolean; pid: number | undefined; url: string }
+    | undefined;
+  if (
+    options.open === true &&
+    !options.dryRun &&
+    !options.diff &&
+    result.flush.written.length > 0
+  ) {
+    try {
+      const { startDetachedDevServer } = await import("@orionstack/harness");
+      const start = await startDetachedDevServer({ projectRoot, open: true });
+      devServer = {
+        logPath: start.logPath,
+        opened: start.opened,
+        pid: start.pid,
+        url: start.url,
+      };
+      io.stderr(
+        `◆ dev server live at ${start.url} (pid ${start.pid ?? "?"}) — every orion build paints live via HMR.\n`,
+      );
+    } catch (error) {
+      io.stderr(
+        `⚠ dev server auto-start skipped: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    }
+  }
+
   const data = {
     dryRun: result.flush.dryRun,
     files: {
@@ -211,6 +246,7 @@ export async function runInit(
       written: result.flush.written,
     },
     install: installOutcome === null ? ("skipped" as const) : ("ran" as const),
+    ...(devServer === undefined ? {} : { devServer }),
     ...(result.parentWorkspace === undefined ? {} : { parentWorkspace: result.parentWorkspace }),
     path: projectRoot,
     projectName,

@@ -114,6 +114,34 @@ const ISOLATED_WORKSPACE_FILE = [
 const REQUIRED_OFFICIAL_FILES = ["package.json", "tsconfig.json", "next.config.ts", ".gitignore"];
 
 /**
+ * Runtime artifacts the official `.gitignore` does not know about (Task 10E
+ * STEP 3/5): the detached dev-server state, vitest build info, and the Orion
+ * runtime dir. Appended under an explicit Orion-managed block, only for
+ * entries still missing — idempotent across re-inits.
+ */
+const ORION_GITIGNORE_ENTRIES = [
+  ".orion/dev.pid",
+  ".orion/dev.log",
+  "tsconfig.tsbuildinfo",
+  "*.tsbuildinfo",
+] as const;
+
+function appendOrionGitignoreEntries(vfs: VirtualFileSystem): void {
+  if (!vfs.listFiles().includes(".gitignore")) {
+    return;
+  }
+  const existing = vfs.readFile(".gitignore");
+  const missing = ORION_GITIGNORE_ENTRIES.filter(
+    (entry) => !existing.split("\n").some((line) => line.trim() === entry),
+  );
+  if (missing.length === 0) {
+    return;
+  }
+  const block = [`\n# Orion runtime artifacts (managed)`, ...missing, ""].join("\n");
+  vfs.writeFile(".gitignore", `${existing.replace(/\n*$/, "\n")}${block}`);
+}
+
+/**
  * Composes the init file set and flushes it with guardrails. In a fresh
  * directory every file is new (`flush.written`); over an existing project the
  * user-owned conflicts behave exactly like every other compiler surface.
@@ -149,6 +177,7 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
     copyOfficialOutputIntoVfs(run.dir, vfs);
     applyOverlayIntoVfs(vfs);
     applyManifestMutations(vfs, projectName);
+    appendOrionGitignoreEntries(vfs);
     writeScaffoldRecord(vfs, decisions, run.flags, run.version);
     if (parentWorkspace !== undefined) {
       vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);
@@ -183,6 +212,7 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
   // overlays + mutations are still reported faithfully as planned writes.
   applyOverlayIntoVfs(vfs);
   applyManifestMutations(vfs, projectName);
+  appendOrionGitignoreEntries(vfs);
   writeScaffoldRecord(vfs, decisions, scaffoldOutcome.flags, scaffoldOutcome.version);
   if (parentWorkspace !== undefined) {
     vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);

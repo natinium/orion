@@ -9,6 +9,7 @@ import {
   runDecisionBuildLoop,
   type DecisionLoopResult,
   type DecisionLoopStepTelemetry,
+  type DecisionRunTimings,
 } from "@orionstack/ai";
 import { existsSync, readFileSync } from "node:fs";
 import { runProjectTool } from "@orionstack/exec";
@@ -113,6 +114,40 @@ function describeStep(entry: DecisionLoopStepTelemetry): string {
   );
 }
 
+/** Compact 1-line stage-timing summary (stderr; Task 10E STEP 4c). */
+function describeTimings(timings: DecisionRunTimings): string {
+  const parts: string[] = [];
+  const push = (label: string, ms: number | undefined): void => {
+    if (ms !== undefined && ms > 0) {
+      parts.push(`${label} ${formatMs(ms)}`);
+    }
+  };
+  push("extract", timings.extractMs);
+  push("decide-p1", timings.decisionPass1Ms);
+  push("decide-p2", timings.decisionPass2Ms);
+  push("goal-check", timings.decisionCompleteMs);
+  push("shadcn", timings.shadcnMs);
+  push("install", timings.pnpmInstallMs);
+  push("emit", timings.emitMs);
+  push("oxfmt", timings.oxfmtMs);
+  push("lint", timings.lintMs);
+  push("tsc", timings.tscMs);
+  return `◆ timings: ${parts.join(" · ")} · total ${formatMs(timings.totalMs)}`;
+}
+
+/** Human milliseconds: under 1s as `312ms`, else seconds `4.9s` / minutes. */
+function formatMs(ms: number): string {
+  if (ms < 1_000) {
+    return `${Math.round(ms)}ms`;
+  }
+  if (ms < 60_000) {
+    return `${(ms / 1_000).toFixed(1)}s`;
+  }
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1_000);
+  return `${minutes}m${String(seconds).padStart(2, "0")}s`;
+}
+
 /**
  * Runs `orion build`. Exit codes: 0 done (all gates green + goal ≥ 0.85) ·
  * 2 validation/missing key · 1 loop finished without full verification.
@@ -179,6 +214,9 @@ export async function runBuild(
   }
 
   try {
+    // Task 10E STEP 2: files the loop itself wrote in earlier steps may be
+    // updated again by later steps without tripping the user-owned guard.
+    const loopOwnedPaths = new Set<string>();
     const result: DecisionLoopResult = await runLoop({
       prompt: promptText === "" ? "Build the requested UI." : promptText,
       ...(specInput === undefined
@@ -198,7 +236,7 @@ export async function runBuild(
           io.stderr(
             `◆ step ${step + 1}: compiling decided tree (shadcn cache → JSX emit → theme)\n`,
           );
-          return compileDecidedTree({
+          const compiled = await compileDecidedTree({
             projectRoot,
             tree,
             dryRun: options.dryRun === true,
@@ -206,7 +244,16 @@ export async function runBuild(
             overwrite: options.overwrite === true,
             noInstall: options.noInstall === true,
             ...(deps.fetchFn === undefined ? {} : { fetchFn: deps.fetchFn }),
+            ...(loopOwnedPaths.size === 0 ? {} : { loopOwnedPaths: [...loopOwnedPaths] }),
           });
+          for (const path of [
+            ...compiled.flush.written,
+            ...compiled.flush.updated,
+            ...compiled.flush.merged.map((entry) => entry.path),
+          ]) {
+            loopOwnedPaths.add(path);
+          }
+          return compiled;
         },
         verifyLint: async () => {
           return runGate(projectRoot, "lint");
@@ -252,6 +299,7 @@ export async function runBuild(
           ok: result.done,
           reason: result.reason,
           steps: result.steps,
+          timings: result.timings,
           goalThreshold: GOAL_COMPLETE_THRESHOLD,
           ...(result.extractTelemetry === undefined
             ? {}
@@ -275,6 +323,9 @@ export async function runBuild(
           : `✗ build incomplete after ${result.steps.length} step(s): ${result.reason}\n`,
       );
     }
+    // Task 10E STEP 4c: one compact human-readable timing line on stderr —
+    // the 4m56s dogfood build had NO per-stage telemetry at all.
+    io.stderr(`${describeTimings(result.timings)}\n`);
     return result.done ? EXIT_CODES.OK : EXIT_CODES.RUNTIME_ERROR;
   } finally {
     await devServer?.stop();
