@@ -4,17 +4,26 @@ import { experimental_extract } from "ai";
 import { z } from "zod";
 
 /**
- * Freeform UI-spec extractor (Task 10B STEP 2).
+ * Freeform UI-spec extractor (Task 10B STEP 2, revised Task 10F STEP 3).
  *
  * When the calling harness did NOT supply `--spec`, the natural-language
  * prompt is distilled into a typed `FreeformUiSpec` via a REAL
  * `experimental_extract` call against the configured extraction model
- * (default `gemini-3.5-flash` — `gemini-2.5-flash` is retired for new
- * Google API users, verified live 2026-12-24).
+ * (default `gemini-3.5-flash-lite` — fast, low-demand; falls back to
+ * `gemini-3.5-flash` automatically when the caller did not pin a model;
+ * `gemini-2.5-flash` is retired for new Google API users, verified live
+ * 2026-12-24).
  * The extraction model only fills flat scalar/list fields (the AI SDK v4
  * extraction field set has no object/boolean variants) — the structured
  * `fields` array is extracted as a strict-JSON text field and validated by
  * Zod so nothing unverifiable reaches the compiler.
+ *
+ * Task 10F STEP 3 resilience: live Round 2 lost Attempt 3a immediately to a
+ * `503 high demand` from `gemini-3.5-flash` and then paid `12.9s` on the
+ * retry. The extraction call is now wrapped in jittered exponential backoff
+ * (transient 429/5xx up to 3 attempts per model) with an automatic
+ * `gemini-3.5-flash-lite` → `gemini-3.5-flash` model fallback before
+ * `EXTRACT_FAILED` is thrown.
  */
 
 /** One freeform entity field distilled from the prompt. */
@@ -150,57 +159,161 @@ export interface FreeformExtractTelemetry {
 /** Optional telemetry sink for the single extraction call. */
 export type ExtractTelemetrySink = (telemetry: FreeformExtractTelemetry) => void;
 
+/** Retry/backoff knobs for the extraction call (Task 10F STEP 3). */
+export interface ExtractRetryOptions {
+  /** Attempts per model before giving up on it (default 3). */
+  readonly maxAttempts?: number;
+  /** Sleep override for deterministic backoff in tests. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** PRNG override for deterministic jitter in tests. */
+  readonly random?: () => number;
+  /**
+   * Fallback extraction model tried after the primary exhausts its retries
+   * (the registry wires `gemini-3.5-flash` when the caller did not pin one).
+   */
+  readonly fallbackModel?: Experimental_ExtractionModelV4;
+  /** Fallback model id (telemetry attribution). */
+  readonly fallbackModelId?: string;
+}
+
+/** Base backoff for the first retry; doubles per attempt (400 → 800 → 1600ms). */
+export const EXTRACT_BACKOFF_BASE_MS = 400;
+
+/** Jitter window added on top of the exponential backoff. */
+export const EXTRACT_BACKOFF_JITTER_MS = 250;
+
+/** Default attempts per model before falling back / failing. */
+export const DEFAULT_EXTRACT_ATTEMPTS = 3;
+
 /**
- * Runs one REAL `experimental_extract` call and validates the result through
- * {@link FreeformUiSpecSchema}. Called ONLY when the caller did not supply
- * `--spec` — a provided spec bypasses this entirely (zero extra extract
- * calls). `onTelemetry` (optional) receives the real usage/latency reading
- * so benchmark consumers can account for the extraction pass.
+ * Classifies a transport-level extraction failure as TRANSIENT (retryable):
+ * Google 429 rate limits and 5xx availability errors including the live
+ * Round 2 `503 ... model is currently experiencing high demand` payload.
+ */
+export function isTransientExtractError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b(408|429|500|502|503|504)\b|high demand|overloaded|rate.?limit|temporarily unavailable|service unavailable/i.test(
+    message,
+  );
+}
+
+/** Deterministic default sleep (real timers). */
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Resolves the wire model id from an extraction model instance. */
+function modelIdOf(model: Experimental_ExtractionModelV4): string {
+  return typeof (model as { modelId?: unknown }).modelId === "string"
+    ? (model as { modelId: string }).modelId
+    : "unknown";
+}
+
+interface ExtractCallOutcome {
+  readonly answers: Record<string, { value: unknown }>;
+  readonly usage: { inputTokens?: number; outputTokens?: number } | undefined;
+}
+
+/** Runs ONE `experimental_extract` call (no retry policy of its own). */
+async function runExtractOnce(
+  prompt: string,
+  extractModel: Experimental_ExtractionModelV4,
+): Promise<ExtractCallOutcome> {
+  const result = await experimental_extract({
+    model: extractModel,
+    state: prompt,
+    fields: buildExtractionFields() as never,
+    maxRetries: 0,
+    // Task 10D STEP 3 dogfood fix: the SDK's default reasoning "none" is
+    // not directly supported by `gemini-3.5-flash` — the provider silently
+    // mapped it to effort "minimal" while printing a compatibility warning
+    // on every extraction call. Passing "minimal" explicitly produces the
+    // IDENTICAL wire behavior with zero warning.
+    reasoning: "minimal",
+  });
+  return {
+    answers: result.answers as unknown as Record<string, { value: unknown }>,
+    usage: result.usage,
+  };
+}
+
+/**
+ * Runs the REAL `experimental_extract` call with Task 10F STEP 3 resilience:
+ * transient 429/5xx failures back off with jittered exponential delay (up to
+ * `maxAttempts` per model), then the fallback model (when wired) takes a
+ * full attempt budget before `EXTRACT_FAILED` is thrown. `onTelemetry`
+ * receives the real usage/latency of the SUCCESSFUL pass, attributed to the
+ * model that actually produced the spec.
  */
 export async function extractFreeformUiSpec(
   prompt: string,
   extractModel: Experimental_ExtractionModelV4,
   onTelemetry?: ExtractTelemetrySink,
+  retryOptions: ExtractRetryOptions = {},
 ): Promise<FreeformUiSpec> {
-  const modelId =
-    typeof (extractModel as { modelId?: unknown }).modelId === "string"
-      ? (extractModel as { modelId: string }).modelId
-      : "unknown";
-  const startedAt = Date.now();
-  let result;
-  try {
-    result = await experimental_extract({
-      model: extractModel,
-      state: prompt,
-      fields: buildExtractionFields() as never,
-      maxRetries: 0,
-      // Task 10D STEP 3 dogfood fix: the SDK's default reasoning "none" is
-      // not directly supported by `gemini-3.5-flash` — the provider silently
-      // mapped it to effort "minimal" while printing a compatibility warning
-      // on every extraction call. Passing "minimal" explicitly produces the
-      // IDENTICAL wire behavior with zero warning.
-      reasoning: "minimal",
-    });
-  } catch (error) {
-    if (error instanceof OrionError) {
-      throw error;
-    }
-    // Transport-level refusals/blocks bubble with their real status — the
-    // decision call-guard owns retry policy; extraction takes one clean shot.
-    throw new OrionError(`Freeform extraction failed: ${(error as Error).message}`, {
-      code: "EXTRACT_FAILED",
-      details: { modelId },
-      exitCode: EXIT_CODES.RUNTIME_ERROR,
-    });
-  }
-  onTelemetry?.({
-    modelId,
-    inputTokens: result.usage?.inputTokens,
-    outputTokens: result.usage?.outputTokens,
-    latencyMs: Date.now() - startedAt,
-  });
+  const maxAttempts = Math.max(1, retryOptions.maxAttempts ?? DEFAULT_EXTRACT_ATTEMPTS);
+  const sleep = retryOptions.sleep ?? defaultSleep;
+  const random = retryOptions.random ?? Math.random;
+  const models: readonly { readonly model: Experimental_ExtractionModelV4; readonly id: string }[] =
+    [
+      { model: extractModel, id: modelIdOf(extractModel) },
+      ...(retryOptions.fallbackModel === undefined
+        ? []
+        : [
+            {
+              model: retryOptions.fallbackModel,
+              id: retryOptions.fallbackModelId ?? modelIdOf(retryOptions.fallbackModel),
+            },
+          ]),
+    ];
 
-  const answers = result.answers as unknown as Record<string, { value: unknown }>;
+  const startedAt = Date.now();
+  const failures: string[] = [];
+  for (const entry of models) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const outcome = await runExtractOnce(prompt, entry.model);
+        onTelemetry?.({
+          modelId: entry.id,
+          inputTokens: outcome.usage?.inputTokens,
+          outputTokens: outcome.usage?.outputTokens,
+          latencyMs: Date.now() - startedAt,
+        });
+        return validateExtractedSpec(outcome.answers);
+      } catch (error) {
+        // Validation errors mean the model ANSWERED but unusably — they carry
+        // their own fix guidance and are never retried or masked.
+        if (error instanceof OrionError) {
+          throw error;
+        }
+        failures.push(`${entry.id} attempt ${attempt}: ${(error as Error).message}`);
+        const transient = isTransientExtractError(error);
+        const hasAttemptsLeft = attempt < maxAttempts;
+        if (transient && hasAttemptsLeft) {
+          const backoff =
+            EXTRACT_BACKOFF_BASE_MS * 2 ** (attempt - 1) + random() * EXTRACT_BACKOFF_JITTER_MS;
+          await sleep(backoff);
+          continue;
+        }
+        // Non-transient (auth/contract) errors skip the remaining attempts on
+        // THIS model and move straight to the fallback model, if any.
+        break;
+      }
+    }
+  }
+  throw new OrionError(
+    `Freeform extraction failed after ${failures.length} attempt(s) across ` +
+      `${models.length} model(s): ${failures.join(" | ")}`,
+    {
+      code: "EXTRACT_FAILED",
+      details: { attempts: failures.length, models: models.map((entry) => entry.id) },
+      exitCode: EXIT_CODES.RUNTIME_ERROR,
+    },
+  );
+}
+
+/** Validates the extracted answers into a typed spec (Zod-gated). */
+function validateExtractedSpec(answers: Record<string, { value: unknown }>): FreeformUiSpec {
   const fieldsRaw = asString(requireValue(answers, FIELDS_JSON_FIELD));
 
   let fieldsParsed: unknown;

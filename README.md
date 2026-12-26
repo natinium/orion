@@ -45,7 +45,7 @@ pnpm dlx @orionstack/cli@latest key "YOUR_GEMINI_API_KEY"
 pnpm dlx @orionstack/cli@latest build "a warm, compact todo tracker" --watch
 ```
 
-The decision model is **`gemini-decision-2`** (Google `v1beta/decisions`, 0 output tokens). The standalone extraction pass defaults to **`gemini-3.5-flash`** — `gemini-2.5-flash` is retired for NEW Google API users, so fresh AI Studio keys must stay on the current generation (`ORION_EXTRACT_MODEL` overrides per environment). Any AI command without a stored key fails loudly with exit `2` `MISSING_API_KEY` — Orion never guesses offline.
+The decision model is **`gemini-decision-2`** (Google `v1beta/decisions`, 0 output tokens). The standalone extraction pass defaults to **`gemini-3.5-flash-lite`** with automatic fallback to `gemini-3.5-flash` and jittered backoff on transient 429/5xx (`high demand`) — `gemini-2.5-flash` is retired for NEW Google API users, so fresh AI Studio keys must stay on the current generation (`ORION_EXTRACT_MODEL` overrides per environment and disables the fallback). Any AI command without a stored key fails loudly with exit `2` `MISSING_API_KEY` — Orion never guesses offline.
 
 > **Note:** the Gemini API is only served from supported locations. Running from an unsupported region (e.g. some cloud sandboxes) yields `400 FAILED_PRECONDITION User location is not supported for the API use` — run from a supported machine, or dispatch the opt-in live-bench workflow below from GitHub-hosted runners.
 

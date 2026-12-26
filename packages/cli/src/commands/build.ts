@@ -1,15 +1,16 @@
 import { EXIT_CODES, OrionError, PINNED_VERSIONS } from "@orionstack/core";
 import { buildUnifiedOptionRegistry } from "@orionstack/adapters";
-import { compileDecidedTree, type CompileDecidedTreeResult } from "@orionstack/compiler";
+import { compileDecidedTree } from "@orionstack/compiler";
 import {
   createOrionGoogleRegistry,
-  GOAL_COMPLETE_THRESHOLD,
+  goalThresholdFor,
   missingApiKeyError,
   resolveGoogleApiKey,
   runDecisionBuildLoop,
   type DecisionLoopResult,
   type DecisionLoopStepTelemetry,
   type DecisionRunTimings,
+  type LoopCompileResult,
 } from "@orionstack/ai";
 import { existsSync, readFileSync } from "node:fs";
 import { runProjectTool } from "@orionstack/exec";
@@ -149,8 +150,9 @@ function formatMs(ms: number): string {
 }
 
 /**
- * Runs `orion build`. Exit codes: 0 done (all gates green + goal ≥ 0.85) ·
- * 2 validation/missing key · 1 loop finished without full verification.
+ * Runs `orion build`. Exit codes: 0 done (all gates green + goal ≥ calibrated
+ * threshold — 0.70 with every gate green, else 0.85) · 2 validation/missing
+ * key · 1 loop finished without full verification.
  */
 export async function runBuild(
   prompt: string | undefined,
@@ -229,10 +231,22 @@ export async function runBuild(
       decisionModelId: registry.decisionModelId,
       extractModel: registry.extractModel,
       extractModelId: registry.extractModelId,
+      // Task 10F STEP 3: automatic lite→flash fallback (absent when the
+      // caller pinned ORION_EXTRACT_MODEL / an explicit id).
+      ...(registry.extractFallbackModel === undefined
+        ? {}
+        : {
+            extractFallbackModel: registry.extractFallbackModel,
+            extractFallbackModelId: registry.extractFallbackModelId,
+          }),
       ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
       ...(devServer === undefined ? {} : { probeUrl: devServer.url }),
       callbacks: {
-        compile: async (tree, step): Promise<CompileDecidedTreeResult> => {
+        // Task 10F STEP 4: `CompileDecidedTreeResult` carries `timings` in the
+        // exact loop shape — returning it directly propagates shadcn/install/
+        // emit/oxfmt/flush stage timings into the run telemetry structurally
+        // (the Round 2 mapping gap reported them all as `0`).
+        compile: async (tree, step): Promise<LoopCompileResult> => {
           io.stderr(
             `◆ step ${step + 1}: compiling decided tree (shadcn cache → JSX emit → theme)\n`,
           );
@@ -298,9 +312,10 @@ export async function runBuild(
           files: result.files,
           ok: result.done,
           reason: result.reason,
+          circuitBroken: result.circuitBroken === true,
           steps: result.steps,
           timings: result.timings,
-          goalThreshold: GOAL_COMPLETE_THRESHOLD,
+          goalThreshold: result.steps.at(-1)?.goalThreshold ?? goalThresholdFor(true),
           ...(result.extractTelemetry === undefined
             ? {}
             : { extractTelemetry: result.extractTelemetry }),
@@ -317,9 +332,10 @@ export async function runBuild(
         { ok: result.done },
       );
     } else {
+      const lastThreshold = result.steps.at(-1)?.goalThreshold ?? goalThresholdFor(true);
       io.stderr(
         result.done
-          ? `✔ build complete — ${result.files.length} file(s) verified (lint + tsc + goal ≥ ${GOAL_COMPLETE_THRESHOLD}).\n`
+          ? `✔ build complete — ${result.files.length} file(s) verified (lint + tsc + goal ≥ ${lastThreshold}).\n`
           : `✗ build incomplete after ${result.steps.length} step(s): ${result.reason}\n`,
       );
     }
