@@ -315,6 +315,17 @@ export function isPidAlive(pid: number): boolean {
 }
 
 /**
+ * True when a detached dev server recorded in `.orion/dev.pid` is STILL
+ * alive (Task 10G STEP 4): `orion build` auto-enables progressive live HMR
+ * waves when this returns true, so running a build right after
+ * `orion dev start --open` paints the 4-wave assembly in the open browser.
+ */
+export function isDevServerPidAlive(projectRoot: string): boolean {
+  const pid = readDevPid(projectRoot);
+  return pid !== undefined && isPidAlive(pid);
+}
+
+/**
  * Opens `url` in the OS default browser — cross-OS, zero DEP0190:
  * win32 `cmd.exe /d /s /c start "" <url>` (arg-array spawn, shell:false),
  * macOS `open <url>`, Linux `xdg-open <url>`. The child is unref'd and

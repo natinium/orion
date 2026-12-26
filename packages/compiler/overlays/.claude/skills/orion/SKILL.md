@@ -34,6 +34,14 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
   `orion build "<prompt>" --spec "$(cat spec.json)" --json`.
 - Never hang: `dev start` returns at once. Logs: `.orion/dev.log`,
   stop with `orion dev stop --json`, health with `orion dev status --json`.
+- Run clean simple single commands — NO PowerShell stopwatch wrappers
+  (`[System.Diagnostics.Stopwatch]` and friends). `orion build --json`
+  already reports the full per-stage `timings` breakdown on stdout.
+- LIVE PROGRESSIVE BUILD: with `orion dev start --open --json` running,
+  the next `orion build` automatically paints the app live in the open
+  browser as 4 compilable HMR waves (theme & shell → +input form →
+  +display list & badges → +filter tabs & stats). Keep the server alive
+  and watch Chrome assemble the UI; force it off with `--no-progressive`.
 - On `build` failure read the JSON `steps[].reason` + `lastStep` diagnostics,
   then RE-RUN `orion build` (the loop repairs its own earlier files — never
   hand-patch generated files between retries).

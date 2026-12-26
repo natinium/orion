@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createMockDecisionModel, type MockDecisionTurn } from "@orionstack/testing";
+import { createOrionGoogleRegistry } from "../providers";
 import { FreeformUiSpecSchema } from "../extract/freeform-extractor";
 import {
   DEFAULT_MAX_STEPS,
@@ -552,5 +553,209 @@ describe("runDecisionBuildLoop", () => {
     expect(result.steps.length).toBe(2);
     expect(result.steps[0]?.done).toBe(false);
     expect(result.steps[1]?.done).toBe(true);
+  });
+});
+
+// ── Task 10G STEP 1b — mid-loop on-demand Flash enrichment wiring ──────────
+
+/** Pass 1 with filter tabs + priority badges DECIDED (both features ON). */
+const PASS1_TURN_FEATURES_ON: MockDecisionTurn = {
+  layout__root_shell: { type: "choice", choice: "centered_card" },
+  layout__outer_surface: { type: "choice", choice: "card" },
+  layout__max_width: { type: "choice", choice: "lg" },
+  layout__has_header: { type: "boolean", probability: 0.95 },
+  layout__has_input_form: { type: "boolean", probability: 0.9 },
+  layout__has_filter_tabs: { type: "boolean", probability: 0.95 },
+  layout__has_stats_bar: { type: "boolean", probability: 0.1 },
+  layout__primary_display: { type: "choice", choice: "checklist" },
+  list__has_priority_badges: { type: "boolean", probability: 0.986 },
+};
+
+/** A spec that carries an enum field but NO filterLabels. */
+const SPEC_ENUM_ONLY = FreeformUiSpecSchema.parse({
+  appTitle: "Orion Todo",
+  entityName: "todo",
+  heading: "Todos",
+  inputPlaceholder: "Add a todo",
+  submitLabel: "Add",
+  emptyStateText: "Nothing here yet.",
+  fields: [{ name: "priority", label: "Priority", kind: "enum", enumValues: ["low", "high"] }],
+});
+
+/** A spec that already provides BOTH enrichment targets (no Flash call). */
+const SPEC_FULL = FreeformUiSpecSchema.parse({
+  appTitle: "Invoice Desk",
+  entityName: "invoice",
+  heading: "Invoices",
+  inputPlaceholder: "Add an invoice",
+  submitLabel: "Add",
+  emptyStateText: "No invoices yet.",
+  fields: [{ name: "status", label: "Status", kind: "enum", enumValues: ["draft", "paid"] }],
+  filterLabels: ["All", "Unpaid", "Paid"],
+});
+
+/** A bare spec: no custom fields, no filter labels — BOTH enrichments needed. */
+const SPEC_NO_FIELDS = FreeformUiSpecSchema.parse({
+  appTitle: "Orion Todo",
+  entityName: "todo",
+  heading: "Todos",
+  inputPlaceholder: "Add a todo",
+  submitLabel: "Add",
+  emptyStateText: "Nothing here yet.",
+  fields: [],
+});
+
+/** Instant backoff for the 503 storms (no real sleeping in tests). */
+const INSTANT_SLEEP = async (): Promise<void> => undefined;
+
+function okGatesWithTree(): ReturnType<typeof okGates> {
+  return okGates();
+}
+
+describe("runDecisionBuildLoop — mid-loop Flash enrichment (Task 10G STEP 1b)", () => {
+  it("asks Flash for the missing filter labels and the tree carries them", async () => {
+    let fetchCount = 0;
+    const fetchFn = (async () => {
+      fetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: { parts: [{ text: JSON.stringify({ f0: ["All", "Unpaid", "Paid"] }) }] },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: { promptTokenCount: 18, candidatesTokenCount: 26, totalTokenCount: 44 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const registry = createOrionGoogleRegistry({ apiKey: "test-only-key", fetchFn });
+    const model = createMockDecisionModel([PASS1_TURN_FEATURES_ON, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "an invoice tracker with unpaid/paid filters",
+      spec: SPEC_ENUM_ONLY,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      extractModel: registry.extractModel,
+      extractModelId: registry.extractModelId,
+      callbacks: okGatesWithTree(),
+    });
+    expect(result.done).toBe(true);
+    // EXACTLY one enrichment Flash call (filter labels only — the spec has an enum).
+    expect(fetchCount).toBe(1);
+    expect(result.tree?.filterLabels).toEqual(["All", "Unpaid", "Paid"]);
+    expect(result.steps[0]?.enriched).toBe(true);
+    expect(result.enrichTelemetry).toMatchObject({ modelId: "gemini-3.5-flash-lite" });
+    expect(result.timings.enrichMs).toBeGreaterThan(0);
+  });
+
+  it("makes ZERO extra Flash calls when --spec already provides the labels", async () => {
+    let fetchCount = 0;
+    const fetchFn = (async () => {
+      fetchCount += 1;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    const registry = createOrionGoogleRegistry({ apiKey: "test-only-key", fetchFn });
+    const model = createMockDecisionModel([PASS1_TURN_FEATURES_ON, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "an invoice tracker with unpaid/paid filters",
+      spec: SPEC_FULL,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      extractModel: registry.extractModel,
+      extractModelId: registry.extractModelId,
+      callbacks: okGatesWithTree(),
+    });
+    expect(result.done).toBe(true);
+    expect(fetchCount).toBe(0);
+    expect(result.steps[0]?.enriched).toBeUndefined();
+    expect(result.tree?.filterLabels).toEqual(["All", "Unpaid", "Paid"]);
+  });
+
+  it("enriches a missing enum badge field contextually (no extraction-provided enum)", async () => {
+    let fetchCount = 0;
+    const fetchFn = (async () => {
+      fetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      f0: ["All", "Unpaid", "Paid"],
+                      f1: JSON.stringify({
+                        name: "status",
+                        label: "Status",
+                        kind: "enum",
+                        enumValues: ["draft", "sent", "paid"],
+                      }),
+                    }),
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+          usageMetadata: { promptTokenCount: 18, candidatesTokenCount: 26, totalTokenCount: 44 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const registry = createOrionGoogleRegistry({ apiKey: "test-only-key", fetchFn });
+    const model = createMockDecisionModel([PASS1_TURN_FEATURES_ON, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "an invoice tracker",
+      spec: SPEC_NO_FIELDS,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      extractModel: registry.extractModel,
+      extractModelId: registry.extractModelId,
+      sleep: INSTANT_SLEEP,
+      callbacks: okGatesWithTree(),
+    });
+    expect(result.done).toBe(true);
+    expect(fetchCount).toBe(1);
+    expect(result.tree?.fields.map((field) => field.name)).toEqual(["status"]);
+    expect(result.tree?.fields[0]).toMatchObject({
+      kind: "enum",
+      enumValues: ["draft", "sent", "paid"],
+    });
+    // Both missing needs were filled by the single enrichment call.
+    expect(result.tree?.filterLabels).toEqual(["All", "Unpaid", "Paid"]);
+    // The decided badges now have a real enum field to render.
+    expect(result.tree?.requiredShadcnComponents).toContain("badge");
+  });
+
+  it("falls back cleanly when Flash dies: default synthesis still covers the badges", async () => {
+    const fetchFn = (async () =>
+      new Response(
+        JSON.stringify({
+          error: { code: 503, message: "high demand", status: "UNAVAILABLE" },
+        }),
+        { status: 503, headers: { "content-type": "application/json" } },
+      )) as typeof fetch;
+    const registry = createOrionGoogleRegistry({ apiKey: "test-only-key", fetchFn });
+    const model = createMockDecisionModel([PASS1_TURN_FEATURES_ON, PASS2_TURN, GOAL_MET_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a todo tracker",
+      spec: SPEC_NO_FIELDS,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      extractModel: registry.extractModel,
+      extractModelId: registry.extractModelId,
+      sleep: INSTANT_SLEEP,
+      callbacks: okGatesWithTree(),
+    });
+    expect(result.done).toBe(true);
+    // Enrichment omitted → deterministic priority synthesis kicks in.
+    expect(result.tree?.fields.map((field) => field.name)).toEqual(["priority"]);
+    expect(result.tree?.requiredShadcnComponents).toContain("badge");
   });
 });

@@ -4,7 +4,19 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { probeHealthUrl, startDevServer } from "../dev-server";
+import { probeHealthUrl, startDevServer, isDevServerPidAlive } from "../dev-server";
+
+/**
+ * Probes a pid that is guaranteed dead: spawns a short-lived child, waits for
+ * it to exit, and returns its pid (never reused on this timescale).
+ */
+function deadPid(): number {
+  const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+  const result = spawnSync(process.execPath, ["-e", "process.exit(0)"], {
+    timeout: 10_000,
+  });
+  return result.pid ?? 999_999_999;
+}
 
 /**
  * DevServerSupervisor: health probing detects Next error markers vs clean
@@ -323,6 +335,20 @@ describe("detached dev server (orion dev start/stop/status)", () => {
     expect(readDevPid(root)).toBeUndefined();
     expect(readDevPort(root)).toBe(3000);
     expect(isPidAlive(process.pid)).toBe(true);
+    rmSync(root, { force: true, recursive: true });
+  });
+
+  it("isDevServerPidAlive tracks the recorded pid file (Task 10G STEP 4)", () => {
+    const root = mkdtempSync(join(tmpdir(), "orion-dev-alive-"));
+    mkdirSync(join(root, ".orion"), { recursive: true });
+    // No pid file → not alive.
+    expect(isDevServerPidAlive(root)).toBe(false);
+    // A LIVE pid (this test process) → alive.
+    writeFileSync(join(root, DEV_PID_FILE), `${process.pid}:3000\n`, "utf8");
+    expect(isDevServerPidAlive(root)).toBe(true);
+    // A dead pid → not alive.
+    writeFileSync(join(root, DEV_PID_FILE), `${deadPid()}:3000\n`, "utf8");
+    expect(isDevServerPidAlive(root)).toBe(false);
     rmSync(root, { force: true, recursive: true });
   });
 });

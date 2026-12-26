@@ -37,6 +37,12 @@ export interface BuildCommandOptions {
   readonly noInstall?: boolean;
   readonly overwrite?: boolean;
   readonly port?: number;
+  /**
+   * Progressive live HMR waves (Task 10G STEP 4): `true` forces the 4-wave
+   * build, `false` forces the single atomic flush, `undefined` auto-detects
+   * (on when `--watch` is set or a detached dev server is alive).
+   */
+  readonly progressive?: boolean;
   readonly spec?: string;
   readonly watch?: boolean;
 }
@@ -124,6 +130,7 @@ function describeTimings(timings: DecisionRunTimings): string {
     }
   };
   push("extract", timings.extractMs);
+  push("enrich", timings.enrichMs);
   push("decide-p1", timings.decisionPass1Ms);
   push("decide-p2", timings.decisionPass2Ms);
   push("goal-check", timings.decisionCompleteMs);
@@ -147,6 +154,32 @@ function formatMs(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
   const seconds = Math.round((ms % 60_000) / 1_000);
   return `${minutes}m${String(seconds).padStart(2, "0")}s`;
+}
+
+/**
+ * Resolves the Task 10G STEP 4 progressive mode: explicit `--progressive` /
+ * `--no-progressive` wins; otherwise ON when `--watch` is set OR a detached
+ * dev server (`.orion/dev.pid`) is alive AND this is not a dry-run AND CI
+ * is not driving — the user literally watches the app assemble wave-by-wave
+ * in the browser their `orion dev start --open` opened.
+ */
+async function resolveProgressive(
+  options: BuildCommandOptions,
+  projectRoot: string,
+): Promise<boolean> {
+  if (options.progressive === false) {
+    return false;
+  }
+  let devServerLive = false;
+  if (options.watch !== true) {
+    const { isDevServerPidAlive } = await import("@orionstack/harness");
+    devServerLive = isDevServerPidAlive(projectRoot);
+  }
+  const auto =
+    (options.watch === true || devServerLive) &&
+    options.dryRun !== true &&
+    process.env["CI"] !== "true";
+  return options.progressive === true || auto;
 }
 
 /**
@@ -194,6 +227,15 @@ export async function runBuild(
 
   const runLoop = deps.runLoop ?? runDecisionBuildLoop;
   const runGate = deps.runGate ?? defaultGate;
+  // Task 10G STEP 4: progressive live HMR waves — auto-on when a dev server
+  // is live (or --watch), force-off with --no-progressive, force-on with
+  // --progressive, and never under dry-run/CI.
+  const progressive = await resolveProgressive(options, projectRoot);
+  if (progressive) {
+    io.stderr(
+      "◆ progressive live build: 4 HMR waves (theme+shell → form → display → tabs/stats)\n",
+    );
+  }
 
   // --watch boots the dev server FIRST so every iteration paints live.
   let devServer:
@@ -259,6 +301,15 @@ export async function runBuild(
             noInstall: options.noInstall === true,
             ...(deps.fetchFn === undefined ? {} : { fetchFn: deps.fetchFn }),
             ...(loopOwnedPaths.size === 0 ? {} : { loopOwnedPaths: [...loopOwnedPaths] }),
+            // Task 10G STEP 4: progressive live HMR waves + per-wave stderr.
+            ...(progressive ? { progressive: true } : {}),
+            ...(progressive
+              ? {
+                  onWaveFlush: (event) => {
+                    io.stderr(`⚡ HMR Wave ${event.wave}/${event.totalWaves}: ${event.label}\n`);
+                  },
+                }
+              : {}),
           });
           for (const path of [
             ...compiled.flush.written,

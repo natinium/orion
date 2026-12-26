@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runBundledOxfmt } from "../format";
@@ -15,7 +16,7 @@ import { OrionError } from "@orionstack/core";
 import { DEFAULT_SCAFFOLD_DECISIONS, type ScaffoldDecisions } from "@orionstack/ai";
 import { normalizeRelPath, walkRealDirectory } from "../vfs";
 import { createVfs } from "../vfs";
-import { flushVfsWithGuardrails } from "../guardrails/flush";
+import { flushVfsWithGuardrails, PRISTINE_TRACKED_PATHS } from "../guardrails/flush";
 import type { FlushOptions, FlushResult } from "../guardrails/flush";
 import { isBinaryScaffoldAsset, resolveOverlayRoot } from "../templates-loader";
 import type { VirtualFileSystem } from "../vfs";
@@ -93,6 +94,28 @@ export interface InitResult {
    * local to the app (Task 08 D3.2).
    */
   readonly parentWorkspace?: string;
+}
+
+/**
+ * Files whose PRISTINE post-init SHA-256 is recorded in `.orion/scaffold.json`
+ * (Task 10G STEP 2). These are the Orion-customizable files the Decision Loop
+ * legitimately overwrites on a clean canvas: while the on-disk content still
+ * matches the recorded hash, the user has NOT edited them since `orion init`,
+ * so `orion build` may update them WITHOUT `--overwrite`. A manual user edit
+ * changes the hash and re-enables the strict conflict guard. The canonical
+ * path list lives in `guardrails/flush.ts` (shared with the build compiler).
+ */
+
+/** SHA-256 of the pristine (post-format, pre-flush) tracked files in the VFS. */
+function computePristineHashes(vfs: VirtualFileSystem): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  const files = new Set(vfs.listFiles());
+  for (const relPath of PRISTINE_TRACKED_PATHS) {
+    if (files.has(relPath)) {
+      hashes[relPath] = createHash("sha256").update(vfs.readFile(relPath)).digest("hex");
+    }
+  }
+  return hashes;
 }
 
 /** Official files dropped from the scaffold (oxlint replaces ESLint). */
@@ -178,7 +201,6 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
     applyOverlayIntoVfs(vfs);
     applyManifestMutations(vfs, projectName);
     appendOrionGitignoreEntries(vfs);
-    writeScaffoldRecord(vfs, decisions, run.flags, run.version);
     if (parentWorkspace !== undefined) {
       vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);
     }
@@ -188,6 +210,11 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
     // existing scaffold compares equal (the old post-flush format pass made
     // every second run report user-owned conflicts).
     stageVfsThroughOxfmt(vfs);
+
+    // After staging: the scaffold record carries the PRISTINE hashes of the
+    // formatted final content (Task 10G STEP 2) — hashing pre-stage bytes
+    // would not match the flushed (formatted) files the guard compares.
+    writeScaffoldRecord(vfs, decisions, run.flags, run.version);
 
     const flush = await flushVfsWithGuardrails({ ...options, vfs });
     // Binary scaffold assets (favicon, fonts) bypass the UTF-8 VFS and copy
@@ -213,11 +240,11 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
   applyOverlayIntoVfs(vfs);
   applyManifestMutations(vfs, projectName);
   appendOrionGitignoreEntries(vfs);
-  writeScaffoldRecord(vfs, decisions, scaffoldOutcome.flags, scaffoldOutcome.version);
   if (parentWorkspace !== undefined) {
     vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);
   }
   stageVfsThroughOxfmt(vfs);
+  writeScaffoldRecord(vfs, decisions, scaffoldOutcome.flags, scaffoldOutcome.version);
   const flush = await flushVfsWithGuardrails({ ...options, vfs });
   return {
     flush,
@@ -403,6 +430,22 @@ function sortedEntries(record: Record<string, string>): Record<string, string> {
 /**
  * Layers Orion's strict compiler options ONTO the official CNA tsconfig
  * (Orion options win — they are pipeline guarantees like `noUnusedLocals`).
+ *
+ * Task 10G STEP 3: Next 16.5.3's dev server generates internal type files
+ * under `.next/dev/types/` (e.g. `validator.ts` carrying unused types) and
+ * references them from the tsconfig `include`. Combined with Orion's
+ * pipeline `noUnusedLocals: true`, running `orion check` while `orion dev
+ * start` is live failed `tsc --noEmit` with TS6196 on Next's OWN generated
+ * code. The generated tsconfig therefore puts `.next/dev` in `exclude`:
+ * TypeScript exclusion WINS over include patterns, so Next's dev-generated
+ * files are never type-checked while strict checking stays active across
+ * `src/**`.
+ *
+ * The include entry Next expects is deliberately NOT stripped: removing it
+ * makes every `next build`/`next dev` REWRITE the tsconfig (Next's JSON
+ * re-serialization uses long arrays and is not oxfmt-clean), which broke the
+ * canvas `orion check` format gate on the very next toolchain run — verified
+ * end-to-end by the packed-tarball CLI smoke.
  */
 function rewriteStrictTsconfig(vfs: VirtualFileSystem): void {
   if (!vfs.listFiles().includes("tsconfig.json")) {
@@ -410,11 +453,19 @@ function rewriteStrictTsconfig(vfs: VirtualFileSystem): void {
   }
   const tsconfig = JSON.parse(vfs.readFile("tsconfig.json")) as {
     compilerOptions?: Record<string, unknown>;
+    include?: unknown;
+    exclude?: unknown;
   };
   tsconfig.compilerOptions = {
     ...tsconfig.compilerOptions,
     ...ORION_TS_COMPILER_OPTIONS,
   };
+  // `.next/dev` is machine-generated dev-server output — never type-checked
+  // (exclusion beats include in the TypeScript resolution order).
+  const exclude = Array.isArray(tsconfig.exclude)
+    ? (tsconfig.exclude as unknown[]).filter((entry): entry is string => typeof entry === "string")
+    : [];
+  tsconfig["exclude"] = [...new Set([...exclude, "node_modules", ".next/dev"])];
   vfs.writeFile("tsconfig.json", `${JSON.stringify(tsconfig, null, 2)}\n`);
 }
 
@@ -422,6 +473,13 @@ function rewriteStrictTsconfig(vfs: VirtualFileSystem): void {
  * Writes the machine-owned scaffold record (`.orion/scaffold.json`) so later
  * surfaces (`orion build` dependency installs, `orion dev`) reuse the exact
  * decided package manager — lockfile evidence then corroborates it.
+ *
+ * Task 10G STEP 2: the record also carries `pristineHashes` — the SHA-256 of
+ * every Orion-customizable file as `orion init` LEFT it (post-format). The
+ * build-time guardrails compare the on-disk hash against this record: a
+ * match proves the user never touched the file, so the Decision Loop may
+ * update it without `--overwrite`; a mismatch re-enables the strict
+ * MISSING_REQUIRED_FLAGS conflict guard.
  */
 function writeScaffoldRecord(
   vfs: VirtualFileSystem,
@@ -439,6 +497,7 @@ function writeScaffoldRecord(
         reactCompiler: decisions.reactCompiler,
         git: decisions.git,
         source: decisions.source,
+        pristineHashes: computePristineHashes(vfs),
       },
       null,
       2,

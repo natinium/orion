@@ -14,6 +14,18 @@ CLI; this section is Orion's overlay. Read both.
 - `.oxlintrc.json` / `.oxfmtrc.json` / `vitest.config.ts` — oxlint + oxfmt +
   vitest tooling (ESLint was removed in favor of `oxlint --type-aware`).
 
+## The live progressive build (watch the app assemble)
+
+Run the commands as ONE clean process each — never wrap them in shell/PowerShell
+stopwatch helpers; `orion build --json` already reports the full per-stage
+`timings`. While `orion dev start --open --json` keeps its detached server
+alive, the next `orion build` auto-enables PROGRESSIVE mode: the decided UI
+flushes as 4 compilable HMR waves — theme & shell → +input form → +display
+list & badges → +filter tabs & stats — and you watch the app assemble
+wave-by-wave in the opened browser. Every intermediate wave is valid TS
+(Next.js never flashes a broken-import overlay). `--no-progressive` forces
+the single atomic flush; CI runs always stay atomic.
+
 ## Non-negotiable rules
 
 1. **Follow the 4-step fast path — do not explore.** `.agents/skills/orion/SKILL.md`
