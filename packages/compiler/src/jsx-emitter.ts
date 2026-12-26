@@ -2,6 +2,8 @@ import { EXIT_CODES, OrionError } from "@orionstack/core";
 import {
   dedupeReservedItemFields,
   deriveRequiredShadcnComponents,
+  optionBool,
+  optionChoice,
   type DecidedUiTree,
 } from "@orionstack/ai";
 import { createVfs, type VirtualFileSystem } from "./vfs";
@@ -128,39 +130,48 @@ function generateWorkspace(tree: DecidedUiTree, uiAlias: string, utilsAlias: str
   const textFields = extraFields.filter((field) => field.kind === "text");
   const hasEnumField = enumFields.length > 0;
 
+  // Task 10F STEP 1: every decided flag is read through the canonical
+  // wrapper-aware readers (`{ probability }` / `{ choice }` raw answers OR
+  // bare values) — the live dogfood run decided toggle=0.949 / badges=0.986
+  // and bare `=== true` comparisons silently dropped Checkbox and Badge.
+  // The flag reads here MUST stay aligned 1:1 with
+  // `deriveRequiredShadcnComponents` so the install set, the import set and
+  // the rendered set can never drift.
   const hasToggle =
-    hasList && !isTable && tree.componentOptions["list__has_toggle_checkbox"] === true;
-  const hasDelete = hasList && tree.componentOptions["list__has_delete_button"] === true;
-  const hasEmptyState = hasList && tree.componentOptions["list__has_empty_state"] === true;
+    hasList && !isTable && optionBool(tree.componentOptions, "list__has_toggle_checkbox");
+  const hasDelete = hasList && optionBool(tree.componentOptions, "list__has_delete_button");
+  const hasEmptyState = hasList && optionBool(tree.componentOptions, "list__has_empty_state");
   const hasBadge =
     hasList &&
     hasEnumField &&
-    (tree.componentOptions["list__has_enum_badge"] === true ||
-      tree.componentOptions["list__has_priority_badges"] === true);
-  const hasSearch = isTable && tree.componentOptions["table__has_search"] === true;
-  const hasSorting = isTable && tree.componentOptions["table__has_sorting"] === true;
-  const hasSelection = isTable && tree.componentOptions["table__has_selection"] === true;
+    (optionBool(tree.componentOptions, "list__has_enum_badge") ||
+      optionBool(tree.componentOptions, "list__has_priority_badges"));
+  const hasSearch = isTable && optionBool(tree.componentOptions, "table__has_search");
+  const hasSorting = isTable && optionBool(tree.componentOptions, "table__has_sorting");
+  const hasSelection = isTable && optionBool(tree.componentOptions, "table__has_selection");
   const miniCards =
     hasList &&
-    (tree.componentOptions["list__item_style"] === "mini_cards" ||
-      tree.componentOptions["layout__primary_display"] === "cards");
+    (optionChoice(tree.componentOptions, "list__item_style") === "mini_cards" ||
+      optionChoice(tree.componentOptions, "layout__primary_display") === "cards");
   const hasClearCompleted = hasList && hasToggle && hasStats;
   const hasPersistence = hasList; // hydration-safe localStorage on every item region
 
-  const useTanstackForm = hasForm && tree.componentOptions["form__engine"] === "tanstack_form";
+  const useTanstackForm =
+    hasForm && optionChoice(tree.componentOptions, "form__engine") === "tanstack_form";
   const hasEnumSelect =
-    hasForm && hasEnumField && tree.componentOptions["form__has_enum_select"] !== false;
-  const hasTextarea = hasForm && tree.componentOptions["form__input_kind"] === "textarea";
+    hasForm && hasEnumField && optionBool(tree.componentOptions, "form__has_enum_select", true);
+  const hasTextarea =
+    hasForm && optionChoice(tree.componentOptions, "form__input_kind") === "textarea";
   const hasHeader = tree.layout.hasHeader;
   const needsDone = hasToggle || hasStats || hasTabs;
 
   const buttonVariant = clampVariant(
-    tree.componentOptions["shadcn__button_variant"],
+    optionChoice(tree.componentOptions, "shadcn__button_variant"),
     BUTTON_VARIANTS,
     "default",
   );
   const badgeVariant = clampVariant(
-    tree.componentOptions["shadcn__badge_variant"],
+    optionChoice(tree.componentOptions, "shadcn__badge_variant"),
     BADGE_VARIANTS,
     "secondary",
   );

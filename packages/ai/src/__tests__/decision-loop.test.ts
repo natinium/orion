@@ -4,15 +4,18 @@ import { FreeformUiSpecSchema } from "../extract/freeform-extractor";
 import {
   DEFAULT_MAX_STEPS,
   GOAL_COMPLETE_THRESHOLD,
+  GOAL_COMPLETE_THRESHOLD_GATES_GREEN,
   MAX_LOOP_STEPS,
+  STALE_REPEAT_ACCEPT_THRESHOLD,
   runDecisionBuildLoop,
 } from "../loop/decision-loop";
 import type { DecidedUiTree } from "../loop/ui-tree";
 
 /**
- * Bounded Decision Loop: done ONLY on green gates + goal ≥ 0.85, hard step
- * cap, exactly 2 batched decide passes per step, ZERO extract calls when a
- * --spec is provided.
+ * Bounded Decision Loop: done ONLY on green gates + goal ≥ calibrated
+ * threshold (0.70 gates-green / 0.85 otherwise), hard step cap, exactly 2
+ * batched decide passes per step, ZERO extract calls when a --spec is
+ * provided, and canonical identical-repeat circuit breaking (Task 10F).
  */
 
 const SPEC = FreeformUiSpecSchema.parse({
@@ -58,8 +61,24 @@ const GOAL_MET_TURN: MockDecisionTurn = {
   is_goal_complete: { type: "boolean", probability: GOAL_COMPLETE_THRESHOLD + 0.05 },
 };
 
+/** Below BOTH calibrated thresholds (0.70 gates-green / 0.85 strict). */
 const GOAL_UNMET_TURN: MockDecisionTurn = {
-  is_goal_complete: { type: "boolean", probability: GOAL_COMPLETE_THRESHOLD - 0.1 },
+  is_goal_complete: { type: "boolean", probability: 0.5 },
+};
+
+/** Above the gates-green threshold but below the strict one. */
+const GOAL_BORDERLINE_TURN: MockDecisionTurn = {
+  is_goal_complete: { type: "boolean", probability: GOAL_COMPLETE_THRESHOLD_GATES_GREEN + 0.06 },
+};
+
+/** Above the acceptance floor but below the gates-green threshold. */
+const GOAL_LOW_CONFIDENCE_TURN: MockDecisionTurn = {
+  is_goal_complete: { type: "boolean", probability: STALE_REPEAT_ACCEPT_THRESHOLD + 0.01 },
+};
+
+/** Below the acceptance floor — never accepted, even on identical repeats. */
+const GOAL_LOW_TURN: MockDecisionTurn = {
+  is_goal_complete: { type: "boolean", probability: STALE_REPEAT_ACCEPT_THRESHOLD - 0.25 },
 };
 
 function okGates(): {
@@ -210,8 +229,125 @@ describe("runDecisionBuildLoop", () => {
       callbacks: okGates(),
     });
     expect(result.done).toBe(false);
-    expect(result.steps[0]?.goalComplete).toBeCloseTo(GOAL_COMPLETE_THRESHOLD - 0.1, 10);
+    expect(result.steps[0]?.goalComplete).toBeCloseTo(0.5, 10);
+    expect(result.steps[0]?.goalThreshold).toBe(GOAL_COMPLETE_THRESHOLD_GATES_GREEN);
     expect(result.reason).toContain("goal complete");
+  });
+
+  it("Task 10F STEP 2: borderline goal (0.76) is accepted immediately when all gates are green", async () => {
+    // Live Round 2: step 0 was fully green (compile ✓ · lint ✓ · tsc ✓) and
+    // scored goal = 0.7593 — the old flat 0.85 threshold rejected it and
+    // burned 7 identical retries (~35s). The calibrated gates-green
+    // threshold (0.70) converges on the FIRST step.
+    const model = createMockDecisionModel([PASS1_TURN, PASS2_TURN, GOAL_BORDERLINE_TURN]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(true);
+    expect(result.steps.length).toBe(1);
+    expect(model.calls.length).toBe(3);
+    expect(result.steps[0]?.goalThreshold).toBe(GOAL_COMPLETE_THRESHOLD_GATES_GREEN);
+  });
+
+  it("Task 10F STEP 2: identical clean repeat with confidence >= 0.65 converges cleanly", async () => {
+    // Gates green, confidence between the acceptance floor and the
+    // gates-green threshold: step 0 misses the calibrated threshold, and the
+    // identical step-1 repeat accepts borderline confidence instead of
+    // burning identical retries (max 2 steps / 6 decide calls, never 8×3).
+    const model = createMockDecisionModel([
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_LOW_CONFIDENCE_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_LOW_CONFIDENCE_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_LOW_CONFIDENCE_TURN,
+    ]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 8,
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(true);
+    expect(result.steps.length).toBe(2);
+    expect(result.reason).toContain("borderline completion confidence");
+    expect(result.steps[1]?.done).toBe(true);
+    // Two iterations = 6 decide calls; the third turn set is NEVER consumed.
+    expect(model.calls.length).toBe(6);
+  });
+
+  it("Task 10F STEP 2: identical repeat below the acceptance floor fails fast (circuitBroken)", async () => {
+    const model = createMockDecisionModel([
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_LOW_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_LOW_TURN,
+      PASS1_TURN,
+      PASS2_TURN,
+      GOAL_LOW_TURN,
+    ]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 8,
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(false);
+    expect(result.circuitBroken).toBe(true);
+    expect(result.steps.length).toBe(2);
+    expect(result.reason).toContain("stale iteration circuit breaker");
+    expect(model.calls.length).toBe(6);
+  });
+
+  it("Task 10F STEP 2: per-call probability jitter cannot defeat the repeat breaker", async () => {
+    // THE live Round 2 regression: every step re-decided the SAME structure
+    // but the raw `{ probability }` answers varied slightly per call, so the
+    // old raw-answer hash never matched and 8 steps ran. The canonical
+    // fingerprint excludes raw answers — jitter-free structural repeats break.
+    const jitteredPass1 = (seed: number): MockDecisionTurn => ({
+      ...PASS1_TURN,
+      layout__has_header: { type: "boolean", probability: 0.9 - seed * 0.13 },
+    });
+    const model = createMockDecisionModel([
+      jitteredPass1(0),
+      PASS2_TURN,
+      GOAL_LOW_TURN,
+      jitteredPass1(1),
+      PASS2_TURN,
+      GOAL_LOW_TURN,
+      jitteredPass1(2),
+      PASS2_TURN,
+      GOAL_LOW_TURN,
+    ]);
+    const result = await runDecisionBuildLoop({
+      prompt: "a compact todo tracker",
+      spec: SPEC,
+      options: [],
+      decisionModel: model,
+      decisionModelId: "gemini-decision-2",
+      maxSteps: 8,
+      callbacks: okGates(),
+    });
+    expect(result.done).toBe(false);
+    expect(result.circuitBroken).toBe(true);
+    expect(result.steps.length).toBe(2);
+    expect(model.calls.length).toBe(6);
   });
 
   it("caps iterations at the hard MAX_LOOP_STEPS ceiling", async () => {
@@ -353,7 +489,7 @@ describe("runDecisionBuildLoop", () => {
             emitMs: 3,
             flushMs: 4,
             oxfmtMs: 5,
-            pnpmInstallMs: 0,
+            pnpmInstallMs: 7,
           },
         }),
         verifyLint: async () => ({ ok: true, output: "" }),
@@ -366,12 +502,15 @@ describe("runDecisionBuildLoop", () => {
     // real call telemetry, and no-extract runs omit the key entirely.
     expect(result.timings.shadcnMs).toBeGreaterThanOrEqual(12);
     expect(result.timings.emitMs).toBeGreaterThanOrEqual(3);
+    expect(result.timings.oxfmtMs).toBe(5);
+    expect(result.timings.pnpmInstallMs).toBe(7);
     expect(result.timings.decisionPass1Ms).toBeGreaterThanOrEqual(0);
     expect(result.timings.decisionCompleteMs).toBeGreaterThanOrEqual(0);
     expect("extractMs" in result.timings).toBe(false);
     // Per-step timings ride the telemetry entries too.
     expect(result.steps[0]?.timings?.compileMs).toBeGreaterThanOrEqual(0);
     expect(result.steps[0]?.timings?.shadcnMs).toBe(12);
+    expect(result.steps[0]?.timings?.pnpmInstallMs).toBe(7);
   });
 
   it("Task 10E STEP 2: step 1 compile failure → step 2 retry succeeds (loop-level repair path)", async () => {

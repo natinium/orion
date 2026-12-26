@@ -184,6 +184,16 @@ describe("compileDecidedTree — smoke regeneration + skip-install + timings", (
     // Timings ride every compile result (Task 10E STEP 4c).
     expect(result.timingsMs.totalMs).toBeGreaterThan(0);
     expect(result.timingsMs.emitMs).toBeGreaterThan(0);
+    // Task 10F STEP 4: the loop-facing `timings` view mirrors `timingsMs`
+    // (minus the compile total) — the decision loop's compile callback
+    // returns this result directly, so these propagate structurally into
+    // `orion build --json` (the live Round 2 mapping gap reported them 0).
+    expect(result.timings.emitMs).toBe(result.timingsMs.emitMs);
+    expect(result.timings.shadcnMs).toBe(result.timingsMs.shadcnMs);
+    expect(result.timings.flushMs).toBe(result.timingsMs.flushMs);
+    expect(result.timings.oxfmtMs).toBe(result.timingsMs.oxfmtMs);
+    expect(result.timings.pnpmInstallMs).toBe(result.timingsMs.pnpmInstallMs);
+    expect(result.timings.emitMs).toBeGreaterThan(0);
   });
 
   it("leaves a user-edited smoke test alone (no marker → conflict semantics)", async () => {
