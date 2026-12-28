@@ -383,6 +383,11 @@ function buildProgram(options: {
         )
         .option("--max-steps <n>", "Loop iteration bound (default 8, hard cap 10)")
         .option("--no-install", "Skip `pnpm install` after dependency merges")
+        .option(
+          "--open",
+          "Boot the dev server on a free port and open the browser for the live waves",
+          false,
+        )
         .option("--port <n>", "Dev-server port for --watch (default 3000)")
         .option(
           "--progressive",
@@ -404,6 +409,7 @@ function buildProgram(options: {
         json: opts["json"] === true,
         maxSteps: typeof rawSteps === "string" ? Number.parseInt(rawSteps, 10) : undefined,
         noInstall: opts["install"] === false,
+        open: opts["open"] === true,
         overwrite: opts["overwrite"] === true,
         port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
         // Commander: --progressive → true, --no-progressive → false, neither → undefined.
@@ -469,7 +475,12 @@ function buildProgram(options: {
       )
       .option("--json", "Emit the machine envelope on stdout", false)
       .option("--open", "Open the OS default browser at the dev URL (skipped under CI=true)", false)
-      .option("--port <n>", "Port (default 3000)"),
+      .option("--port <n>", "Preferred port (auto-advances to the next free port when busy)")
+      .option(
+        "--strict-port",
+        "Refuse to advance to the next free port — fail with PORT_IN_USE instead",
+        false,
+      ),
   );
   devStart.action(async (opts: Record<string, unknown>, cmd: Command) => {
     const mod = await import("./commands/dev.js");
@@ -482,6 +493,7 @@ function buildProgram(options: {
         json,
         open: opts["open"] === true,
         port: typeof rawPort === "string" ? Number.parseInt(rawPort, 10) : undefined,
+        strictPort: opts["strictPort"] === true,
       },
       commandContext,
     );

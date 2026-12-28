@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildConfig,
   buildInstallArgs,
+  dispatchArgs,
   hashFile,
   needsShell,
   parseArgs,
@@ -55,6 +56,18 @@ describe("install-local npm invocation contract", () => {
     expect(needsShell("win32")).toBe(true);
     expect(needsShell("linux")).toBe(false);
     expect(needsShell("darwin")).toBe(false);
+  });
+
+  it("dispatches through an explicit cmd.exe wrapper on Windows (Task 10H STEP 5)", () => {
+    // shell:true + arg arrays trigger Node 24 [DEP0190] — the Windows path
+    // must be an explicit cmd.exe /d /s /c dispatch with shell:false.
+    const win = dispatchArgs("npm", ["publish", "C:\\tmp\\staged pkg"], "win32");
+    expect(win.file).toBe("cmd.exe");
+    expect(win.args).toEqual(["/d", "/s", "/c", "npm", "publish", "C:\\tmp\\staged pkg"]);
+    const posix = dispatchArgs("npm", ["publish", "/tmp/staged"], "linux");
+    expect(posix).toEqual({ file: "npm", args: ["publish", "/tmp/staged"] });
+    const darwin = dispatchArgs("npm", ["view", "x"], "darwin");
+    expect(darwin.file).toBe("npm");
   });
 });
 

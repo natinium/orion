@@ -324,6 +324,12 @@ async function main() {
     const totalOutput = iterations.reduce((sum, run_) => sum + (run_.outputTokens ?? 0), 0);
     const totalInput = iterations.reduce((sum, run_) => sum + (run_.inputTokens ?? 0), 0);
     const latencies = iterations.map((run_) => run_.latencyMs);
+    // Task 10H STEP 4: report BOTH the raw p95 (including Free-Tier 50K TPM
+    // 429 backoffs) AND a clean p95 that excludes every run which had to
+    // retry — transient quota spikes must not paint the latency curve.
+    const cleanLatencies = iterations
+      .filter((run_) => (run_.retries ?? 0) === 0)
+      .map((run_) => run_.latencyMs);
     const confidences = iterations
       .map((run_) => run_.minConfidence)
       .filter((value) => typeof value === "number");
@@ -332,7 +338,11 @@ async function main() {
       batchSize: size,
       questionKeys: subset.map((option) => option.key),
       iterations,
-      latency: stats(latencies),
+      latency: {
+        ...stats(latencies),
+        cleanP95Ms: cleanLatencies.length > 0 ? stats(cleanLatencies).p95Ms : null,
+        cleanN: cleanLatencies.length,
+      },
       totalInputTokens: totalInput,
       totalOutputTokens: totalOutput,
       zeroOutputTokens: totalOutput === 0,

@@ -25,7 +25,11 @@ export type OrionErrorCode =
   | "MANIFEST_CORRUPT"
   | "MISSING_API_KEY"
   | "MISSING_REQUIRED_FLAGS"
-  | "PATH_VIOLATION";
+  | "PATH_VIOLATION"
+  // Task 10H STEP 1 — dev-server lifecycle failure surface.
+  | "PORT_IN_USE"
+  | "DEV_SERVER_EXITED"
+  | "DEV_START_FAILED";
 
 /** Process exit code understood by every Orion CLI command; mirrors {@link EXIT_CODES}. */
 export type ExitCode = (typeof EXIT_CODES)[keyof typeof EXIT_CODES];

@@ -384,10 +384,13 @@ export async function verifyAppE2e({ url, spec, expectTabs = false, expectSearch
     const axeResults = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
+    // Task 10H STEP 2: violations carry their exact selector targets so the
+    // bench failure diagnostics can print `nodes[].target` verbatim.
     const violations = axeResults.violations.map((violation) => ({
       id: violation.id,
       impact: violation.impact,
       nodes: violation.nodes.length,
+      targets: violation.nodes.slice(0, 5).map((node) => node.target),
     }));
     const axeCritical = violations.filter((violation) => violation.impact === "critical").length;
     const axeSerious = violations.filter((violation) => violation.impact === "serious").length;

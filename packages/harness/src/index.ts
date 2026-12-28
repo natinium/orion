@@ -24,7 +24,9 @@ export {
 } from "./kernel";
 
 // Dev-server supervision (orion dev / build --watch) + detached lifecycle
-// (orion dev start --open / stop / status — Task 10E STEP 5)
+// (orion dev start --open / stop / status — Task 10E STEP 5) + Task 10H
+// STEP 1 dual-stack incremental port selection, strict child-liveness,
+// verified page load and the step-by-step launch trace.
 export {
   startDevServer,
   probeHealthUrl,
@@ -34,17 +36,25 @@ export {
   openInBrowser,
   readDevPid,
   readDevPort,
+  readDevServerEndpoint,
   isPidAlive,
   isDevServerPidAlive,
+  findAvailablePort,
+  failedTraceStep,
   DEFAULT_DEV_PORT,
   DEV_BOOT_TIMEOUT_MS,
   DEV_PID_FILE,
   DEV_LOG_FILE,
+  type BrowserOpenResult,
   type DetachedDevServerDeps,
   type DetachedDevServerStart,
   type DetachedDevServerStatus,
   type DetachedDevServerStop,
+  type DevServerEndpoint,
   type DevServerHealth,
   type DevServerOptions,
   type DevServerSupervisor,
+  type DevStartStep,
+  type FindAvailablePortDeps,
+  type PortScanResult,
 } from "./dev-server";
