@@ -26,6 +26,20 @@ wave-by-wave in the opened browser. Every intermediate wave is valid TS
 (Next.js never flashes a broken-import overlay). `--no-progressive` forces
 the single atomic flush; CI runs always stay atomic.
 
+## Dev-server ports: verify before you build
+
+`orion dev start --open --json` must report `ok: true` with `data.url` BEFORE
+`orion build` runs — and that URL is the truth, never "localhost:3000". If
+another app already holds port 3000, Orion auto-advances (3001, 3002, …) and
+verifies ITS OWN app end-to-end (child process liveness + HTTP 200 + no Next
+error overlay) before opening your browser, so the wrong app can never appear.
+The stderr trace prints every step: `port_select → server_boot → http_ready →
+browser_open → app_verified`; any failure names its `failedStep` and carries a
+`.orion/dev.log` excerpt. `--strict-port` refuses to advance instead. On
+`orion build`, a stale pid record is warned about loudly, `--open` boots +
+opens a free-port server before Wave 1, and each wave line carries the exact
+live URL (`⚡ HMR Wave 1/4: … → http://127.0.0.1:3001`).
+
 ## Non-negotiable rules
 
 1. **Follow the 4-step fast path — do not explore.** `.agents/skills/orion/SKILL.md`

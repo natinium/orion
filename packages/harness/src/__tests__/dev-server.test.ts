@@ -4,7 +4,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { probeHealthUrl, startDevServer, isDevServerPidAlive } from "../dev-server";
+import {
+  findAvailablePort,
+  probeHealthUrl,
+  startDevServer,
+  isDevServerPidAlive,
+} from "../dev-server";
 
 /**
  * Probes a pid that is guaranteed dead: spawns a short-lived child, waits for
@@ -99,7 +104,10 @@ const server = http.createServer((req, res) => {
   res.writeHead(200);
   res.end("ok");
 });
-server.listen(port, "127.0.0.1", () => process.stderr.write("ready " + port));
+server.listen(port, "127.0.0.1", () => {
+  process.stdout.write("ready " + port + "\\n");
+  process.stderr.write("ready " + port);
+});
 process.on("SIGTERM", () => process.exit(0));
 `;
 
@@ -111,7 +119,6 @@ const FAKE_NEXT_CRASH = `#!/usr/bin/env node
 process.stderr.write("boom: simulated next crash\n");
 process.exit(17);
 `;
-
 function installFakeNext(projectRoot: string, mode: "serve" | "hang" | "crash"): void {
   // A canvas app always carries a package.json (the supervisor checks it).
   writeFileSync(
@@ -165,13 +172,42 @@ describe("startDevServer", () => {
     ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
   }, 15_000);
 
-  it("surfaces a typed boot failure with the captured stderr tail", async () => {
+  it("advances to the next free port when the requested port is busy (Task 10H STEP 1)", async () => {
+    const projectRoot = join(tmpdir(), "orion-dev-srv-busyport");
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    // The OTHER app: a real HTTP server already answering on the port the
+    // caller asked for (the live Round-4 Windows failure shape).
+    const busyPort = 46310 + (process.pid % 400);
+    const other = createServer((_request, response) => {
+      response.writeHead(200);
+      response.end("another app");
+    });
+    await new Promise<void>((resolve) => other.listen(busyPort, "127.0.0.1", resolve));
+    let supervisor;
+    try {
+      supervisor = await startDevServer({
+        projectRoot,
+        port: busyPort,
+        bootTimeoutMs: 20_000,
+        onLog: () => undefined,
+      });
+      expect(supervisor.port).toBeGreaterThan(busyPort);
+      const health = await supervisor.probeHealth("/");
+      expect(health.ok).toBe(true);
+    } finally {
+      await supervisor?.stop();
+      await new Promise<void>((resolve) => other.close(() => resolve()));
+    }
+  }, 30_000);
+
+  it("surfaces DEV_SERVER_EXITED when the child dies during boot (Task 10H STEP 1)", async () => {
     const projectRoot = join(tmpdir(), "orion-dev-srv-crash");
     mkdirSync(projectRoot, { recursive: true });
     installFakeNext(projectRoot, "crash");
     await expect(
       startDevServer({ projectRoot, port: 46511, bootTimeoutMs: 3_000, onLog: () => undefined }),
-    ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    ).rejects.toMatchObject({ code: "DEV_SERVER_EXITED" });
   }, 20_000);
 
   it("throws CONFIG_INVALID outside a project (no package.json)", async () => {
@@ -226,6 +262,7 @@ import {
   openInBrowser,
   readDevPid,
   readDevPort,
+  readDevServerEndpoint,
   startDetachedDevServer,
   stopDetachedDevServer,
   type DetachedDevServerDeps,
@@ -302,12 +339,12 @@ describe("detached dev server (orion dev start/stop/status)", () => {
     const calls: { args: readonly string[]; cmd: string }[] = [];
     const spawnImpl = ((cmd: string, args: readonly string[]) => {
       calls.push({ args, cmd });
-      return { unref() {} } as never;
+      return { unref() {}, once() {} } as never;
     }) as never as typeof spawn;
     // CI runners set CI=true in process.env — the spawn-path run must pass
     // an explicit env override instead of inheriting the CI guard.
     const noCi = { spawnImpl, env: { CI: undefined } } as DetachedDevServerDeps;
-    expect(await openInBrowser("http://127.0.0.1:3000", noCi)).toBe(true);
+    expect(await openInBrowser("http://127.0.0.1:3000", noCi)).toMatchObject({ opened: true });
     expect(calls).toHaveLength(1);
     expect(calls[0]?.cmd).toBe(
       process.platform === "win32"
@@ -316,13 +353,53 @@ describe("detached dev server (orion dev start/stop/status)", () => {
           ? "open"
           : "xdg-open",
     );
-    expect(await openInBrowser("http://127.0.0.1:3000", { env: { CI: "true" } } as never)).toBe(
-      false,
-    );
+    expect(
+      await openInBrowser("http://127.0.0.1:3000", { env: { CI: "true" } } as never),
+    ).toMatchObject({ opened: false });
     expect(
       await openInBrowser("http://127.0.0.1:3000", { env: { ORION_NO_OPEN: "true" } } as never),
-    ).toBe(false);
+    ).toMatchObject({ opened: false });
     expect(calls).toHaveLength(1); // guarded runs never spawned
+  });
+
+  it("falls back down the Windows opener chain when the primary fails (Task 10H STEP 1)", async () => {
+    const spawnImpl = ((cmd: string) => {
+      // Primary cmd start fails to spawn; explorer.exe succeeds.
+      if (cmd === "cmd.exe") {
+        return {
+          unref() {},
+          once(event: string, cb: (error: Error) => void) {
+            if (event === "error") cb(new Error("spawn cmd.exe ENOENT"));
+          },
+        } as never;
+      }
+      return { unref() {}, once() {} } as never;
+    }) as never as typeof spawn;
+    const result = await openInBrowser("http://127.0.0.1:3000", {
+      spawnImpl,
+      platform: "win32",
+      env: { CI: undefined },
+    } as DetachedDevServerDeps);
+    expect(result).toMatchObject({ opened: true, opener: "explorer.exe" });
+  });
+
+  it("reports a structured error when every Windows opener fails (Task 10H STEP 1)", async () => {
+    const spawnImpl = ((cmd: string) => {
+      return {
+        unref() {},
+        once(event: string, cb: (error: Error) => void) {
+          if (event === "error") cb(new Error(`spawn ${cmd} ENOENT`));
+        },
+      } as never;
+    }) as never as typeof spawn;
+    const result = await openInBrowser("http://127.0.0.1:3000", {
+      spawnImpl,
+      platform: "win32",
+      env: { CI: undefined },
+    } as DetachedDevServerDeps);
+    expect(result.opened).toBe(false);
+    expect(result.error).toContain("all Windows openers failed");
+    expect(result.error).toContain("rundll32");
   });
 
   it("parses pid:port pid files and rejects garbage", () => {
@@ -351,4 +428,402 @@ describe("detached dev server (orion dev start/stop/status)", () => {
     expect(isDevServerPidAlive(root)).toBe(false);
     rmSync(root, { force: true, recursive: true });
   });
+
+  it("readDevServerEndpoint requires a live pid and returns pid+port (Task 10H STEP 1)", () => {
+    const root = mkdtempSync(join(tmpdir(), "orion-dev-endpoint-"));
+    mkdirSync(join(root, ".orion"), { recursive: true });
+    expect(readDevServerEndpoint(root)).toBeUndefined();
+    writeFileSync(join(root, DEV_PID_FILE), `${process.pid}:3210\n`, "utf8");
+    expect(readDevServerEndpoint(root)).toEqual({ pid: process.pid, port: 3210 });
+    writeFileSync(join(root, DEV_PID_FILE), `${deadPid()}:3210\n`, "utf8");
+    expect(readDevServerEndpoint(root)).toBeUndefined();
+    rmSync(root, { force: true, recursive: true });
+  });
+});
+
+describe("port selection edge coverage (Task 10H STEP 1)", () => {
+  it("marks a port busy via the HTTP probe fallback when no listener is bindable", async () => {
+    // A port invisible to the TCP bind checks is still caught by Check B:
+    // any HTTP response (even a synthetic one) marks the port busy. The
+    // fake fetch answers ONLY the start candidate; every other candidate
+    // is connection-refused (free).
+    const start = 46690 + (process.pid % 400);
+    const scan = await findAvailablePort(start, 10, {
+      fetchImpl: (async (url: Parameters<typeof fetch>[0]) => {
+        if (String(url).includes(`:${start}/`)) {
+          return { status: 200, ok: true } as unknown as Response;
+        }
+        throw new TypeError("fetch failed (ECONNREFUSED)");
+      }) as typeof fetch,
+    });
+    expect(scan.port).toBe(start + 1);
+    expect(scan.skippedBusyPorts).toEqual([start]);
+  });
+
+  it("boots on the requested port under --strict-port when it is free", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-strict-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    const port = 45910 + (process.pid % 400);
+    const start = await startDetachedDevServer(
+      { projectRoot, port, strictPort: true, bootTimeoutMs: 20_000 },
+      { env: { CI: "true" } },
+    );
+    try {
+      expect(start.port).toBe(port);
+      expect(start.skippedBusyPorts).toEqual([]);
+    } finally {
+      await stopDetachedDevServer(projectRoot);
+      rmSync(projectRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
+});
+
+describe("detached failure diagnostics coverage (Task 10H STEP 1)", () => {
+  it("fails when an already-running server turns unhealthy at verify", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-already-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(join(projectRoot, ".orion"), { recursive: true });
+    writeFileSync(join(projectRoot, "package.json"), "{}", "utf8");
+    // A LIVE pid (this test process) + a probe that answers 200 first and
+    // serves an error overlay at the app_verified step.
+    writeFileSync(join(projectRoot, DEV_PID_FILE), `${process.pid}:3211\n`, "utf8");
+    let call = 0;
+    const probeImpl = (async () => {
+      call += 1;
+      if (call === 1) {
+        return { ok: true, status: 200, hasNextErrorOverlay: false, snippet: "" };
+      }
+      return { ok: false, status: 200, hasNextErrorOverlay: true, snippet: "__next_error__" };
+    }) as never as typeof probeHealthUrl;
+    await expect(
+      startDetachedDevServer({ projectRoot, open: false }, { env: { CI: "true" }, probeImpl }),
+    ).rejects.toMatchObject({ code: "DEV_START_FAILED" });
+    rmSync(projectRoot, { force: true, recursive: true });
+  });
+
+  it("kills a live-but-unhealthy recorded pid and respawns fresh", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-stalekill-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    // A real, killable, live pid in its own group (never this test process).
+    const victim = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    mkdirSync(join(projectRoot, ".orion"), { recursive: true });
+    writeFileSync(join(projectRoot, DEV_PID_FILE), `${victim.pid}:3212\n`, "utf8");
+    // The recorded pid is alive but answers nothing → Orion kills it first.
+    const start = await startDetachedDevServer(
+      { projectRoot, port: 3212, bootTimeoutMs: 20_000 },
+      { env: { CI: "true" } },
+    );
+    try {
+      expect(start.alreadyRunning).toBe(false);
+      expect(start.pid).not.toBe(victim.pid);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(isPidAlive(victim.pid ?? -1)).toBe(false);
+    } finally {
+      await stopDetachedDevServer(projectRoot);
+      rmSync(projectRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it("reports DEV_START_FAILED with the trace when the boot times out", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-timeout-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "hang");
+    await expect(
+      startDetachedDevServer(
+        { projectRoot, port: 45810 + (process.pid % 400), bootTimeoutMs: 1_500 },
+        { env: { CI: "true" } },
+      ),
+    ).rejects.toMatchObject({
+      code: "DEV_START_FAILED",
+      details: { failedStep: "http_ready" },
+    });
+    expect(existsSync(join(projectRoot, DEV_PID_FILE))).toBe(false);
+    rmSync(projectRoot, { force: true, recursive: true });
+  }, 15_000);
+
+  it("fails DEV_SERVER_EXITED when the booting process dies after readiness", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-ghost-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    writeFileSync(join(projectRoot, "package.json"), "{}", "utf8");
+    // A fake spawn that reports a pid the probe cannot keep alive: the HTTP
+    // probe answers 200 (fake probeImpl), but the pid never exists.
+    const probeImpl = (async () => {
+      return { ok: true, status: 200, hasNextErrorOverlay: false, snippet: "" };
+    }) as never as typeof probeHealthUrl;
+    const fakeSpawn = (() => {
+      return { pid: undefined, unref() {}, once() {} } as never;
+    }) as never as typeof spawn;
+    await expect(
+      startDetachedDevServer(
+        { projectRoot, port: 45710 + (process.pid % 400), bootTimeoutMs: 5_000 },
+        { env: { CI: "true" }, probeImpl, spawnImpl: fakeSpawn },
+      ),
+    ).rejects.toMatchObject({
+      code: "DEV_SERVER_EXITED",
+      details: { failedStep: "app_verified" },
+    });
+    rmSync(projectRoot, { force: true, recursive: true });
+  }, 15_000);
+
+  it("fails DEV_START_FAILED at app_verified when the final render carries an error overlay", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-overlay2-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    writeFileSync(join(projectRoot, "package.json"), "{}", "utf8");
+    // Boot probes: first not-up, then healthy. Final verify: overlay.
+    let call = 0;
+    const probeImpl = (async () => {
+      call += 1;
+      if (call === 1) {
+        return { ok: false, status: 0, hasNextErrorOverlay: false, snippet: "" };
+      }
+      if (call === 2) {
+        return { ok: true, status: 200, hasNextErrorOverlay: false, snippet: "" };
+      }
+      return { ok: false, status: 200, hasNextErrorOverlay: true, snippet: "__next_error__" };
+    }) as never as typeof probeHealthUrl;
+    const victim = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const fakeSpawn = ((cmd: string, args: readonly string[], options: never) => {
+      if (cmd === process.execPath && args.includes("dev")) {
+        void options;
+        return victim;
+      }
+      return spawn(cmd, args, options);
+    }) as never as typeof spawn;
+    try {
+      await expect(
+        startDetachedDevServer(
+          { projectRoot, port: 45610 + (process.pid % 400), bootTimeoutMs: 5_000 },
+          { env: { CI: "true" }, probeImpl, spawnImpl: fakeSpawn },
+        ),
+      ).rejects.toMatchObject({
+        code: "DEV_START_FAILED",
+        details: { failedStep: "app_verified" },
+      });
+    } finally {
+      try {
+        process.kill(-(victim.pid ?? 0), "SIGKILL");
+      } catch {
+        victim.kill("SIGKILL");
+      }
+    }
+    rmSync(projectRoot, { force: true, recursive: true });
+  }, 20_000);
+});
+
+describe("stop/lifecycle edge coverage (Task 10H STEP 1)", () => {
+  it("pid-file-less stop reports stopped:false; non-group-leader kill falls back", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-stop2-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    // No pid file at all → stopped:false.
+    expect(await stopDetachedDevServer(projectRoot)).toEqual({ stopped: false });
+    // A non-group-leader child exercises the POSIX fallback kill path.
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], {
+      stdio: "ignore",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    mkdirSync(join(projectRoot, ".orion"), { recursive: true });
+    writeFileSync(join(projectRoot, DEV_PID_FILE), `${child.pid}:3213\n`, "utf8");
+    const stop = await stopDetachedDevServer(projectRoot);
+    expect(stop.stopped).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(isPidAlive(child.pid ?? -1)).toBe(false);
+    rmSync(projectRoot, { force: true, recursive: true });
+  }, 15_000);
+});
+
+describe("launch diagnostics helpers (Task 10H STEP 1)", () => {
+  it("failedTraceStep names the first non-ok step", async () => {
+    const { failedTraceStep } = await import("../dev-server");
+    expect(failedTraceStep([])).toBeUndefined();
+    const trace = [
+      {
+        step: "port_select",
+        ok: true,
+        port: 3000,
+        requestedPort: 3000,
+        skippedBusyPorts: [],
+        ms: 1,
+      },
+      { step: "server_boot", ok: false, logPath: ".orion/dev.log", ms: 2 },
+      { step: "http_ready", ok: false, url: "http://127.0.0.1:3000", status: 0, ms: 3 },
+    ] as never as Parameters<typeof failedTraceStep>[0];
+    expect(failedTraceStep(trace)).toBe("server_boot");
+  });
+});
+
+// ── Task 10H STEP 1: dual-stack incremental port selection, strict child
+// liveness, verified page load and the step-by-step launch trace ──────────
+
+describe("findAvailablePort (Task 10H STEP 1)", () => {
+  it("skips a port held by a real HTTP listener and reports the skip", async () => {
+    const busyPort = 46990 + (process.pid % 400);
+    const other = createServer((_request, response) => {
+      response.writeHead(200);
+      response.end("another app");
+    });
+    await new Promise<void>((resolve) => other.listen(busyPort, "127.0.0.1", resolve));
+    try {
+      const scan = await findAvailablePort(busyPort, 10);
+      expect(scan.requestedPort).toBe(busyPort);
+      expect(scan.port).toBe(busyPort + 1);
+      expect(scan.skippedBusyPorts).toEqual([busyPort]);
+    } finally {
+      await new Promise<void>((resolve) => other.close(() => resolve()));
+    }
+  });
+
+  it("returns the requested port itself when it is free", async () => {
+    const freePort = 46890 + (process.pid % 400);
+    const scan = await findAvailablePort(freePort, 10);
+    expect(scan.port).toBe(freePort);
+    expect(scan.skippedBusyPorts).toEqual([]);
+  });
+
+  it("fails with PORT_IN_USE when no candidate in the budget is free", async () => {
+    const start = 46790 + (process.pid % 300);
+    const servers = [];
+    try {
+      for (let offset = 0; offset < 5; offset += 1) {
+        const server = createServer((_request, response) => {
+          response.writeHead(200);
+          response.end("busy");
+        });
+        await new Promise<void>((resolve) => server.listen(start + offset, "127.0.0.1", resolve));
+        servers.push(server);
+      }
+      await expect(findAvailablePort(start, 5)).rejects.toMatchObject({ code: "PORT_IN_USE" });
+    } finally {
+      for (const server of servers) {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    }
+  }, 30_000);
+});
+
+describe("detached dev server — strict liveness, verified load, trace (Task 10H STEP 1)", () => {
+  it("never mistakes another app's 200 for readiness: child crash while a dummy server answers 200 → DEV_SERVER_EXITED", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-fool-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "crash");
+    // The OTHER app answers 200 on the requested port for the WHOLE window.
+    const busyPort = 46010 + (process.pid % 400);
+    const other = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end("<html><body>the other app</body></html>");
+    });
+    await new Promise<void>((resolve) => other.listen(busyPort, "127.0.0.1", resolve));
+    try {
+      // Auto mode: the scan SKIPS the busy port entirely, so the boot lands
+      // on a clean port where the crashing child then exits → typed failure.
+      await expect(
+        startDetachedDevServer(
+          { projectRoot, port: busyPort, bootTimeoutMs: 15_000 },
+          { env: { CI: "true" } },
+        ),
+      ).rejects.toMatchObject({ code: "DEV_SERVER_EXITED" });
+      expect(existsSync(join(projectRoot, DEV_PID_FILE))).toBe(false);
+      // Strict mode: the busy port itself is refused with PORT_IN_USE —
+      // never booted, never fooled.
+      await expect(
+        startDetachedDevServer(
+          { projectRoot, port: busyPort, strictPort: true, bootTimeoutMs: 5_000 },
+          { env: { CI: "true" } },
+        ),
+      ).rejects.toMatchObject({ code: "PORT_IN_USE" });
+    } finally {
+      await new Promise<void>((resolve) => other.close(() => resolve()));
+      rmSync(projectRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it("records the full step-by-step trace: port_select → server_boot → http_ready → app_verified", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-trace-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    const port = 46110 + (process.pid % 400);
+    const start = await startDetachedDevServer(
+      { projectRoot, port, bootTimeoutMs: 20_000 },
+      { env: { CI: "true" } },
+    );
+    try {
+      expect(start.alreadyRunning).toBe(false);
+      expect(start.port).toBe(port);
+      expect(start.requestedPort).toBe(port);
+      expect(start.skippedBusyPorts).toEqual([]);
+      expect(start.trace.map((step) => step.step)).toEqual([
+        "port_select",
+        "server_boot",
+        "http_ready",
+        "browser_open",
+        "app_verified",
+      ]);
+      for (const step of start.trace) {
+        expect(step.ok).toBe(true);
+        expect(step.ms).toBeGreaterThanOrEqual(0);
+      }
+      // Without --open the step is recorded but cleanly skipped.
+      const openStep = start.trace.find((step) => step.step === "browser_open");
+      expect(openStep?.opened).toBe(false);
+      const ready = start.trace.find((step) => step.step === "http_ready");
+      expect(ready?.url).toBe(`http://127.0.0.1:${port}`);
+      const verified = start.trace.find((step) => step.step === "app_verified");
+      expect(verified).toMatchObject({ hasErrorOverlay: false, url: `http://127.0.0.1:${port}` });
+      // The pid file records the SELECTED port exactly.
+      expect(`${readDevPid(projectRoot)}:${readDevPort(projectRoot)}`).toBe(`${start.pid}:${port}`);
+    } finally {
+      await stopDetachedDevServer(projectRoot);
+      rmSync(projectRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it("includes the browser_open step with the opener when --open is requested", async () => {
+    const projectRoot = join(tmpdir(), `orion-dev-10h-open-${process.pid}`);
+    rmSync(projectRoot, { force: true, recursive: true });
+    mkdirSync(projectRoot, { recursive: true });
+    installFakeNext(projectRoot, "serve");
+    const calls: { cmd: string; args: readonly string[] }[] = [];
+    const spawnImpl = ((cmd: string, args: readonly string[], options: never) => {
+      calls.push({ cmd, args });
+      // The dev-server spawn itself must be REAL (boots the fake next bin);
+      // only the browser-opener spawn is intercepted.
+      if (cmd === process.execPath) {
+        return spawn(cmd, args, options);
+      }
+      return { unref() {}, once() {} } as never;
+    }) as never as typeof spawn;
+    const port = 46210 + (process.pid % 400);
+    const start = await startDetachedDevServer(
+      { projectRoot, port, open: true, bootTimeoutMs: 20_000 },
+      { spawnImpl, env: { CI: undefined } } as DetachedDevServerDeps,
+    );
+    try {
+      const openStep = start.trace.find((step) => step.step === "browser_open");
+      expect(openStep).toBeDefined();
+      expect(openStep?.opened).toBe(true);
+      expect(openStep?.opener).toBeDefined();
+      expect(start.opened).toBe(true);
+      expect(calls.length).toBeGreaterThan(0);
+    } finally {
+      await stopDetachedDevServer(projectRoot);
+      rmSync(projectRoot, { force: true, recursive: true });
+    }
+  }, 30_000);
 });

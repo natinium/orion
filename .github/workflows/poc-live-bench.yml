@@ -65,6 +65,7 @@ jobs:
           fi
           echo "results clean — zero key bytes"
       - uses: actions/upload-artifact@v4
+        if: always() # Task 10H STEP 2: failed runs still upload diagnostics
         with:
           name: poc-3style-results
           path: bench/results/poc-3style.json
@@ -102,6 +103,7 @@ jobs:
           fi
           echo "results clean — zero key bytes"
       - uses: actions/upload-artifact@v4
+        if: always() # Task 10H STEP 2: failed runs still upload diagnostics
         with:
           name: poc-scaling-results
           path: bench/results/poc-scaling.json
@@ -142,6 +144,7 @@ jobs:
           fi
           echo "results clean — zero key bytes"
       - uses: actions/upload-artifact@v4
+        if: always() # Task 10H STEP 2: failed runs still upload diagnostics
         with:
           name: poc-ab-results
           path: bench/results/poc-ab.json

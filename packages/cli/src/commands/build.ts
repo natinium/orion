@@ -35,6 +35,8 @@ export interface BuildCommandOptions {
   readonly json?: boolean;
   readonly maxSteps?: number;
   readonly noInstall?: boolean;
+  /** Task 10H STEP 1: open the app in the browser for the live waves. */
+  readonly open?: boolean;
   readonly overwrite?: boolean;
   readonly port?: number;
   /**
@@ -172,8 +174,8 @@ async function resolveProgressive(
   }
   let devServerLive = false;
   if (options.watch !== true) {
-    const { isDevServerPidAlive } = await import("@orionstack/harness");
-    devServerLive = isDevServerPidAlive(projectRoot);
+    const { readDevServerEndpoint } = await import("@orionstack/harness");
+    devServerLive = readDevServerEndpoint(projectRoot) !== undefined;
   }
   const auto =
     (options.watch === true || devServerLive) &&
@@ -257,6 +259,52 @@ export async function runBuild(
     io.stderr(`◆ dev server live at ${devServer.url} — watch mode\n`);
   }
 
+  // Task 10H STEP 1: validate the recorded dev-server endpoint (pid file)
+  // — BOTH the pid AND an HTTP 200 on that exact port must hold. A stale
+  // record (dead pid, or a pid whose port stopped answering) is warned about
+  // loudly instead of silently painting waves at a dead URL.
+  const harness = await import("@orionstack/harness");
+  const recordedEndpoint = harness.readDevServerEndpoint(projectRoot);
+  if (recordedEndpoint !== undefined) {
+    const endpointUrl = `http://127.0.0.1:${recordedEndpoint.port}`;
+    const endpointHealth = await harness.probeHealthUrl(endpointUrl);
+    if (!endpointHealth.ok) {
+      io.stderr(
+        `⚠ stale dev-server record: pid ${recordedEndpoint.pid} is alive but ${endpointUrl} does not answer a healthy app (status ${endpointHealth.status}) — run \`orion dev start --open\` to reboot; progressive waves will still flush but nothing paints live.\n`,
+      );
+    }
+  }
+  // Task 10H STEP 1: `--open` on build — when no dev server is live, boot
+  // the supervisor on a free incremental port and open the browser BEFORE
+  // Wave 1; when one is live, just (re-)open its verified URL.
+  if (options.open === true && options.dryRun !== true && devServer === undefined) {
+    if (recordedEndpoint !== undefined) {
+      const openResult = await harness.openInBrowser(`http://127.0.0.1:${recordedEndpoint.port}`);
+      io.stderr(
+        openResult.opened
+          ? `◆ opened the live dev server at http://127.0.0.1:${recordedEndpoint.port}\n`
+          : `⚠ could not open the browser: ${openResult.error ?? "unknown"}\n`,
+      );
+    } else {
+      const startServer = deps.startDevServer ?? harness.startDevServer;
+      devServer = await startServer({
+        projectRoot,
+        ...(options.port === undefined ? {} : { port: options.port }),
+        onLog: (line) => io.stderr(`${line}\n`),
+      });
+      const openResult = await harness.openInBrowser(devServer.url);
+      io.stderr(
+        openResult.opened
+          ? `◆ dev server live at ${devServer.url} — opened in the browser\n`
+          : `◆ dev server live at ${devServer.url} — browser not opened${openResult.error === undefined ? "" : ` (${openResult.error})`}\n`,
+      );
+    }
+  }
+  // The exact live URL the waves paint against (selected port, verified).
+  const liveWaveUrl =
+    devServer?.url ??
+    (recordedEndpoint !== undefined ? `http://127.0.0.1:${recordedEndpoint.port}` : undefined);
+
   try {
     // Task 10E STEP 2: files the loop itself wrote in earlier steps may be
     // updated again by later steps without tripping the user-owned guard.
@@ -306,11 +354,24 @@ export async function runBuild(
             ...(progressive
               ? {
                   onWaveFlush: (event) => {
-                    io.stderr(`⚡ HMR Wave ${event.wave}/${event.totalWaves}: ${event.label}\n`);
+                    io.stderr(
+                      `⚡ HMR Wave ${event.wave}/${event.totalWaves}: ${event.label}` +
+                        (liveWaveUrl === undefined ? "\n" : ` → ${liveWaveUrl}\n`),
+                    );
                   },
                 }
               : {}),
           });
+          // Task 10H STEP 1: Wave 4 completes the workspace — confirm the
+          // live URL actually answers a healthy HTTP 200 app render.
+          if (progressive && liveWaveUrl !== undefined && recordedEndpoint !== undefined) {
+            const waveHealth = await harness.probeHealthUrl(liveWaveUrl);
+            io.stderr(
+              waveHealth.ok
+                ? `⚡ live check: HTTP ${waveHealth.status} — the app is painting at ${liveWaveUrl}\n`
+                : `⚠ live check failed: ${liveWaveUrl} answered ${waveHealth.status} (error overlay: ${waveHealth.hasNextErrorOverlay ? "yes" : "no"})\n`,
+            );
+          }
           for (const path of [
             ...compiled.flush.written,
             ...compiled.flush.updated,

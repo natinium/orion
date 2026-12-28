@@ -34,6 +34,13 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
   `orion build "<prompt>" --spec "$(cat spec.json)" --json`.
 - Never hang: `dev start` returns at once. Logs: `.orion/dev.log`,
   stop with `orion dev stop --json`, health with `orion dev status --json`.
+- VERIFY `dev start` BEFORE building: the `--json` envelope must read
+  `ok: true` and carry `data.url` — trust that URL (e.g.
+  `http://127.0.0.1:3001`), never assume port 3000. Ports auto-increment
+  when 3000 is busy (another local app holding 3000 pushes Orion to 3001,
+  3002, … — the trace on stderr shows `port_select → server_boot →
+  http_ready → browser_open → app_verified`), so Orion can never mistake
+  another app's page for yours. Pass `--strict-port` to refuse advancing.
 - Run clean simple single commands — NO PowerShell stopwatch wrappers
   (`[System.Diagnostics.Stopwatch]` and friends). `orion build --json`
   already reports the full per-stage `timings` breakdown on stdout.
@@ -45,6 +52,10 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
 - On `build` failure read the JSON `steps[].reason` + `lastStep` diagnostics,
   then RE-RUN `orion build` (the loop repairs its own earlier files — never
   hand-patch generated files between retries).
+- `orion build --open` boots the dev server on a free port + opens the
+  browser itself before Wave 1 when no server is live yet, and every wave
+  line on stderr prints the exact live URL (`⚡ HMR Wave 1/4: … →
+  http://127.0.0.1:3001`).
 
 ## 2. FreeformUiSpec — pass `--spec` for deterministic builds
 
@@ -76,5 +87,6 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
 
 - Do NOT manually edit generated UI files when `orion build` succeeds.
 - If `orion check --json` passes, DONE — summarize the live URL
-  (`http://localhost:3000`), the emitted files, and the check metrics.
+  (the exact `data.url` from `dev start --json`), the emitted files, and
+  the check metrics.
 - Keep the canvas zero-lock-in: never add `@orionstack/*` imports inside `src/`.
