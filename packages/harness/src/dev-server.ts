@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
-import { EXIT_CODES, OrionError } from "@orionstack/core";
+import { createServer as createTcpServer } from "node:net";
+import { EXIT_CODES, OrionError, type OrionErrorCode } from "@orionstack/core";
 import { resolveProjectBinJs } from "@orionstack/exec";
 
 /**
@@ -32,6 +33,12 @@ export const DEV_BOOT_TIMEOUT_MS = 120_000;
 /** Poll interval while waiting for the server to come up (ms). */
 const BOOT_POLL_MS = 500;
 
+/** HTTP fallback-probe timeout for one port candidate (ms, Task 10H STEP 1). */
+const PORT_HTTP_PROBE_TIMEOUT_MS = 150;
+
+/** How many log lines a failure carries for instant debugging (10H STEP 1). */
+const FAILURE_LOG_LINES = 15;
+
 /** Project-relative pid/log files for the detached dev server (10E STEP 5). */
 export const DEV_PID_FILE = ".orion/dev.pid";
 export const DEV_LOG_FILE = ".orion/dev.log";
@@ -48,6 +55,12 @@ export interface DevServerOptions {
   readonly bootTimeoutMs?: number;
   /** Stream child output to this sink (defaults to process.stderr). */
   readonly onLog?: (line: string) => void;
+  /**
+   * Task 10H STEP 1: refuse to advance to the next free port — fail with
+   * `PORT_IN_USE` instead. Default (false) auto-increments onto the first
+   * conflict-free port so a busy 3000 never kills the boot.
+   */
+  readonly strictPort?: boolean;
 }
 
 export interface DevServerHealth {
@@ -75,6 +88,151 @@ function tail(text: string, lines: number): string {
     .join("\n");
 }
 
+/** Reads the last meaningful lines of a log file (missing file → hint). */
+function logTail(path: string, lines = FAILURE_LOG_LINES): string {
+  try {
+    return tail(readFileSync(path, "utf8"), lines);
+  } catch {
+    return `(log file not readable yet: ${path})`;
+  }
+}
+
+// ── Dual-stack incremental port selection (Task 10H STEP 1) ─────────────
+
+/** Outcome of one incremental port scan. */
+export interface PortScanResult {
+  /** The selected (conflict-free) port. */
+  readonly port: number;
+  /** The port the caller originally asked for. */
+  readonly requestedPort: number;
+  /** Busy candidates skipped in order (`3000, 3001, ...`). */
+  readonly skippedBusyPorts: readonly number[];
+}
+
+/** Injectable behaviors for deterministic port-scan tests. */
+export interface FindAvailablePortDeps {
+  /** Fetch override for the HTTP fallback probes (tests). */
+  readonly fetchImpl?: typeof fetch;
+}
+
+/**
+ * True when binding `host:port` succeeds cleanly (instant TCP conflict
+ * check). Returns `"unsupported"` when the host family does not exist on
+ * this machine (e.g. no IPv6) — that must NOT count as busy.
+ */
+function canBindTcp(host: string, port: number): Promise<boolean | "unsupported"> {
+  return new Promise((resolve) => {
+    const server = createTcpServer();
+    server.once("error", (error: NodeJS.ErrnoException) => {
+      server.close();
+      resolve(error.code === "EADDRNOTAVAIL" ? "unsupported" : false);
+    });
+    server.once("listening", () => {
+      server.close(() => resolve(true));
+    });
+    server.listen(port, host);
+  });
+}
+
+/**
+ * Check B (Task 10H STEP 1): probes BOTH loopback stacks with a short
+ * 150ms timeout — a server bound to ANY interface (even one the TCP bind
+ * check cannot see, e.g. an IPv6-loopback-only listener) answers here and
+ * marks the port busy. ANY HTTP response (any status) counts as busy.
+ */
+async function portHasHttpListener(port: number, fetchImpl: typeof fetch): Promise<boolean> {
+  for (const url of [`http://127.0.0.1:${port}/`, `http://[::1]:${port}/`]) {
+    try {
+      await fetchImpl(url, { signal: AbortSignal.timeout(PORT_HTTP_PROBE_TIMEOUT_MS) });
+      return true;
+    } catch {
+      // Connection refused / timeout → this probe found no listener.
+    }
+  }
+  return false;
+}
+
+/** True when `port` is occupied by ANY listener (dual-stack, Task 10H STEP 1). */
+async function isPortBusy(port: number, fetchImpl: typeof fetch): Promise<boolean> {
+  // Check A — instant TCP bind on the wildcard stacks. A clean bind means
+  // no listener holds the port on that family; EADDRINUSE/EACCES = busy.
+  const v4 = await canBindTcp("0.0.0.0", port);
+  if (v4 === false) {
+    return true;
+  }
+  const v6 = await canBindTcp("::", port);
+  if (v6 === false) {
+    return true;
+  }
+  // Check B — HTTP probe fallback for listeners the bind check cannot see.
+  return portHasHttpListener(port, fetchImpl);
+}
+
+/**
+ * Task 10H STEP 1 — dual-stack incremental port selection: scans from
+ * `startPort` (`3000, 3001, 3002, ...`) and returns the FIRST conflict-free
+ * port. Both checks run per candidate: (A) a clean `net.createServer` bind
+ * on `0.0.0.0` AND `::` (EADDRINUSE / EACCES = busy), then (B) HTTP probes
+ * of `http://127.0.0.1:<P>/` and `http://[::1]:<P>/` with a 150ms timeout —
+ * any responder (even on another interface) marks the port busy. Passing
+ * `next dev --port 3000` while 3000 is held by another app previously
+ * disabled Next's own auto-increment and crashed with EADDRINUSE; this
+ * scan restores true incremental selection at the Orion level.
+ */
+export async function findAvailablePort(
+  startPort: number = DEFAULT_DEV_PORT,
+  maxAttempts = 50,
+  deps: FindAvailablePortDeps = {},
+): Promise<PortScanResult> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const skippedBusyPorts: number[] = [];
+  for (let offset = 0; offset < maxAttempts; offset += 1) {
+    const candidate = startPort + offset;
+    if (await isPortBusy(candidate, fetchImpl)) {
+      skippedBusyPorts.push(candidate);
+      continue;
+    }
+    return { port: candidate, requestedPort: startPort, skippedBusyPorts };
+  }
+  throw new OrionError(
+    `No free dev-server port found in ${startPort}..${startPort + maxAttempts - 1}.`,
+    {
+      code: "PORT_IN_USE",
+      exitCode: EXIT_CODES.RUNTIME_ERROR,
+      details: { startPort, maxAttempts, skippedBusyPorts },
+      fixCommand: `orion dev start --port ${startPort + maxAttempts}`,
+    },
+  );
+}
+
+/**
+ * Resolves the ACTUAL boot port (Task 10H STEP 1): `strictPort` re-checks
+ * the requested port and fails with `PORT_IN_USE` + an exact hint when it
+ * is busy; otherwise `findAvailablePort` advances to the first free port.
+ */
+async function resolveDevPort(
+  requested: number,
+  strictPort: boolean,
+  fetchImpl?: typeof fetch,
+): Promise<PortScanResult> {
+  if (!strictPort) {
+    return findAvailablePort(requested, 50, fetchImpl === undefined ? {} : { fetchImpl });
+  }
+  const busy = await isPortBusy(requested, fetchImpl ?? fetch);
+  if (busy) {
+    throw new OrionError(
+      `Port ${requested} is already in use by another process (--strict-port refuses to advance).`,
+      {
+        code: "PORT_IN_USE",
+        exitCode: EXIT_CODES.RUNTIME_ERROR,
+        details: { requestedPort: requested, strictPort: true },
+        fixCommand: `orion dev start --port ${requested + 1} (or drop --strict-port)`,
+      },
+    );
+  }
+  return { port: requested, requestedPort: requested, skippedBusyPorts: [] };
+}
+
 /** True when the fetch failure means "not up yet" (vs. a hard error). */
 function isConnectionRefused(error: unknown): boolean {
   return (
@@ -89,7 +247,9 @@ function isConnectionRefused(error: unknown): boolean {
  * timeout or port-busy failures.
  */
 export async function startDevServer(options: DevServerOptions): Promise<DevServerSupervisor> {
-  const port = options.port ?? DEFAULT_DEV_PORT;
+  const requestedPort = options.port ?? DEFAULT_DEV_PORT;
+  const scan = await resolveDevPort(requestedPort, options.strictPort === true);
+  const port = scan.port;
   const url = `http://127.0.0.1:${port}`;
   const onLog = options.onLog ?? ((line: string) => process.stderr.write(`${line}\n`));
   const bootTimeoutMs = options.bootTimeoutMs ?? DEV_BOOT_TIMEOUT_MS;
@@ -157,15 +317,23 @@ export async function startDevServer(options: DevServerOptions): Promise<DevServ
       });
     }
     if (child.exitCode !== null || child.signalCode !== null) {
-      throw new OrionError("The dev server exited during boot.", {
-        code: "INTERNAL_ERROR",
-        details: { exitCode: child.exitCode, tail: tail(captured, 12) },
-        exitCode: EXIT_CODES.RUNTIME_ERROR,
-      });
+      // Task 10H STEP 1 — CRITICAL INVARIANT: a response from ANOTHER app on
+      // this port must never read as our readiness. The child exiting is the
+      // hard truth; fail immediately with the captured output tail.
+      throw new OrionError(
+        `The dev server process exited during boot (exit ${child.exitCode ?? child.signalCode}) — never trust a 200 from another app.`,
+        {
+          code: "DEV_SERVER_EXITED",
+          exitCode: EXIT_CODES.RUNTIME_ERROR,
+          details: { exitCode: child.exitCode, tail: tail(captured, FAILURE_LOG_LINES) },
+        },
+      );
     }
     try {
-      const response = await fetch(url);
-      if (response.ok) {
+      // Task 10H STEP 1: readiness = HTTP 200 AND no Next error markers in
+      // the body (a pretty-but-broken page is not a healthy boot).
+      const health = await probeHealthUrl(url);
+      if (health.ok) {
         break;
       }
     } catch (error) {
@@ -196,6 +364,11 @@ export async function startDevServer(options: DevServerOptions): Promise<DevServ
     await stopDevServerProcess(child);
   };
 
+  if (scan.skippedBusyPorts.length > 0) {
+    onLog(
+      `port ${scan.requestedPort} busy (${scan.skippedBusyPorts.join(", ")}) — dev server selected ${port}`,
+    );
+  }
   return {
     port,
     url,
@@ -273,6 +446,14 @@ export interface DetachedDevServerStart {
   readonly alreadyRunning: boolean;
   /** True when the OS default browser was launched (requires `open`). */
   readonly opened: boolean;
+  /** The port the caller originally asked for (Task 10H STEP 1). */
+  readonly requestedPort: number;
+  /** The port actually serving (Task 10H STEP 1). */
+  readonly port: number;
+  /** Busy candidates skipped during incremental selection (10H STEP 1). */
+  readonly skippedBusyPorts: readonly number[];
+  /** Ordered step-by-step launch trace (Task 10H STEP 1). */
+  readonly trace: readonly DevStartStep[];
 }
 
 /** Injectable behaviors for deterministic tests. */
@@ -280,6 +461,57 @@ export interface DetachedDevServerDeps {
   readonly spawnImpl?: typeof spawn;
   readonly probeImpl?: typeof probeHealthUrl;
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Fetch override for the port-scan HTTP probes (tests). */
+  readonly fetchImpl?: typeof fetch;
+  /** Platform override so the win32 opener chain is testable offline. */
+  readonly platform?: NodeJS.Platform;
+}
+
+// ── Step-by-step launch trace (Task 10H STEP 1) ─────────────────────────
+
+/** One structured `orion dev start --json` trace step. */
+export type DevStartStep =
+  | {
+      readonly step: "port_select";
+      readonly ok: boolean;
+      readonly port: number;
+      readonly requestedPort: number;
+      readonly skippedBusyPorts: readonly number[];
+      readonly ms: number;
+    }
+  | {
+      readonly step: "server_boot";
+      readonly ok: boolean;
+      readonly pid?: number;
+      readonly logPath: string;
+      readonly ms: number;
+    }
+  | {
+      readonly step: "http_ready";
+      readonly ok: boolean;
+      readonly url: string;
+      readonly status: number;
+      readonly ms: number;
+    }
+  | {
+      readonly step: "browser_open";
+      readonly ok: boolean;
+      readonly opened: boolean;
+      readonly opener?: string;
+      readonly error?: string;
+      readonly ms: number;
+    }
+  | {
+      readonly step: "app_verified";
+      readonly ok: boolean;
+      readonly url: string;
+      readonly hasErrorOverlay: boolean;
+      readonly ms: number;
+    };
+
+/** Reads `failedStep` off a trace (first non-ok step), if any. */
+export function failedTraceStep(trace: readonly DevStartStep[]): string | undefined {
+  return trace.find((step) => step.ok !== true)?.step;
 }
 
 /** Reads the recorded detached-server pid, or undefined. */
@@ -304,6 +536,26 @@ export function readDevPort(projectRoot: string): number {
   return Number.isInteger(port) && port > 0 ? port : DEFAULT_DEV_PORT;
 }
 
+/** Recorded detached-server endpoint: live pid + its port. */
+export interface DevServerEndpoint {
+  readonly pid: number;
+  readonly port: number;
+}
+
+/**
+ * Reads `.orion/dev.pid` and returns `{ pid, port }` ONLY when the recorded
+ * process is still alive (Task 10H STEP 1) — `undefined` for a missing,
+ * unparseable or stale record. Callers must ALWAYS health-probe the port
+ * too: pid liveness and HTTP liveness are different truths.
+ */
+export function readDevServerEndpoint(projectRoot: string): DevServerEndpoint | undefined {
+  const pid = readDevPid(projectRoot);
+  if (pid === undefined || !isPidAlive(pid)) {
+    return undefined;
+  }
+  return { pid, port: readDevPort(projectRoot) };
+}
+
 /** True when the pid exists as a live process (signal 0 probe). */
 export function isPidAlive(pid: number): boolean {
   try {
@@ -325,39 +577,109 @@ export function isDevServerPidAlive(projectRoot: string): boolean {
   return pid !== undefined && isPidAlive(pid);
 }
 
+/** Structured browser-launch outcome (Task 10H STEP 1). */
+export interface BrowserOpenResult {
+  /** True when a browser opener was spawned for `url`. */
+  readonly opened: boolean;
+  /** Which opener ran (`cmd start` / `explorer.exe` / `rundll32` / `open` / `xdg-open`). */
+  readonly opener?: string;
+  /** Human failure text when every opener failed (or the run was guarded). */
+  readonly error?: string;
+}
+
 /**
- * Opens `url` in the OS default browser — cross-OS, zero DEP0190:
- * win32 `cmd.exe /d /s /c start "" <url>` (arg-array spawn, shell:false),
- * macOS `open <url>`, Linux `xdg-open <url>`. The child is unref'd and
- * never blocks the CLI. Skipped entirely under `CI=true`/`ORION_NO_OPEN`.
+ * Opens `url` in the OS default browser — cross-OS, zero DEP0190, with a
+ * verified Windows chain (Task 10H STEP 1): primary `cmd.exe /d /s /c start
+ * "" <url>` passes the URL as ONE clean arg (no shell quoting layer, so no
+ * extra console and no literal-`""` mangling); on a spawn error it falls
+ * back to `explorer.exe <url>` then `rundll32 url.dll,FileProtocolHandler
+ * <url>`. macOS `open <url>`, Linux `xdg-open <url>`. The child is unref'd
+ * and never blocks the CLI. Skipped entirely under `CI=true`/`ORION_NO_OPEN`.
  */
 export async function openInBrowser(
   url: string,
   deps: DetachedDevServerDeps = {},
-): Promise<boolean> {
+): Promise<BrowserOpenResult> {
   const env = deps.env ?? process.env;
   if (env["CI"] === "true" || env["ORION_NO_OPEN"] === "true") {
-    return false;
+    return { opened: false, error: "skipped (CI=true/ORION_NO_OPEN=1)" };
   }
   const spawnImpl = deps.spawnImpl ?? spawn;
-  const child =
-    process.platform === "win32"
-      ? spawnImpl("cmd.exe", ["/d", "/s", "/c", "start", "", url], {
-          shell: false,
-          detached: true,
-          stdio: "ignore",
-        })
-      : process.platform === "darwin"
-        ? spawnImpl("open", [url], { shell: false, detached: true, stdio: "ignore" })
-        : spawnImpl("xdg-open", [url], { shell: false, detached: true, stdio: "ignore" });
-  child.unref?.();
-  return true;
+  if ((deps.platform ?? process.platform) === "win32") {
+    // `start` needs the empty title arg so a URL with shell metacharacters
+    // is never mistaken for the window title — Node passes each argv entry
+    // verbatim (shell:false), so the URL stays one clean argument.
+    const attempts: { opener: string; file: string; args: readonly string[] }[] = [
+      { opener: "cmd start", file: "cmd.exe", args: ["/d", "/s", "/c", "start", "", url] },
+      { opener: "explorer.exe", file: "explorer.exe", args: [url] },
+      {
+        opener: "rundll32",
+        file: "rundll32",
+        args: ["url.dll,FileProtocolHandler", url],
+      },
+    ];
+    let lastError = "unknown failure";
+    for (const attempt of attempts) {
+      const outcome = await spawnAndObserve(attempt.file, attempt.args, spawnImpl);
+      if (outcome === undefined) {
+        return { opened: true, opener: attempt.opener };
+      }
+      lastError = outcome;
+    }
+    return { opened: false, error: `all Windows openers failed: ${lastError}` };
+  }
+  const attempt =
+    (deps.platform ?? process.platform) === "darwin"
+      ? { opener: "open", file: "open", args: [url] }
+      : { opener: "xdg-open", file: "xdg-open", args: [url] };
+  const outcome = await spawnAndObserve(attempt.file, attempt.args, spawnImpl);
+  return outcome === undefined
+    ? { opened: true, opener: attempt.opener }
+    : { opened: false, error: `${attempt.opener}: ${outcome}` };
 }
 
 /**
- * Starts the dev server DETACHED: `next dev --turbopack` spawned with
- * `detached: true` + unref'd, stdout/stderr appended to `.orion/dev.log`,
- * pid written to `.orion/dev.pid`, health polled until 200 (bounded). An
+ * Spawns (detached, unref'd) and awaits ONLY the spawn outcome: resolves
+ * `undefined` when the process started, or the error text on a spawn
+ * failure (ENOENT etc.). The browser process itself is never waited on.
+ */
+function spawnAndObserve(
+  file: string,
+  args: readonly string[],
+  spawnImpl: typeof spawn,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const child = spawnImpl(file, [...args], {
+      shell: false,
+      detached: true,
+      stdio: "ignore",
+    });
+    const done = (error?: Error): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(error === undefined ? undefined : error.message);
+    };
+    child.once("error", done);
+    // A successfully spawned opener may never emit anything — settle after
+    // a beat so the CLI never waits on the user's browser.
+    const timer = setTimeout(() => done(), 1_000);
+    timer.unref?.();
+    child.unref?.();
+  });
+}
+
+/**
+ * Starts the dev server DETACHED (Task 10H STEP 1 contract): incremental
+ * dual-stack port selection → `next dev --turbopack` spawned detached with
+ * stdout/stderr appended to `.orion/dev.log` → strict child-liveness
+ * monitoring throughout the boot poll (`DEV_SERVER_EXITED` the moment the
+ * child dies — a 200 from ANOTHER app on the requested port is never
+ * trusted) → verified page load (HTTP 200, no Next error markers, child
+ * PID alive) → pid written as `<pid>:<selectedPort>` → optional verified
+ * browser open → returns the full step-by-step trace immediately. An
  * already-running healthy server is reported with `alreadyRunning: true`
  * instead of spawning a duplicate.
  */
@@ -367,14 +689,26 @@ export async function startDetachedDevServer(
     readonly port?: number;
     readonly open?: boolean;
     readonly bootTimeoutMs?: number;
+    /** Fail with `PORT_IN_USE` instead of advancing to the next free port. */
+    readonly strictPort?: boolean;
   },
   deps: DetachedDevServerDeps = {},
 ): Promise<DetachedDevServerStart> {
   const projectRoot = options.projectRoot;
-  const port = options.port ?? DEFAULT_DEV_PORT;
-  const url = `http://127.0.0.1:${port}`;
+  const requestedPort = options.port ?? DEFAULT_DEV_PORT;
   const logPath = join(projectRoot, DEV_LOG_FILE);
   const probe = deps.probeImpl ?? probeHealthUrl;
+  const trace: DevStartStep[] = [];
+
+  // Local helper: fail with explicit failedStep + dev.log excerpt so
+  // debugging is instantaneous (Task 10H STEP 1).
+  const fail = (failedStep: string, message: string, code: OrionErrorCode): never => {
+    throw new OrionError(message, {
+      code,
+      exitCode: EXIT_CODES.RUNTIME_ERROR,
+      details: { failedStep, logPath, logExcerpt: logTail(logPath), trace },
+    });
+  };
 
   if (!existsSync(join(projectRoot, "package.json"))) {
     throw new OrionError(
@@ -392,13 +726,55 @@ export async function startDetachedDevServer(
   const recordedPort = readDevPort(projectRoot);
   const recordedUrl = `http://127.0.0.1:${recordedPort}`;
   if (recordedPid !== undefined && isPidAlive(recordedPid) && (await probe(recordedUrl)).ok) {
-    const opened = options.open === true ? await openInBrowser(recordedUrl, deps) : false;
+    const traceSteps: DevStartStep[] = [
+      {
+        step: "port_select",
+        ok: true,
+        port: recordedPort,
+        requestedPort,
+        skippedBusyPorts: [],
+        ms: 0,
+      },
+      { step: "server_boot", ok: true, pid: recordedPid, logPath, ms: 0 },
+      { step: "http_ready", ok: true, url: recordedUrl, status: 200, ms: 0 },
+    ];
+    const openStartedAt = Date.now();
+    const open =
+      options.open === true ? await openInBrowser(recordedUrl, deps) : { opened: false as const };
+    traceSteps.push({
+      step: "browser_open",
+      ok: options.open !== true || open.opened,
+      opened: open.opened,
+      ...(open.opener === undefined ? {} : { opener: open.opener }),
+      ...(open.error === undefined ? {} : { error: open.error }),
+      ms: Date.now() - openStartedAt,
+    });
+    const verifyStartedAt = Date.now();
+    const verify = await probe(recordedUrl);
+    traceSteps.push({
+      step: "app_verified",
+      ok: verify.ok,
+      url: recordedUrl,
+      hasErrorOverlay: verify.hasNextErrorOverlay,
+      ms: Date.now() - verifyStartedAt,
+    });
+    if (!verify.ok) {
+      fail(
+        "app_verified",
+        `The already-running dev server answered but the page is unhealthy (${verify.status}${verify.hasNextErrorOverlay ? ", error overlay" : ""}).`,
+        "DEV_START_FAILED",
+      );
+    }
     return {
       url: recordedUrl,
       pid: recordedPid,
       logPath,
       alreadyRunning: true,
-      opened,
+      opened: open.opened,
+      requestedPort,
+      port: recordedPort,
+      skippedBusyPorts: [],
+      trace: traceSteps,
     };
   }
 
@@ -412,6 +788,33 @@ export async function startDetachedDevServer(
     }
     rmSync(join(projectRoot, DEV_PID_FILE), { force: true });
   }
+
+  // ── Step 1: dual-stack incremental port selection ─────────────────────
+  const portStartedAt = Date.now();
+  let scan: PortScanResult;
+  try {
+    scan = await resolveDevPort(requestedPort, options.strictPort === true, deps.fetchImpl);
+  } catch (error) {
+    trace.push({
+      step: "port_select",
+      ok: false,
+      port: requestedPort,
+      requestedPort,
+      skippedBusyPorts: [],
+      ms: Date.now() - portStartedAt,
+    });
+    throw error;
+  }
+  const port = scan.port;
+  const url = `http://127.0.0.1:${port}`;
+  trace.push({
+    step: "port_select",
+    ok: true,
+    port,
+    requestedPort,
+    skippedBusyPorts: scan.skippedBusyPorts,
+    ms: Date.now() - portStartedAt,
+  });
 
   const nextBin = resolveProjectBinJs(projectRoot, "next", "next");
   if (nextBin === undefined) {
@@ -430,6 +833,7 @@ export async function startDetachedDevServer(
   // on canvases that have never run a build yet (no .orion dir exists).
   mkdirSync(join(projectRoot, ".orion"), { recursive: true });
   const logFd = openSync(logPath, "a");
+  const bootStartedAt = Date.now();
   const child = spawnImpl(
     process.execPath,
     [nextBin, "dev", "--turbopack", "--port", String(port)],
@@ -442,43 +846,128 @@ export async function startDetachedDevServer(
     },
   );
   const pid = child.pid;
+  // Exact `<pid>:<selectedPort>` record — the browser/wave URLs derive from
+  // the SELECTED port, never the requested one (Task 10H STEP 1).
   writeFileSync(join(projectRoot, DEV_PID_FILE), `${pid ?? -1}:${port}\n`, "utf8");
   child.unref?.();
+  trace.push({
+    step: "server_boot",
+    ok: pid !== undefined,
+    ...(pid === undefined ? {} : { pid }),
+    logPath,
+    ms: Date.now() - bootStartedAt,
+  });
 
+  // ── Step 2: strict liveness + readiness poll ──────────────────────────
   const bootTimeoutMs = options.bootTimeoutMs ?? DEV_BOOT_TIMEOUT_MS;
   const startedAt = Date.now();
   for (;;) {
     if (pid !== undefined && !isPidAlive(pid)) {
-      rmSync(join(projectRoot, DEV_PID_FILE), { force: true });
-      throw new OrionError("The detached dev server exited during boot (see .orion/dev.log).", {
-        code: "INTERNAL_ERROR",
-        details: { port, logPath },
-        exitCode: EXIT_CODES.RUNTIME_ERROR,
+      trace.push({
+        step: "http_ready",
+        ok: false,
+        url,
+        status: 0,
+        ms: Date.now() - startedAt,
       });
+      rmSync(join(projectRoot, DEV_PID_FILE), { force: true });
+      // CRITICAL INVARIANT (Task 10H STEP 1): the child exiting at ANY point
+      // is an immediate typed failure with the dev.log tail — never let a
+      // response from another app on this port read as our readiness.
+      fail(
+        "http_ready",
+        "The detached dev server process exited during boot — never trust a 200 from another app (see .orion/dev.log).",
+        "DEV_SERVER_EXITED",
+      );
     }
     const health = await probe(url);
     if (health.ok) {
+      trace.push({
+        step: "http_ready",
+        ok: true,
+        url,
+        status: health.status,
+        ms: Date.now() - startedAt,
+      });
       break;
     }
     if (Date.now() - startedAt > bootTimeoutMs) {
+      trace.push({
+        step: "http_ready",
+        ok: false,
+        url,
+        status: health.status,
+        ms: Date.now() - startedAt,
+      });
       if (pid !== undefined) {
         await killPidTree(pid, deps);
       }
       rmSync(join(projectRoot, DEV_PID_FILE), { force: true });
-      throw new OrionError(
+      fail(
+        "http_ready",
         `The detached dev server did not answer 200 on ${url} within ${Math.round(bootTimeoutMs / 1000)}s (see .orion/dev.log).`,
-        {
-          code: "INTERNAL_ERROR",
-          details: { port, logPath },
-          exitCode: EXIT_CODES.RUNTIME_ERROR,
-        },
+        "DEV_START_FAILED",
       );
     }
     await new Promise((resolve) => setTimeout(resolve, BOOT_POLL_MS));
   }
 
-  const opened = options.open === true ? await openInBrowser(url, deps) : false;
-  return { url, pid, logPath, alreadyRunning: false, opened };
+  // ── Step 3: verified active-browser open (before the final page check —
+  // the developer watches the browser paint WHILE the load is verified) ──
+  const openStartedAt = Date.now();
+  const open = options.open === true ? await openInBrowser(url, deps) : { opened: false as const };
+  trace.push({
+    step: "browser_open",
+    ok: options.open !== true || open.opened,
+    opened: open.opened,
+    ...(open.opener === undefined ? {} : { opener: open.opener }),
+    ...(open.error === undefined ? {} : { error: open.error }),
+    ms: Date.now() - openStartedAt,
+  });
+
+  // ── Step 4: verified page load — child PID alive + clean HTML body ────
+  const verifyStartedAt = Date.now();
+  if (pid === undefined || !isPidAlive(pid)) {
+    trace.push({
+      step: "app_verified",
+      ok: false,
+      url,
+      hasErrorOverlay: false,
+      ms: Date.now() - verifyStartedAt,
+    });
+    fail(
+      "app_verified",
+      "The dev server answered 200 but its process died right after boot (see .orion/dev.log).",
+      "DEV_SERVER_EXITED",
+    );
+  }
+  const finalHealth = await probe(url);
+  trace.push({
+    step: "app_verified",
+    ok: finalHealth.ok && !finalHealth.hasNextErrorOverlay,
+    url,
+    hasErrorOverlay: finalHealth.hasNextErrorOverlay,
+    ms: Date.now() - verifyStartedAt,
+  });
+  if (!finalHealth.ok || finalHealth.hasNextErrorOverlay) {
+    fail(
+      "app_verified",
+      `The dev server answered but the page is NOT a healthy app render (status ${finalHealth.status}${finalHealth.hasNextErrorOverlay ? ", Next error marker present" : ""}) — another app may be answering on port ${port} (see .orion/dev.log).`,
+      "DEV_START_FAILED",
+    );
+  }
+
+  return {
+    url,
+    pid,
+    logPath,
+    alreadyRunning: false,
+    opened: open.opened,
+    requestedPort,
+    port,
+    skippedBusyPorts: scan.skippedBusyPorts,
+    trace,
+  };
 }
 
 /** Kills a pid's whole process tree across platforms (pid-file based). */

@@ -112,6 +112,48 @@ function listComponentTsx(dir, depth = 0, acc = []) {
   return acc;
 }
 
+/**
+ * Task 10H STEP 2 — concise FAILURE DIAGNOSTICS to stderr whenever a style
+ * did not fully pass: the exact `tsc`/`lint`/`next build` error tail plus
+ * every axe violation's `id`, `impact` and `nodes[].target`, so a failed
+ * live run is debuggable from the workflow log alone (previously a red run
+ * carried only `ATTENTION-REQUIRED` with zero actionable detail).
+ */
+function printFailureDiagnostics(record) {
+  for (const [name, gate] of Object.entries(record.gates ?? {})) {
+    if (gate?.ok === false) {
+      console.error(
+        `  ✗ ${record.id} ${name} failed — error tail:\n${(gate.tail ?? "")
+          .split("\n")
+          .filter((line) => line.trim() !== "")
+          .slice(-12)
+          .map((line) => `    | ${line}`)
+          .join("\n")}`,
+      );
+    }
+  }
+  if (record.compileAt1 === false && (record.steps?.length ?? 0) > 0) {
+    const first = record.steps[0];
+    console.error(
+      `  ✗ ${record.id} compile@1=false — tscOk=${first.tscOk} lintOk=${first.lintOk} compileOk=${first.compile?.ok} reason=${String(first.reason ?? "").slice(0, 240)}`,
+    );
+  }
+  const axe = record.e2e?.axe;
+  if (axe && (axe.critical > 0 || axe.serious > 0)) {
+    console.error(`  ✗ ${record.id} axe violations: ${axe.critical}c/${axe.serious}s`);
+    for (const violation of axe.violations ?? []) {
+      if (violation.impact !== "critical" && violation.impact !== "serious") continue;
+      console.error(`    • [${violation.impact}] ${violation.id} (${violation.nodes} node(s))`);
+      for (const target of violation.targets ?? []) {
+        console.error(`        → ${Array.isArray(target) ? target.join(" ") : String(target)}`);
+      }
+    }
+  }
+  if (record.done === false && record.reason !== undefined) {
+    console.error(`  ✗ ${record.id} done=false — reason: ${String(record.reason).slice(0, 400)}`);
+  }
+}
+
 /** Runs one generated app through the full verification battery. */
 async function buildAndVerify(style, tempDir, port) {
   const appDir = join(tempDir, style.id);
@@ -265,6 +307,15 @@ async function main() {
             `axe=${record.e2e?.axe?.critical ?? "?"}c/${record.e2e?.axe?.serious ?? "?"}s ` +
             `components=[${record.shadcnComponents.join(",")}]`,
         );
+        // Task 10H STEP 2: actionable diagnostics on every failing surface.
+        if (
+          record.done === false ||
+          record.compileAt1 === false ||
+          (record.e2e?.axe?.critical ?? 0) > 0 ||
+          (record.e2e?.axe?.serious ?? 0) > 0
+        ) {
+          printFailureDiagnostics(record);
+        }
       } catch (error) {
         styleResults.push({
           id: style.id,

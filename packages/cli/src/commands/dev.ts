@@ -5,6 +5,7 @@ import {
   startDevServer,
   stopDetachedDevServer,
   type DevServerSupervisor,
+  type DevStartStep,
 } from "@orionstack/harness";
 import { isJsonRequested } from "../command-context";
 import type { CommandContext } from "../command-context";
@@ -31,6 +32,8 @@ export interface DevCommandOptions {
 /** Options for `orion dev start`. */
 export interface DevStartCommandOptions extends DevCommandOptions {
   readonly open?: boolean;
+  /** Task 10H STEP 1: refuse to advance to the next free port. */
+  readonly strictPort?: boolean;
 }
 
 export interface DevCommandDeps {
@@ -97,20 +100,75 @@ export async function runDev(
   return exitCode;
 }
 
+/** One human `orion dev start` trace line (stderr only, Task 10H STEP 1). */
+function describeTraceStep(entry: DevStartStep): string {
+  const mark = entry.ok ? "✓" : "✗";
+  switch (entry.step) {
+    case "port_select":
+      return `${mark} port ${entry.port}${entry.skippedBusyPorts.length > 0 ? ` (skipped busy: ${entry.skippedBusyPorts.join(", ")})` : ""} · ${entry.ms}ms`;
+    case "server_boot":
+      return `${mark} server boot pid ${entry.pid ?? "?"} · log: ${entry.logPath} · ${entry.ms}ms`;
+    case "http_ready":
+      return `${mark} HTTP ready ${entry.url} (status ${entry.status}) · ${entry.ms}ms`;
+    case "browser_open":
+      return entry.opened
+        ? `${mark} browser opened via ${entry.opener ?? "OS default"} · ${entry.ms}ms`
+        : `${mark === "✓" ? "-" : "✗"} browser not opened${entry.error === undefined ? " (not requested)" : ` — ${entry.error}`} · ${entry.ms}ms`;
+    case "app_verified":
+      return `${mark} app verified ${entry.url} (error overlay: ${entry.hasErrorOverlay ? "YES" : "no"}) · ${entry.ms}ms`;
+  }
+}
+
 /**
- * Runs `orion dev start` — detached boot + health poll + optional browser
- * open, then IMMEDIATE exit 0 (stdout envelope carries url/pid/logPath).
+ * Runs `orion dev start` — incremental-port detached boot + strict child
+ * liveness + verified page load + optional verified browser open (Task 10H
+ * STEP 1), then IMMEDIATE exit 0. Every launch step is traced on stderr;
+ * the `--json` envelope carries the full structured trace. Any step failure
+ * exits 1 with the failed step + a `.orion/dev.log` excerpt.
  */
 export async function runDevStart(
   options: DevStartCommandOptions,
   command: CommandContext,
 ): Promise<number> {
   const { io } = command;
-  const start = await startDetachedDevServer({
-    projectRoot: command.cwd,
-    ...(options.port === undefined ? {} : { port: options.port }),
-    open: options.open === true,
-  });
+  let start;
+  try {
+    start = await startDetachedDevServer({
+      projectRoot: command.cwd,
+      ...(options.port === undefined ? {} : { port: options.port }),
+      open: options.open === true,
+      strictPort: options.strictPort === true,
+    });
+  } catch (error) {
+    // --json keeps the pure-stdout contract: the error rethrows so the
+    // top-level handler writes the structured error envelope (with the
+    // failedStep + dev.log excerpt inside error.details) — Task 10E STEP 4a.
+    if (error instanceof OrionError && !isJsonRequested(options)) {
+      const details = (error.details ?? {}) as {
+        failedStep?: string;
+        logExcerpt?: string;
+      };
+      io.stderr(
+        `✗ dev start failed${details.failedStep === undefined ? "" : ` at step "${details.failedStep}"`}: ${error.message}\n`,
+      );
+      if (details.logExcerpt !== undefined && details.logExcerpt !== "") {
+        io.stderr(
+          `  .orion/dev.log tail:\n${details.logExcerpt
+            .split("\n")
+            .map((line) => `  | ${line}`)
+            .join("\n")}\n`,
+        );
+      }
+      if (error.fixCommand !== undefined) {
+        io.stderr(`  fix: ${error.fixCommand}\n`);
+      }
+      return error.exitCode;
+    }
+    throw error;
+  }
+  for (const entry of start.trace) {
+    io.stderr(`◆ ${describeTraceStep(entry)}\n`);
+  }
   if (isJsonRequested(options)) {
     writeJsonData(io, "dev start", {
       alreadyRunning: start.alreadyRunning,
@@ -118,6 +176,10 @@ export async function runDevStart(
       ok: true,
       opened: start.opened,
       pid: start.pid ?? null,
+      port: start.port,
+      requestedPort: start.requestedPort,
+      skippedBusyPorts: start.skippedBusyPorts,
+      trace: start.trace,
       url: start.url,
     });
   } else {

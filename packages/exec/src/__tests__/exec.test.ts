@@ -109,9 +109,11 @@ describe("runPackageManager", () => {
       timeoutMs: 15_000,
     });
     // Either the command is missing (127) or pnpm errors on the unknown
-    // command — both are clean, bounded failures (never a hang).
+    // command — both are clean, bounded failures (never a hang). The spawn
+    // itself can legitimately take seconds on a loaded machine (pnpm boot)
+    // — the 20s vitest budget bounds the test, not the spawn.
     expect(result.status === 127 || result.status !== 0).toBe(true);
-  });
+  }, 20_000);
 });
 
 describe("isRunnerUnavailable", () => {

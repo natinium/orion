@@ -553,9 +553,17 @@ ${extraFields
       todoColumnHelper.columns([
 ${[
   '        todoColumnHelper.accessor("title", { header: "Title" }),',
-  ...extraFields.map(
-    (field) =>
-      `        todoColumnHelper.accessor("${field.name}", { header: ${JSON.stringify(field.label)} }),`,
+  ...extraFields.map((field) =>
+    // Task 10H STEP 3: enum columns render the DECIDED priority badges
+    // inline (real shadcn Badge) — previously the table path imported
+    // Badge but never rendered it, tripping the strict noUnusedLocals
+    // tsc gate (TS6133, live style-b compile failure).
+    hasBadge && derivedComponents.has("badge") && field.kind === "enum"
+      ? `        todoColumnHelper.accessor("${field.name}", {
+          header: ${JSON.stringify(field.label)},
+          cell: (info) => <Badge variant="${badgeVariant}">{info.getValue<string>()}</Badge>,
+        }),`
+      : `        todoColumnHelper.accessor("${field.name}", { header: ${JSON.stringify(field.label)} }),`,
   ),
   ...(needsDone ? ['        todoColumnHelper.accessor("done", { header: "Done" }),'] : []),
 ].join("\n")}
@@ -763,6 +771,18 @@ ${fieldJsx.join("\n")}
   }
 
   // ── list / table JSX ──────────────────────────────────────────────────
+  // Task 10H STEP 3: the filter-tabs triggers must reference a REAL element.
+  // Radix TabsTrigger always emits `aria-controls` pointing at its
+  // auto-generated `<TabsContent>` id — but the decided workspace filters a
+  // shared list instead of rendering tab panels, so the referenced id never
+  // exists and real-Chromium axe runs fail with a CRITICAL
+  // `aria-valid-attr-value` violation (live style-c). The emitter therefore
+  // stamps the display container with a stable id and overrides each
+  // trigger's `aria-controls` onto it (props spread after radix's computed
+  // value wins), keeping the decided shadcn Tabs visuals + keyboard behavior.
+  const listRegionId = hasList
+    ? `orion-${tree.entityName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-list`
+    : "";
   let listJsx = "";
   if (hasList && isTable) {
     const selectionCell = hasSelection
@@ -797,7 +817,7 @@ ${fieldJsx.join("\n")}
           />`
               : ""
           }
-          <div className="overflow-hidden rounded-md border">
+          <div className="overflow-hidden rounded-md border"${hasTabs ? ` id={${JSON.stringify(listRegionId)}}` : ""}>
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -893,7 +913,7 @@ ${fieldJsx.join("\n")}
     const itemClass = miniCards
       ? `className="flex items-center gap-3 rounded-md border bg-card p-3 text-card-foreground"`
       : `className="flex items-center gap-3 border-b py-2 last:border-b-0"`;
-    listJsx = `        <ul className="flex flex-col gap-2">
+    listJsx = `        <ul className="flex flex-col gap-2"${hasTabs ? ` id={${JSON.stringify(listRegionId)}}` : ""}>
           {${hasTabs ? "visibleItems" : "items"}.map((item) => (
             <li key={item.id} ${itemClass}>
 ${itemChildren.join("\n")}
@@ -916,7 +936,11 @@ ${itemChildren.join("\n")}
       ? `        <Tabs defaultValue="all" onValueChange={setFilter}>
           <TabsList>
             {FILTERS.map((entry) => (
-              <TabsTrigger key={entry.value} value={entry.value}>
+              <TabsTrigger
+                key={entry.value}
+                value={entry.value}
+                aria-controls={${JSON.stringify(listRegionId)}}
+              >
                 {entry.label}
               </TabsTrigger>
             ))}

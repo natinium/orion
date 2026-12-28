@@ -34,7 +34,7 @@
  * Env: ORION_SMOKE_KEEP=1 keeps the temp dirs for post-mortem.
  */
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -96,7 +96,7 @@ function cleanup() {
   }
 }
 
-function main() {
+async function main() {
   const startedAt = Date.now();
   console.log("Orion CLI packed-tarball E2E scaffold smoke (v3 base canvas)");
   console.log(`workspace: ${workspaceRoot}`);
@@ -378,6 +378,84 @@ function main() {
     "dev stop with no pid file reports stopped:false",
   );
 
+  // ── 7b-2. Incremental-port dev start contract (Task 10H STEP 1) ─────
+  step("7b-2. orion dev start --json boots on a free port + trace + verified app");
+  // Occupy the default port with a real dummy listener: Orion must SKIP it
+  // and never mistake the dummy's 200 for its own readiness.
+  const dummyPort = 3000;
+  const dummy = spawn(
+    process.execPath,
+    [
+      "-e",
+      `require("node:http").createServer((q,s)=>{s.writeHead(200);s.end("another app")}).listen(${dummyPort},"127.0.0.1")`,
+    ],
+    { stdio: "ignore" },
+  );
+  await new Promise((resolveSleep) => setTimeout(resolveSleep, 800));
+  let devServerPid;
+  try {
+    const devStart = run("orion dev start", process.execPath, [bin, "dev", "start", "--json"], {
+      cwd: appDir,
+      timeout: 150_000,
+    });
+    must(devStart.ok, "orion dev start failed", devStart.stderr.slice(-2500));
+    const devStartEnvelope = JSON.parse(devStart.stdout);
+    must(devStartEnvelope.ok === true, "dev start envelope must be ok:true");
+    must(
+      devStartEnvelope.data.port > dummyPort,
+      `dev start must auto-advance past the busy port ${dummyPort}`,
+      JSON.stringify(devStartEnvelope.data).slice(0, 300),
+    );
+    must(
+      devStartEnvelope.data.skippedBusyPorts.includes(dummyPort),
+      "the busy port must be recorded in skippedBusyPorts",
+    );
+    must(
+      devStartEnvelope.data.url === `http://127.0.0.1:${devStartEnvelope.data.port}`,
+      "the envelope url must carry the SELECTED port",
+    );
+    const stepNames = devStartEnvelope.data.trace.map((entry) => entry.step);
+    must(
+      JSON.stringify(stepNames) ===
+        JSON.stringify([
+          "port_select",
+          "server_boot",
+          "http_ready",
+          "browser_open",
+          "app_verified",
+        ]),
+      `dev start trace must record every step in order: ${stepNames.join(" → ")}`,
+    );
+    for (const traceStep of devStartEnvelope.data.trace) {
+      must(traceStep.ok === true, `trace step ${traceStep.step} must be ok:true`);
+    }
+    must(
+      devStartEnvelope.data.trace.at(-1).hasErrorOverlay === false,
+      "app_verified must confirm a healthy app render (no error overlay)",
+    );
+    devServerPid = devStartEnvelope.data.pid;
+    // `dev status` must see the healthy server on the SELECTED port.
+    const devStatus2 = run("orion dev status", process.execPath, [bin, "dev", "status", "--json"], {
+      cwd: appDir,
+    });
+    must(devStatus2.ok, "orion dev status (running) failed", devStatus2.stderr.slice(-1500));
+    const runningEnvelope = JSON.parse(devStatus2.stdout);
+    must(
+      runningEnvelope.data.running === true &&
+        runningEnvelope.data.healthy === true &&
+        runningEnvelope.data.url === devStartEnvelope.data.url,
+      "dev status must report the live server healthy on the selected port",
+      JSON.stringify(runningEnvelope.data).slice(0, 300),
+    );
+  } finally {
+    run("orion dev stop", process.execPath, [bin, "dev", "stop", "--json"], {
+      cwd: appDir,
+      timeout: 30_000,
+    });
+    dummy.kill("SIGKILL");
+    void devServerPid;
+  }
+
   // ── 7c. orion skill install (Task 10E STEP 6) ───────────────────────
   step("7c. orion skill install --json installs the agent fast-path guide");
   const skillInstall = run(
@@ -527,10 +605,8 @@ function collectFiles(dir, acc) {
   }
 }
 
-try {
-  main();
-} catch (error) {
+main().catch((error) => {
   console.error("\n✗ SMOKE CRASH:", error);
   cleanup();
   process.exit(1);
-}
+});

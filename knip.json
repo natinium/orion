@@ -21,7 +21,7 @@
       "ignoreDependencies": ["tailwindcss", "@tanstack/react-form", "@tanstack/react-table", "next"]
     },
     "packages/compiler": {
-      "ignoreDependencies": ["create-next-app", "oxfmt"],
+      "ignoreDependencies": ["create-next-app", "oxfmt", "cn", "radix-ui"],
       "ignore": ["overlays/**"]
     }
   },

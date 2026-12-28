@@ -20,9 +20,17 @@
  * STRICTLY LIVE: requires GEMINI_API_KEY; zero mocks.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { generateText } from "ai";
 import {
   aggregateSteps,
@@ -56,17 +64,38 @@ const PROMPT =
   "Minimal light Apple-style Todo checklist with generous padding, centered rounded card, subtle hairline borders, clean inline input and Send button, no heavy table";
 
 /**
- * Date-stamped pricing reference. Google Free Tier bills $0.00 for both
- * arms; estPaidUsd applies Orion's internal reference input price
- * ($0.10 / 1M tokens, same constant as `PAID_INPUT_PRICE_PER_MTOK`).
- * Decision-model output tokens are zero by contract; the control arm's
- * output tokens are recorded but not priced (no verified list price here).
+ * Task 10H STEP 4 — pricing records BOTH published-rate directions
+ * explicitly (`inputPricePerMTok` + `outputPricePerMTok`): the control
+ * arm's output tokens are priced at the same flash-class reference basis
+ * as the input tokens — never at $0. Google Free Tier bills $0.00 actual
+ * for both arms; these are Orion's internal reference rates (mirroring
+ * `PAID_INPUT_PRICE_PER_MTOK`), stated transparently for reproducibility.
  */
 const PRICING = {
-  date: "2026-12-24",
-  referenceInputPerMTok: 0.1,
-  note: "Google Free Tier actual = $0.00 for this run; reference price mirrors PAID_INPUT_PRICE_PER_MTOK",
+  date: "2026-12-28",
+  inputPricePerMTok: 0.1,
+  outputPricePerMTok: 0.3,
+  note:
+    "Google Free Tier actual = $0.00 for this run; reference prices mirror the " +
+    "flash-class internal reference (input = PAID_INPUT_PRICE_PER_MTOK); " +
+    "output tokens are priced explicitly, never at $0",
 };
+
+/**
+ * Task 10H STEP 4 — retry-counting fetch wrapper: the AI SDK's built-in
+ * `maxRetries: 2` jittered backoff transparently rides on top, and every
+ * transient retryable response (429/5xx) is counted so the arm record can
+ * report `retries` honestly instead of hiding Free-Tier 429/503 spikes.
+ */
+function makeRetryCountingFetch(state) {
+  return async (url, init) => {
+    const response = await fetch(url, init);
+    if (response.status === 429 || (response.status >= 500 && response.status <= 599)) {
+      state.retries += 1;
+    }
+    return response;
+  };
+}
 
 function parseEnvelope(stdout) {
   const lines = stdout.split("\n").filter((line) => line.trim().startsWith("{"));
@@ -165,6 +194,7 @@ async function runControlArm(round, tempDir, port) {
   ].join("\n\n");
 
   const aiStartedAt = Date.now();
+  const retryState = { retries: 0 };
   try {
     const result = await generateText({
       model: (await import("@ai-sdk/google")).createGoogleGenerativeAI({
@@ -172,20 +202,33 @@ async function runControlArm(round, tempDir, port) {
         ...(process.env.ORION_GOOGLE_BASE_URL === undefined
           ? {}
           : { baseURL: process.env.ORION_GOOGLE_BASE_URL }),
+        // Task 10H STEP 4: count transient 429/5xx responses transparently.
+        fetch: makeRetryCountingFetch(retryState),
       })(process.env.ORION_AB_CONTROL_MODEL ?? "gemini-3.5-flash"),
       system:
         "You are an expert Next.js + Tailwind CSS v4 engineer. Reply ONLY with the requested ### FILE blocks and fenced code — no commentary.",
       prompt: userPrompt,
-      maxRetries: 0,
+      // Task 10H STEP 4: clean jittered-backoff retries on transient 503/429
+      // spikes (the AI SDK applies exponential backoff with jitter) so a
+      // momentary Free-Tier burst does not skew compile@1.
+      maxRetries: 2,
     });
     record.aiMs = Date.now() - aiStartedAt;
+    record.retries = retryState.retries;
     record.inputTokens = result.usage?.inputTokens ?? null;
     record.outputTokens = result.usage?.outputTokens ?? null;
+    // Task 10H STEP 4: input AND output tokens priced at the recorded rates.
     record.estPaidUsd = Number(
-      (((result.usage?.inputTokens ?? 0) / 1_000_000) * PRICING.referenceInputPerMTok).toFixed(6),
+      (
+        ((result.usage?.inputTokens ?? 0) / 1_000_000) * PRICING.inputPricePerMTok +
+        ((result.usage?.outputTokens ?? 0) / 1_000_000) * PRICING.outputPricePerMTok
+      ).toFixed(6),
     );
 
-    // Parse + write the emitted files.
+    // Parse + write the emitted files. Task 10H STEP 4: EVERY parent
+    // directory is created first — the model may legitimately emit nested
+    // paths (`src/components/table/…`), and a bare writeFileSync crashed
+    // the whole control arm with ENOENT (live 10H pre-fix failure).
     const fileRe = /###\s*FILE:\s*(\S+)\s*\n+```[a-zA-Z]*\n([\s\S]*?)```/g;
     const parsed = [...result.text.matchAll(fileRe)];
     record.parsedFiles = parsed.map((match) => match[1]);
@@ -198,11 +241,13 @@ async function runControlArm(round, tempDir, port) {
     }
     for (const match of parsed) {
       const target = join(appDir, match[1]);
+      mkdirSync(dirname(target), { recursive: true });
       rmSync(target, { force: true });
       writeFileSync(target, `${match[2].trimEnd()}\n`, "utf8");
     }
   } catch (error) {
     record.aiMs = Date.now() - aiStartedAt;
+    record.retries = retryState.retries;
     record.aiError = String(error).slice(0, 600);
     record.compileAt1 = false;
     record.gates = { allOk: false, note: "generation failed", totalMs: 0 };
@@ -282,8 +327,13 @@ async function runOrionArm(round, tempDir, port) {
     record.outputTokens = totals.outputTokens;
     record.decisionCalls = totals.decisionCalls;
     record.minConfidence = totals.minConfidence;
+    // Task 10H STEP 4: input AND output tokens priced at the recorded rates
+    // (decision-model output is zero by contract — the field stays explicit).
     record.estPaidUsd = Number(
-      ((totals.inputTokens / 1_000_000) * PRICING.referenceInputPerMTok).toFixed(6),
+      (
+        (totals.inputTokens / 1_000_000) * PRICING.inputPricePerMTok +
+        (totals.outputTokens / 1_000_000) * PRICING.outputPricePerMTok
+      ).toFixed(6),
     );
   } else {
     record.done = false;
@@ -362,6 +412,7 @@ async function main() {
         console.log(
           `  → arm=${arm} compile@1=${record.compileAt1} done=${record.done ?? "n/a"} ` +
             `wall=${record.wallClockMs}ms in=${record.inputTokens ?? "?"} out=${record.outputTokens ?? "?"} ` +
+            `retries=${record.retries ?? 0} ` +
             `axe=${record.e2e?.axe?.critical ?? "?"}c/${record.e2e?.axe?.serious ?? "?"}s ` +
             `shadcn=${record.shadcnComponents?.length ?? 0}`,
         );
@@ -388,6 +439,7 @@ async function main() {
       runs: list.length,
       compileAt1: list.filter((record) => record.compileAt1 === true).length,
       e2eAt1: e2ePassed,
+      retries: list.reduce((sum, record) => sum + (record.retries ?? 0), 0),
       axeCriticalSerious: list.reduce(
         (sum, record) => sum + (record.e2e?.axe?.critical ?? 0) + (record.e2e?.axe?.serious ?? 0),
         0,

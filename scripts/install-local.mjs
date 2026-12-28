@@ -75,6 +75,22 @@ export function needsShell(platform = process.platform) {
   return platform === "win32";
 }
 
+/**
+ * Task 10H STEP 5 — the Windows dispatch avoids Node's `shell: true` +
+ * arg-array combination entirely (that pair triggers the Node 24 [DEP0190]
+ * shell-deprecation warning): instead of handing the arg array to a shell,
+ * the array is dispatched through an explicit `cmd.exe /d /s /c <cmd>
+ * <args...>` spawn with `shell: false`, so each argument is passed
+ * verbatim, no .cmd shim is resolved by a hidden shell, and no deprecation
+ * warning can ever appear. POSIX spawns the command directly.
+ */
+export function dispatchArgs(cmd, cmdArgs, platform = process.platform) {
+  if (platform !== "win32") {
+    return { file: cmd, args: cmdArgs };
+  }
+  return { file: "cmd.exe", args: ["/d", "/s", "/c", cmd, ...cmdArgs] };
+}
+
 /** Args for the global install command. Exported for unit tests. */
 export function buildInstallArgs(version, globalPrefix) {
   const args = [
@@ -133,13 +149,14 @@ export function hashFile(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-/** Runs a command, buffered; shell only on Windows (.cmd resolution). */
+/** Runs a command, buffered; explicit cmd.exe dispatch on Windows (no shell:true). */
 function run(cmd, cmdArgs, options = {}) {
-  const result = spawnSync(cmd, cmdArgs, {
+  const { file, args } = dispatchArgs(cmd, cmdArgs);
+  const result = spawnSync(file, args, {
     cwd: workspaceRoot,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    shell: needsShell(),
+    shell: false,
     ...options,
   });
   const stdout = (result.stdout ?? "").trim();
@@ -154,7 +171,9 @@ function run(cmd, cmdArgs, options = {}) {
 }
 
 /** Polls /-/ping until Verdaccio answers or the budget is spent. */
-async function waitForRegistry(child, timeoutMs = 30_000) {
+async function waitForRegistry(child, timeoutMs = 60_000) {
+  // Task 10H STEP 5: 30s → 60s — Windows cold starts (first-ever extract,
+  // Defender scanning the fresh storage tree) routinely exceed 30s.
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     if (child.exitCode !== null) {
@@ -232,7 +251,14 @@ async function main() {
   };
   const cleanup = () => {
     killChild();
-    rmSync(tempDir, { force: true, recursive: true });
+    // Task 10H STEP 5: Windows EPERM cleanup — locked files (Defender/indexer
+    // still holding verdaccio storage) must never crash the exit path: the
+    // removal retries transiently and any residual failure stays non-fatal.
+    try {
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+    } catch (error) {
+      log(`⚠ temp-dir cleanup incomplete (non-fatal): ${String(error).slice(0, 200)}`);
+    }
   };
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
