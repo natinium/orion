@@ -3,19 +3,22 @@ import { join } from "node:path";
 import { OrionError, PINNED_VERSIONS } from "@orionstack/core";
 import { detectPackageManager, runPackageManager } from "@orionstack/exec";
 import { discoverRecipes, executeRecipe, type ExecuteRecipeResult } from "@orionstack/recipes";
-import { optionChoice, type CompileStageTimings, type DecidedUiTree } from "@orionstack/ai";
-import {
-  applyThemeModeToLayout,
-  applyThemeTokensToGlobals,
-  decidedThemeMode,
-} from "./ast/decided-theme";
+import type { AttributeUiTree } from "@orionstack/ai";
+import type { EmitWaveStage } from "./ast/attribute-grammar-emitter";
+
+/** Per-stage wall-clock timings carried on the compile result (Task 10F STEP 4). */
+export interface CompileStageTimings {
+  readonly shadcnMs: number;
+  readonly emitMs: number;
+  readonly flushMs: number;
+  readonly oxfmtMs: number;
+  readonly pnpmInstallMs: number;
+}
+import { applyThemeModeToLayout, applyThemeTokensToGlobals } from "./ast/decided-theme";
 import { formatPathsWithOxfmt } from "./format";
-import {
-  emitDecidedUiTree,
-  generateCanvasSmokeTest,
-  mergeRequiredDependencies,
-  type EmitWaveStage,
-} from "./jsx-emitter";
+import { emitAttributeUiTree } from "./ast/attribute-grammar-emitter";
+import { emitPathBSlotSkeleton } from "./ast/path-b-slot-emitter";
+import { mergeRequiredDependencies } from "./deps-merge";
 import { installShadcnComponents, type InstallShadcnComponentsResult } from "./shadcn-cache";
 import { resolveBuiltinRecipesDir } from "./compilers/init-compiler";
 import {
@@ -60,11 +63,11 @@ import {
  * everything the build wrote so repeat builds stay clean too.
  */
 
-export interface CompileDecidedTreeOptions {
+export interface CompileAttributeTreeOptions {
   /** Absolute project root (the base canvas). */
   readonly projectRoot: string;
-  /** The validated decided tree. */
-  readonly tree: DecidedUiTree;
+  /** The validated attribute-grammar tree. */
+  readonly tree: AttributeUiTree;
   /** Preview mode — touches zero disk files. */
   readonly dryRun?: boolean;
   /** Implies dryRun + per-file diffs in the flush result. */
@@ -128,7 +131,7 @@ export interface CompileTimingsMs {
   readonly totalMs: number;
 }
 
-export interface CompileDecidedTreeResult {
+export interface CompileAttributeTreeResult {
   readonly ok: boolean;
   /** Files the flushes wrote (or planned under dry-run). */
   readonly files: readonly string[];
@@ -292,11 +295,10 @@ function defaultSleep(ms: number): Promise<void> {
  * decided, keeping their canonical numbers so `HMR Wave n/4` stays stable.
  */
 function planWaves(
-  tree: DecidedUiTree,
+  tree: AttributeUiTree,
 ): readonly { readonly wave: number; readonly label: string; readonly stage: EmitWaveStage }[] {
-  const regionTypes = new Set(tree.regions.map((region) => region.type));
-  const hasForm = regionTypes.has("form");
-  const hasList = regionTypes.has("list") || regionTypes.has("table");
+  const hasForm = tree.hasForm;
+  const hasList = tree.collectionView !== "none";
   return [
     { wave: 1, label: "theme & shell", stage: "shell" },
     ...(hasForm ? [{ wave: 2, label: "input form", stage: "form" as const }] : []),
@@ -314,7 +316,7 @@ function planWaves(
  */
 async function runOfficialShadcnRecipe(
   projectRoot: string,
-  tree: DecidedUiTree,
+  tree: AttributeUiTree,
   ownedPaths: ReadonlySet<string>,
 ): Promise<ExecuteRecipeResult> {
   const shadcnBin = resolveShadcnBin();
@@ -326,21 +328,28 @@ async function runOfficialShadcnRecipe(
       details: { found: loaded.map((candidate) => candidate.recipe.id) },
     });
   }
-  const decidedStyle = optionChoice(tree.componentOptions, "shadcn__style");
-  const decidedBase = optionChoice(tree.componentOptions, "shadcn__base");
+  // Task 11C: style/base axes ride the tree's RAW decision answers
+  // (recorded by the style-theme worker through the coalesced batcher).
+  const unwrapChoice = (value: unknown): string | undefined => {
+    if (typeof value === "string") return value;
+    if (typeof value === "object" && value !== null && "choice" in value) {
+      const choice = (value as { choice?: unknown }).choice;
+      return typeof choice === "string" ? choice : undefined;
+    }
+    return undefined;
+  };
+  const styleRaw = unwrapChoice(tree.answers["shadcn__style"]);
+  const baseRaw = unwrapChoice(tree.answers["shadcn__base"]);
   const style =
-    decidedStyle !== undefined && SHADCN_PRESET_STYLES.includes(decidedStyle)
-      ? decidedStyle
-      : "nova";
-  const base =
-    decidedBase !== undefined && SHADCN_BASES.includes(decidedBase) ? decidedBase : "radix";
+    styleRaw !== undefined && SHADCN_PRESET_STYLES.includes(styleRaw) ? styleRaw : "nova";
+  const base = baseRaw !== undefined && SHADCN_BASES.includes(baseRaw) ? baseRaw : "radix";
   const options = {
     shadcnBin,
     projectRoot,
     style,
     base,
-    components: [...tree.requiredShadcnComponents],
-    componentUiPaths: tree.requiredShadcnComponents.map(
+    components: [...tree.selectedShadcnComponents],
+    componentUiPaths: tree.selectedShadcnComponents.map(
       (component) => `src/components/ui/${component}.tsx`,
     ),
   };
@@ -357,9 +366,9 @@ async function runOfficialShadcnRecipe(
  * structural problems (missing canvas, unpinned dependency); gate results
  * ride the returned object.
  */
-export async function compileDecidedTree(
-  options: CompileDecidedTreeOptions,
-): Promise<CompileDecidedTreeResult> {
+export async function compileAttributeTree(
+  options: CompileAttributeTreeOptions,
+): Promise<CompileAttributeTreeResult> {
   const { projectRoot, tree } = options;
   const compileStartedAt = performance.now();
 
@@ -380,6 +389,12 @@ export async function compileDecidedTree(
     (options.loopOwnedPaths ?? []).map((path) => path.replaceAll("\\", "/")),
   );
   const files: string[] = [];
+  const emittedPaths = new Set<string>();
+  const emittedSet = (emitted: readonly string[]): void => {
+    for (const path of emitted) {
+      emittedPaths.add(path);
+    }
+  };
 
   // 1. shadcn components — Task 11A STEP 4: REAL builds drive the official
   //    `shadcn` recipe (init --preset with the decided style/base when the
@@ -400,7 +415,7 @@ export async function compileDecidedTree(
       shadcnViaOfficialRecipe = true;
       shadcn = {
         cacheHits: 0,
-        components: [...tree.requiredShadcnComponents],
+        components: [...tree.selectedShadcnComponents],
         missingDependencies: [],
       };
       for (const touched of recipeResult.touchedPaths) {
@@ -419,7 +434,7 @@ export async function compileDecidedTree(
   if (!shadcnViaOfficialRecipe) {
     shadcn = await installShadcnComponents({
       projectRoot,
-      components: tree.requiredShadcnComponents,
+      components: tree.selectedShadcnComponents,
       vfs,
       ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
       ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
@@ -436,7 +451,7 @@ export async function compileDecidedTree(
   }
   const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
   if (layoutSource !== undefined) {
-    const updatedLayout = applyThemeModeToLayout(layoutSource, decidedThemeMode(tree));
+    const updatedLayout = applyThemeModeToLayout(layoutSource, tree.darkMode);
     if (updatedLayout !== layoutSource) {
       vfs.writeFile("src/app/layout.tsx", updatedLayout);
     }
@@ -530,15 +545,13 @@ export async function compileDecidedTree(
   if (!progressive) {
     // ── Single atomic flush (the historical, non-progressive path) ──────
     const emitStartedAt = performance.now();
-    const emitted: string[] = [...emitDecidedUiTree(tree, vfs)];
-    // Task 11A: the workspace test is entity-named and ALWAYS regenerated
-    // (init no longer ships a hand-authored base-smoke assertion).
-    const smokePath = `src/__tests__/${tree.entityName}-workspace.test.tsx`;
-    vfs.writeFile(smokePath, generateCanvasSmokeTest(tree));
-    emitted.push(smokePath);
-    if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
-      vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
-      emitted.push("src/__tests__/base-smoke.test.tsx");
+    const emitted: string[] = [];
+    if (tree.mode === "path_b") {
+      // Task 11C STEP 3: Path B emits the typed slot skeleton (no JSX beyond
+      // the valid placeholder shell).
+      emitted.push(...emitPathBSlotSkeleton(tree, vfs, projectRoot));
+    } else {
+      emitted.push(...emitAttributeUiTree(tree, vfs, { projectRoot }));
     }
     emitMs = performance.now() - emitStartedAt;
 
@@ -623,15 +636,12 @@ export async function compileDecidedTree(
     for (const [index, plan] of stages.entries()) {
       const isFinalWave = index === stages.length - 1;
       const emitStartedAt = performance.now();
-      emitDecidedUiTree(tree, vfs, { waveStage: plan.stage });
-      if (isFinalWave) {
-        vfs.writeFile(
-          `src/__tests__/${tree.entityName}-workspace.test.tsx`,
-          generateCanvasSmokeTest(tree),
-        );
-        if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
-          vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
+      if (tree.mode === "path_b") {
+        if (isFinalWave) {
+          emittedSet(emitPathBSlotSkeleton(tree, vfs, projectRoot));
         }
+      } else {
+        emittedSet(emitAttributeUiTree(tree, vfs, { projectRoot, waveStage: plan.stage }));
       }
       emitMs += performance.now() - emitStartedAt;
 

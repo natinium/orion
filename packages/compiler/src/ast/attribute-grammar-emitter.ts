@@ -1,0 +1,735 @@
+import type { AttributeUiTree } from "@orionstack/ai";
+import type { VirtualFileSystem } from "../vfs";
+
+/**
+ * Universal Attribute-Grammar emitter (Task 11C STEP 3, Path A).
+ *
+ * Consumes the domain-agnostic `AttributeUiTree` and emits clean, standard
+ * React TSX driven ENTIRELY by the spec's generic fields and the DECIDED
+ * catalog components — zero hardcoded domain concepts:
+ *
+ * - `src/app/page.tsx` — Server Component rendering the workspace.
+ * - `src/components/<entity>-workspace.tsx` — the interactive client
+ *   component (carries `"use client"` directly on the defining file), with
+ *   shell/surface wrappers, header, generic form (react_state or
+ *   TanStack Form), generic filter tabs, the decided collection view
+ *   (row_list / TanStack data_table / card_grid), stats bar, and
+ *   hydration-safe localStorage persistence.
+ * - `src/__tests__/<entity>-workspace.test.tsx` — smoke test.
+ *
+ * Presentation derives from `tree.selectedShadcnComponents` (checkbox →
+ * toggles, badge → enum badges, button → delete actions, select → enum
+ * selects) and `tree.fields` (name/label/kind) — the SAME emitter compiles
+ * a Todo checklist, an invoice register, or a hotel booking log.
+ */
+
+/** Tailwind max-width class per bucket. */
+const MAX_WIDTH_CLASS: Record<string, string> = {
+  sm: "max-w-sm",
+  md: "max-w-md",
+  lg: "max-w-lg",
+  xl: "max-w-xl",
+  full: "max-w-none",
+};
+
+/** PascalCase helper. */
+function pascalCase(value: string): string {
+  return value
+    .split(/[-_\s]+/)
+    .filter((part) => part !== "")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join("");
+}
+
+/** camelCase identifier helper (field names → state/handler names). */
+function camelCase(value: string): string {
+  const pascal = pascalCase(value);
+  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+}
+
+/** Safe string literal for embedding in emitted source. */
+function str(value: string): string {
+  return JSON.stringify(value);
+}
+
+/** The has-list of decided components. */
+function has(tree: AttributeUiTree, name: string): boolean {
+  return tree.selectedShadcnComponents.includes(name);
+}
+
+/** Progressive wave stage (Task 10G semantics, preserved for Path A). */
+export type EmitWaveStage = "shell" | "form" | "display" | "complete";
+
+/** Options for one emission run. */
+export interface EmitAttributeTreeOptions {
+  readonly waveStage?: EmitWaveStage;
+  /** Project root (read for the canvas presence checks). */
+  readonly projectRoot: string;
+}
+
+/** Emission outcome: the files written into the VFS. */
+export interface EmitAttributeTreeResult {
+  readonly files: readonly string[];
+}
+
+/**
+ * Emits the complete Path A workspace into the VFS. `waveStage` composes
+ * partial (BUT ALWAYS-COMPILABLE) trees for the progressive live build:
+ * shell → +form → +display → complete; the final wave is byte-identical to
+ * the atomic emission.
+ */
+export function emitAttributeUiTree(
+  tree: AttributeUiTree,
+  vfs: VirtualFileSystem,
+  options: EmitAttributeTreeOptions,
+): readonly string[] {
+  const workspacePath = `src/components/${tree.entityName}-workspace.tsx`;
+  const stage = options.waveStage ?? "complete";
+
+  const workspaceComponent = `${pascalCase(tree.entityName)}Workspace`;
+  vfs.writeFile(workspacePath, emitWorkspaceComponent(tree, stage));
+  if (stage === "shell" || stage === "complete") {
+    vfs.writeFile("src/app/page.tsx", emitPageComponent(tree, workspaceComponent));
+  }
+  if (stage === "complete") {
+    vfs.writeFile(
+      `src/__tests__/${tree.entityName}-workspace.test.tsx`,
+      emitWorkspaceTest(tree, workspaceComponent),
+    );
+  }
+  const files = [workspacePath];
+  if (stage === "shell" || stage === "complete") {
+    files.push("src/app/page.tsx");
+  }
+  if (stage === "complete") {
+    files.push(`src/__tests__/${tree.entityName}-workspace.test.tsx`);
+  }
+  return files;
+}
+
+/** Emits the interactive client workspace component. */
+function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
+  const workspaceComponent = `${pascalCase(tree.entityName)}Workspace`;
+  const W = pascalCase(tree.entityName);
+  const Item = `${W}Item`;
+  const entity = tree.entityName;
+  void entity;
+
+  const enumFields = tree.fields.filter((field) => field.kind === "enum");
+  const booleanFields = tree.fields.filter((field) => field.kind === "boolean");
+  const textFields = tree.fields.filter((field) => field.kind === "text");
+  const showForm = tree.hasForm && stage !== "shell";
+  const showDisplay =
+    tree.collectionView !== "none" && (stage === "display" || stage === "complete");
+  const showTabs = tree.hasFilterTabs && (stage === "display" || stage === "complete");
+  const showStats = tree.hasStats && stage === "complete";
+  const showFormRegion = showForm;
+  const usesClientState = showDisplay || showFormRegion;
+  const usesState = usesClientState;
+  const usesEffect = usesClientState;
+  const usesMemo = showDisplay;
+  const usesCallback = showFormRegion || showDisplay;
+  const imports: string[] = [];
+  const body: string[] = [];
+
+  // ── Imports (exactly the decided components) ──────────────────────────
+  const hookNames: string[] = [];
+  if (usesState) hookNames.push("useState");
+  if (usesEffect) hookNames.push("useEffect");
+  if (usesMemo) hookNames.push("useMemo");
+  if (usesCallback) hookNames.push("useCallback");
+  if (hookNames.length > 0) {
+    imports.push(`import { ${hookNames.join(", ")} } from "react";`);
+  }
+  if (has(tree, "card") && tree.surface === "card") {
+    imports.push(
+      tree.subtitle === undefined
+        ? 'import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";'
+        : 'import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";',
+    );
+  }
+  if (has(tree, "input") && showFormRegion && textFields.length > 0) {
+    imports.push('import { Input } from "@/components/ui/input";');
+  }
+  if (has(tree, "textarea") && showFormRegion && textFields.length > 0) {
+    imports.push('import { Textarea } from "@/components/ui/textarea";');
+  }
+  if (has(tree, "select") && showFormRegion && enumFields.length > 0) {
+    imports.push(
+      'import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";',
+    );
+  }
+  if (has(tree, "button") && showFormRegion) {
+    imports.push('import { Button } from "@/components/ui/button";');
+  }
+  if (
+    has(tree, "checkbox") &&
+    showDisplay &&
+    (tree.collectionView === "row_list" || (showFormRegion && tree.formEngine !== "tanstack_form"))
+  ) {
+    imports.push('import { Checkbox } from "@/components/ui/checkbox";');
+  }
+  if (
+    has(tree, "badge") &&
+    showDisplay &&
+    enumFields.length > 0 &&
+    tree.collectionView === "row_list"
+  ) {
+    imports.push('import { Badge } from "@/components/ui/badge";');
+  }
+  if (has(tree, "tabs") && showTabs) {
+    imports.push('import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";');
+  }
+  if (has(tree, "separator")) {
+    imports.push('import { Separator } from "@/components/ui/separator";');
+  }
+  if (tree.formEngine === "tanstack_form" && showFormRegion) {
+    imports.push('import { useForm } from "@tanstack/react-form";');
+  }
+  if (tree.collectionView === "data_table" && showDisplay) {
+    imports.push(
+      'import { getCoreRowModel, getSortedRowModel, useLegacyTable, type LegacyColumnDef, type LegacyRow } from "@tanstack/react-table/legacy";',
+    );
+    // SortingState rides the legacy subpath's own declaration files.
+    void 0;
+  }
+
+  // ── Item type + state ─────────────────────────────────────────────────
+  body.push(`export interface ${Item} {`);
+  body.push(`  id: string;`);
+  for (const field of tree.fields) {
+    if (field.kind === "enum") {
+      body.push(
+        `  ${camelCase(field.name)}: ${field.enumValues?.map((value) => str(value)).join(" | ")};`,
+      );
+    } else if (field.kind === "boolean") {
+      body.push(`  ${camelCase(field.name)}: boolean;`);
+    } else {
+      body.push(`  ${camelCase(field.name)}: string;`);
+    }
+  }
+  body.push(`}`);
+  body.push("");
+
+  const itemStateType = `readonly ${Item}[]`;
+  if (usesClientState) {
+    body.push(
+      `const STORAGE_KEY = ${str(`orion-${entity}-items`)};`,
+      "",
+      `function loadInitialItems(): ${itemStateType} {`,
+      `  if (typeof window === "undefined") return [];`,
+      `  try {`,
+      `    const raw = window.localStorage.getItem(STORAGE_KEY);`,
+      `    return raw === null ? [] : (JSON.parse(raw) as ${itemStateType});`,
+      `  } catch {`,
+      `    return [];`,
+      `  }`,
+      `}`,
+      "",
+    );
+  }
+
+  // ── Component shell ───────────────────────────────────────────────────
+  body.push(`export function ${workspaceComponent}() {`);
+  if (usesClientState) {
+    body.push(`  const [items, setItems] = useState<${itemStateType}>(loadInitialItems);`);
+    body.push(`  const [draft, setDraft] = useState<Record<string, string>>({});`);
+    if (showTabs) {
+      body.push(`  const [activeFilter, setActiveFilter] = useState<string>("all");`);
+    }
+
+    body.push("");
+    body.push(
+      `  useEffect(() => {`,
+      `    if (typeof window === "undefined") return;`,
+      `    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));`,
+      `  }, [items]);`,
+      "",
+    );
+  }
+
+  // Draft-field helpers for the generic form.
+  if (showFormRegion) {
+    body.push(
+      `  const updateDraft = useCallback((field: string, value: string) => {`,
+      `    setDraft((current) => ({ ...current, [field]: value }));`,
+      `  }, []);`,
+      "",
+    );
+  }
+
+  // ── TanStack Form region (form__engine === tanstack_form) ─────────────
+  if (tree.formEngine === "tanstack_form" && showFormRegion) {
+    body.push(`  const form = useForm({`, `    defaultValues: {`);
+    for (const field of tree.fields) {
+      body.push(`      ${camelCase(field.name)}: ${field.kind === "boolean" ? "false" : str("")},`);
+    }
+    body.push(`    },`, `    onSubmit: async ({ value }) => {`);
+    body.push(`      setItems((current) => [`);
+    body.push(`        ...current,`);
+    body.push(`        { id: crypto.randomUUID(),`);
+    for (const field of tree.fields) {
+      body.push(`          ${camelCase(field.name)}: value.${camelCase(field.name)},`);
+    }
+    body.push(`        } as ${Item},`);
+    body.push(`      ]);`);
+    body.push(`      form.reset();`);
+    body.push(`    },`, `  });`, "");
+  }
+
+  // ── Derived collections ───────────────────────────────────────────────
+  if (showDisplay) {
+    body.push(`  const filteredItems = useMemo(() => {`);
+    if (showTabs) {
+      const firstEnum = enumFields[0];
+      if (firstEnum !== undefined) {
+        body.push(
+          `    if (activeFilter === "all") return items;`,
+          `    return items.filter((item) => item.${camelCase(firstEnum.name)} === activeFilter);`,
+        );
+      } else {
+        body.push(`    return items;`);
+      }
+    } else {
+      body.push(`    return items;`);
+    }
+    body.push(`  }, [items${showTabs ? ", activeFilter" : ""}]);`, "");
+  }
+
+  // ── Add handler (react_state engine) ──────────────────────────────────
+  if (showFormRegion && tree.formEngine !== "tanstack_form") {
+    body.push(`  const addItem = useCallback(() => {`);
+    body.push(`    setItems((current) => [`);
+    body.push(`      ...current,`);
+    body.push(`      { id: crypto.randomUUID(),`);
+    for (const field of tree.fields) {
+      if (field.kind === "boolean") {
+        body.push(`        ${camelCase(field.name)}: draft[${str(field.name)}] === "true",`);
+      } else if (field.kind === "enum") {
+        const first = field.enumValues?.[0] ?? "";
+        body.push(
+          `        ${camelCase(field.name)}: (draft[${str(field.name)}] ?? ${str(first)}) as ${Item}[${str(camelCase(field.name))}],`,
+        );
+      } else {
+        body.push(`        ${camelCase(field.name)}: draft[${str(field.name)}] ?? "",`);
+      }
+    }
+    body.push(`      } as ${Item},`);
+    body.push(`    ]);`);
+    body.push(`    setDraft({});`);
+    body.push(`  }, [draft]);`, "");
+  }
+
+  // ── Toggle / remove handlers (presentation from DECIDED components) ───
+  if (showDisplay && booleanFields.length > 0 && tree.collectionView === "row_list") {
+    const firstBoolean = booleanFields[0] as { name: string };
+    body.push(`  const toggleBooleanField = useCallback((id: string) => {`);
+    body.push(
+      `    setItems((current) => current.map((item) => item.id === id ? { ...item, ${camelCase(firstBoolean.name)}: !item.${camelCase(firstBoolean.name)} } : item));`,
+    );
+    body.push(`  }, []);`, "");
+  }
+  if (
+    showDisplay &&
+    has(tree, "button") &&
+    (tree.collectionView === "row_list" || tree.collectionView === "data_table")
+  ) {
+    body.push(
+      `  const removeItem = useCallback((id: string) => {`,
+      `    setItems((current) => current.filter((item) => item.id !== id));`,
+      `  }, []);`,
+      "",
+    );
+  }
+
+  // ── TanStack Table columns (generic, field-driven) ────────────────────
+  if (tree.collectionView === "data_table" && showDisplay) {
+    body.push(`  const columns = useMemo<LegacyColumnDef<${Item}>[]>(() => [`);
+    for (const field of tree.fields) {
+      body.push(`    {`);
+      body.push(`      accessorKey: ${str(camelCase(field.name))},`);
+      body.push(`      header: ${str(field.label)},`);
+      body.push(`    },`);
+    }
+    if (has(tree, "button")) {
+      body.push(
+        `    {`,
+        `      id: "actions",`,
+        `      header: "",`,
+        `      cell: ({ row }: { row: LegacyRow<${Item}> }) => (`,
+        `        <Button variant="ghost" size="sm" onClick={() => removeItem(row.original.id)}>`,
+        `          Remove`,
+        `        </Button>`,
+        `      ),`,
+        `    },`,
+      );
+    }
+    body.push(`  ], [removeItem]);`, "");
+    body.push(`  const table = useLegacyTable({`);
+    body.push(`    data: filteredItems,`, `    columns,`);
+    body.push(
+      `    getCoreRowModel: getCoreRowModel(),`,
+      `    getSortedRowModel: getSortedRowModel(),`,
+    );
+    body.push(`  });`, "");
+  }
+
+  // ── JSX ───────────────────────────────────────────────────────────────
+  const shellClass =
+    tree.shell === "centered_container"
+      ? "mx-auto w-full"
+      : tree.shell === "sidebar_workspace"
+        ? "flex min-h-screen"
+        : "w-full";
+  const surfaceOpen =
+    tree.surface === "card"
+      ? "<Card>"
+      : tree.surface === "bordered_panel"
+        ? '<div className="rounded-lg border">'
+        : "<div>";
+  const surfaceClose = tree.surface === "card" ? "</Card>" : "</div>";
+  const surfaceHeader =
+    tree.hasHeader && tree.surface === "card"
+      ? [
+          `      <CardHeader>`,
+          `        <CardTitle>${escapeJsx(tree.heading)}</CardTitle>`,
+          ...(tree.subtitle === undefined
+            ? []
+            : [`        <CardDescription>${escapeJsx(tree.subtitle)}</CardDescription>`]),
+          `      </CardHeader>`,
+        ]
+      : [];
+
+  body.push(`  return (`);
+  body.push(
+    `    <div className="${shellClass} ${MAX_WIDTH_CLASS[tree.maxWidth] ?? "max-w-lg"} p-6">`,
+  );
+  body.push(`      ${surfaceOpen}`);
+  if (tree.surface !== "card") {
+    body.push(`        <div className="p-4">`);
+  }
+  if (tree.hasHeader && tree.surface !== "card") {
+    body.push(
+      `          <h1 className="text-2xl font-semibold tracking-tight">${escapeJsx(tree.heading)}</h1>`,
+    );
+    if (tree.subtitle !== undefined) {
+      body.push(
+        `          <p className="text-sm text-muted-foreground">${escapeJsx(tree.subtitle)}</p>`,
+      );
+    }
+  }
+  for (const line of surfaceHeader) {
+    body.push(line);
+  }
+  if (tree.surface === "card") {
+    body.push(`      <CardContent>`);
+  }
+
+  // Form region (generic, field-driven).
+  if (showFormRegion) {
+    body.push(`        <form`);
+    body.push(
+      `          className="${tree.formLayout === "stacked_col" ? "flex flex-col gap-3" : "flex flex-wrap items-end gap-3"}"`,
+    );
+    if (tree.formEngine === "tanstack_form") {
+      body.push(
+        `          onSubmit={(event: { preventDefault(): void }) => {`,
+        `            event.preventDefault();`,
+        `            void form.handleSubmit();`,
+        `          }}`,
+        `        >`,
+      );
+    } else {
+      body.push(
+        `          onSubmit={(event: { preventDefault(): void }) => {`,
+        `            event.preventDefault();`,
+        `            addItem();`,
+        `          }}`,
+        `        >`,
+      );
+    }
+    for (const field of tree.fields) {
+      const fieldId = `${entity}-${camelCase(field.name)}`;
+      if (field.kind === "enum" && has(tree, "select")) {
+        body.push(`          <div className="flex flex-col gap-1">`);
+        body.push(
+          `            <label htmlFor=${str(fieldId)} className="text-sm font-medium">${escapeJsx(field.label)}</label>`,
+        );
+        if (tree.formEngine === "tanstack_form") {
+          body.push(`            <form.Field name=${str(camelCase(field.name))}>`);
+          body.push(`              {(fieldApi) => (`);
+        }
+        body.push(`            <Select`);
+        if (tree.formEngine !== "tanstack_form") {
+          body.push(`              value={draft[${str(field.name)}] ?? ""}`);
+          body.push(
+            `              onValueChange={(value: string) => updateDraft(${str(field.name)}, value)}`,
+          );
+        }
+        body.push(`            >`);
+        body.push(`              <SelectTrigger id=${str(fieldId)}>`);
+        body.push(`                <SelectValue placeholder=${str(field.label)} />`);
+        body.push(`              </SelectTrigger>`);
+        body.push(`              <SelectContent>`);
+        for (const value of field.enumValues ?? []) {
+          body.push(
+            `                <SelectItem value=${str(value)}>${escapeJsx(value)}</SelectItem>`,
+          );
+        }
+        body.push(`              </SelectContent>`);
+        body.push(`            </Select>`);
+        if (tree.formEngine === "tanstack_form") {
+          body.push(`              )}`, `            </form.Field>`);
+        }
+        body.push(`          </div>`);
+        continue;
+      }
+      if (
+        field.kind === "boolean" &&
+        has(tree, "checkbox") &&
+        tree.formEngine !== "tanstack_form"
+      ) {
+        body.push(`          <div className="flex items-center gap-2">`);
+        body.push(`            <Checkbox`);
+        body.push(`              id=${str(fieldId)}`);
+        body.push(`              checked={draft[${str(field.name)}] === "true"}`);
+        body.push(
+          `              onCheckedChange={(checked: boolean | "indeterminate") => updateDraft(${str(field.name)}, checked === true ? "true" : "false")}`,
+        );
+        body.push(`            />`);
+        body.push(
+          `            <label htmlFor=${str(fieldId)} className="text-sm font-medium">${escapeJsx(field.label)}</label>`,
+        );
+        body.push(`          </div>`);
+        continue;
+      }
+      // Text field (Input / Textarea by decided component availability).
+      const textComponent =
+        has(tree, "textarea") &&
+        (field.enumValues ?? []).length === 0 &&
+        (field.label.toLowerCase().includes("description") ||
+          field.label.toLowerCase().includes("notes"))
+          ? "Textarea"
+          : "Input";
+      if (!has(tree, textComponent.toLowerCase() as "input" | "textarea")) {
+        continue;
+      }
+      body.push(`          <div className="flex flex-col gap-1">`);
+      body.push(
+        `            <label htmlFor=${str(fieldId)} className="text-sm font-medium">${escapeJsx(field.label)}</label>`,
+      );
+      if (textComponent === "Textarea") {
+        body.push(`            <Textarea`);
+      } else {
+        body.push(`            <Input`);
+      }
+      body.push(`              id=${str(fieldId)}`);
+      body.push(`              value={draft[${str(field.name)}] ?? ""}`);
+      body.push(
+        `              onChange={(event: { target: { value: string } }) => updateDraft(${str(field.name)}, event.target.value)}`,
+      );
+      body.push(`              placeholder=${str(tree.inputPlaceholder)}`);
+      body.push(`            />`);
+      body.push(`          </div>`);
+    }
+    if (has(tree, "button")) {
+      body.push(`          <Button type="submit">${escapeJsx(tree.submitLabel)}</Button>`);
+    }
+    body.push(`        </form>`);
+  }
+
+  // Filter tabs (generic labels from the spec).
+  if (showTabs && enumFields.length > 0) {
+    const firstEnum = enumFields[0] as { name: string };
+    body.push(
+      `        <Tabs value={activeFilter} onValueChange={(value: string) => setActiveFilter(value)}>`,
+    );
+    body.push(`          <TabsList>`);
+    body.push(`            <TabsTrigger value="all">All</TabsTrigger>`);
+    for (const label of tree.filterLabels) {
+      if (label.toLowerCase() === "all") {
+        continue;
+      }
+      body.push(`            <TabsTrigger value=${str(label)}>${escapeJsx(label)}</TabsTrigger>`);
+    }
+    void firstEnum;
+    body.push(`          </TabsList>`);
+    body.push(`        </Tabs>`);
+  }
+
+  // Collection region.
+  if (showDisplay) {
+    if (tree.collectionView === "data_table") {
+      body.push(`        <table className="w-full caption-bottom text-sm">`);
+      body.push(`          <thead>`);
+      body.push(`            {table.getHeaderGroups().map((headerGroup) => (`);
+      body.push(`              <tr key={headerGroup.id}>`);
+      body.push(`                {headerGroup.headers.map((header) => (`);
+      body.push(`                  <th`);
+      body.push(`                    key={header.id}`);
+      body.push(
+        `                    className="h-12 px-4 text-left align-middle font-medium cursor-pointer"`,
+      );
+      body.push(`                    onClick={header.column.getToggleSortingHandler()}`);
+      body.push(`                  >`);
+      body.push(`                    {String(header.column.columnDef.header ?? "")}`);
+      body.push(`                  </th>`);
+      body.push(`                ))}`);
+      body.push(`              </tr>`);
+      body.push(`            ))}`);
+      body.push(`          </thead>`);
+      body.push(`          <tbody>`);
+      body.push(`            {table.getRowModel().rows.map((row) => (`);
+      body.push(`              <tr key={row.id} className="border-b">`);
+      body.push(`                {row.getVisibleCells().map((cell) => (`);
+      body.push(
+        `                  <td key={cell.id} className="p-4 align-middle">{String(cell.renderValue() ?? "")}</td>`,
+      );
+      body.push(`                ))}`);
+      body.push(`              </tr>`);
+      body.push(`            ))}`);
+      body.push(`          </tbody>`);
+      body.push(`        </table>`);
+    } else if (tree.collectionView === "card_grid") {
+      body.push(`        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">`);
+      body.push(`          {filteredItems.map((item) => (`);
+      body.push(`            <div key={item.id} className="rounded-lg border p-4">`);
+      for (const field of tree.fields) {
+        body.push(
+          `              <p className="text-sm"><span className="font-medium">${escapeJsx(field.label)}:</span> {String(item.${camelCase(field.name)})}</p>`,
+        );
+      }
+      body.push(`            </div>`);
+      body.push(`          ))}`);
+      body.push(`        </div>`);
+    } else {
+      // row_list — divider rows with decided toggles/badges/actions.
+      body.push(`        <ul className="flex flex-col">`);
+      body.push(`          {filteredItems.map((item) => (`);
+      body.push(`            <li key={item.id} className="flex items-center gap-3 py-3">`);
+      if (booleanFields.length > 0 && has(tree, "checkbox")) {
+        const firstBoolean = booleanFields[0] as { name: string };
+        body.push(`              <Checkbox`);
+        body.push(`                checked={item.${camelCase(firstBoolean.name)}}`);
+        body.push(`                onCheckedChange={(checked: boolean | "indeterminate") => {`);
+        body.push(`                  void checked;`);
+        body.push(`                  toggleBooleanField(item.id);`);
+        body.push(`                }}`);
+        body.push(`              />`);
+      }
+      body.push(`              <div className="flex flex-1 flex-col">`);
+      for (const field of textFields) {
+        body.push(
+          `                <span className="text-sm ${field === textFields[0] ? "font-medium" : "text-muted-foreground"}">{item.${camelCase(field.name)}}</span>`,
+        );
+      }
+      body.push(`              </div>`);
+      if (enumFields.length > 0 && has(tree, "badge")) {
+        const firstEnum = enumFields[0] as { name: string };
+        body.push(
+          `              <Badge variant="secondary">{item.${camelCase(firstEnum.name)}}</Badge>`,
+        );
+      }
+      if (has(tree, "button")) {
+        body.push(
+          `              <Button variant="ghost" size="sm" onClick={() => removeItem(item.id)}>`,
+        );
+        body.push(`                Remove`);
+        body.push(`              </Button>`);
+      }
+      body.push(`            </li>`);
+      body.push(`          ))}`);
+      body.push(`        </ul>`);
+    }
+    if (showTabs || tree.emptyStateText !== undefined) {
+      body.push(`        {filteredItems.length === 0 ? (`);
+      body.push(
+        `          <p className="py-6 text-center text-sm text-muted-foreground">${escapeJsx(tree.emptyStateText)}</p>`,
+      );
+      body.push(`        ) : null}`);
+    }
+  }
+
+  // Stats bar (counts, generic).
+  if (showStats) {
+    body.push(`        <div className="flex gap-6 pt-4 text-sm text-muted-foreground">`);
+    body.push(`          <span>Total: {items.length}</span>`);
+    if (booleanFields.length > 0) {
+      const firstBoolean = booleanFields[0] as { name: string };
+      body.push(
+        `          <span>${escapeJsx(firstBoolean.name)}: {items.filter((item) => item.${camelCase(firstBoolean.name)}).length}</span>`,
+      );
+    }
+    if (showTabs) {
+      body.push(`          <span>Filtered: {filteredItems.length}</span>`);
+    }
+    body.push(`        </div>`);
+  }
+
+  if (tree.surface === "card") {
+    body.push(`      </CardContent>`);
+  } else {
+    body.push(`        </div>`);
+  }
+  body.push(`      ${surfaceClose}`);
+  body.push(`    </div>`);
+  body.push(`  );`);
+  body.push(`}`);
+
+  return [`"use client";`, "", ...sortImports(imports), "", ...body].join("\n") + "\n";
+}
+
+/** Emits the page Server Component. */
+function emitPageComponent(tree: AttributeUiTree, workspaceComponent: string): string {
+  return [
+    `import { ${workspaceComponent} } from "@/components/${tree.entityName}-workspace";`,
+    "",
+    `export default function Home() {`,
+    `  return (`,
+    `    <main>`,
+    `      <${workspaceComponent} />`,
+    `    </main>`,
+    `  );`,
+    `}`,
+    "",
+  ].join("\n");
+}
+
+/** Emits the workspace smoke test. */
+function emitWorkspaceTest(tree: AttributeUiTree, workspaceComponent: string): string {
+  return [
+    `// Machine-managed by \`orion build\` — regenerated for the compiled`,
+    `// workspace. Remove this marker line to own the file by hand.`,
+    `import { render } from "@testing-library/react";`,
+    `import { describe, expect, it } from "vitest";`,
+    `import { ${workspaceComponent} } from "../components/${tree.entityName}-workspace";`,
+    "",
+    `describe("${tree.entityName} workspace smoke", () => {`,
+    `  it("renders the generated workspace without runtime errors", () => {`,
+    `    render(<${workspaceComponent} />);`,
+    `    expect(document.body.textContent?.length ?? 0).toBeGreaterThan(0);`,
+    `  });`,
+    `});`,
+    "",
+  ].join("\n");
+}
+
+/** Sorts import lines (react first, then @/components, then packages). */
+function sortImports(imports: readonly string[]): readonly string[] {
+  const rank = (line: string): number => {
+    if (line.includes('from "react"')) return 0;
+    if (line.includes('from "@/')) return 1;
+    if (line.includes('from "@tanstack/')) return 2;
+    return 3;
+  };
+  return [...imports].sort((left, right) => rank(left) - rank(right) || left.localeCompare(right));
+}
+
+/** Escapes JSX text content (braces/angle brackets). */
+function escapeJsx(value: string): string {
+  return value
+    .replaceAll("{", "&#123;")
+    .replaceAll("}", "&#125;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}

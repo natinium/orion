@@ -108,3 +108,16 @@ export {
 
 // Package identity
 export { ORION_PACKAGE_NAME, ORION_VERSION } from "./identity";
+
+// Task 11C STEP 1 — upstream shadcn catalog reflection + narrowing.
+export {
+  loadShadcnCatalog,
+  narrowShadcnCatalog,
+  candidatesToQuestions,
+  catalogQuestionKey,
+  SHADCN_CMP_KEY_PREFIX,
+  SHADCN_CATALOG_ANCHORS,
+  type ShadcnCatalog,
+  type ShadcnCatalogItem,
+  type NarrowedCatalogCandidate,
+} from "./adapters/shadcn-catalog";

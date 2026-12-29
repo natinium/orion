@@ -1,17 +1,16 @@
 import { EXIT_CODES, OrionError, PINNED_VERSIONS, type RichContextPacket } from "@orionstack/core";
 import { runOrchestratedBuild } from "@orionstack/harness";
-import { buildUnifiedOptionRegistry } from "@orionstack/adapters";
-import { compileDecidedTree } from "@orionstack/compiler";
+import { narrowShadcnCatalog } from "@orionstack/adapters";
+import { compileAttributeTree } from "@orionstack/compiler";
 import {
   createOrionGoogleRegistry,
   goalThresholdFor,
   missingApiKeyError,
   resolveGoogleApiKey,
-  runDecisionBuildLoop,
-  type DecisionLoopResult,
-  type DecisionLoopStepTelemetry,
-  type DecisionRunTimings,
-  type LoopCompileResult,
+  runAttributeBuildLoop,
+  type AttributeLoopResult,
+  type AttributeLoopStepTelemetry,
+  type AttributeCompileResult,
 } from "@orionstack/ai";
 import { existsSync, readFileSync } from "node:fs";
 import { runProjectTool } from "@orionstack/exec";
@@ -67,7 +66,7 @@ export interface BuildCommandDeps {
   /** Registry factory override (tests inject a mock decision model). */
   readonly createRegistry?: typeof createOrionGoogleRegistry;
   /** Loop runner override (tests inject a deterministic fake). */
-  readonly runLoop?: typeof runDecisionBuildLoop;
+  readonly runLoop?: typeof runAttributeBuildLoop;
   /**
    * Task 11B STEP 4: orchestrator runner override — tests inject a fake
    * that simply delegates to hooks.buildUi so the injected fake loop runs
@@ -161,9 +160,9 @@ function defaultGate(cwd: string, gate: "lint" | "typecheck"): { ok: boolean; ou
 }
 
 /** One human progress line per loop step (stderr only). */
-function describeStep(entry: DecisionLoopStepTelemetry): string {
+function describeStep(entry: AttributeLoopStepTelemetry): string {
   const gates = [
-    entry.compile.ok ? "compile ✓" : "compile ✗",
+    entry.compileOk ? "compile ✓" : "compile ✗",
     entry.lintOk ? "lint ✓" : "lint ✗",
     entry.tscOk ? "tsc ✓" : "tsc ✗",
     entry.httpOk === undefined ? null : entry.httpOk ? "http ✓" : "http ✗",
@@ -172,16 +171,12 @@ function describeStep(entry: DecisionLoopStepTelemetry): string {
     .join(" · ");
   return (
     `◆ step ${entry.step + 1}: ${gates} · goal=${entry.goalComplete ?? "n/a"} · ` +
-    `p1=${entry.pass1?.questionCount ?? 0}q/${entry.pass1?.latencyMs ?? 0}ms` +
-    (entry.pass2 === undefined
-      ? ""
-      : ` · p2=${entry.pass2.questionCount}q/${entry.pass2.latencyMs}ms`) +
-    ` — ${entry.reason}`
+    `mode=${entry.mode} · batched=${entry.batcher.totalQuestions}q → ${entry.batcher.apiCallsExecuted} call(s)`
   );
 }
 
 /** Compact 1-line stage-timing summary (stderr; Task 10E STEP 4c). */
-function describeTimings(timings: DecisionRunTimings): string {
+function describeTimings(timings: AttributeLoopResult["timings"]): string {
   const parts: string[] = [];
   const push = (label: string, ms: number | undefined): void => {
     if (ms !== undefined && ms > 0) {
@@ -189,16 +184,9 @@ function describeTimings(timings: DecisionRunTimings): string {
     }
   };
   push("extract", timings.extractMs);
-  push("enrich", timings.enrichMs);
-  push("decide-p1", timings.decisionPass1Ms);
-  push("decide-p2", timings.decisionPass2Ms);
-  push("goal-check", timings.decisionCompleteMs);
-  push("shadcn", timings.shadcnMs);
-  push("install", timings.pnpmInstallMs);
-  push("emit", timings.emitMs);
-  push("oxfmt", timings.oxfmtMs);
-  push("lint", timings.lintMs);
-  push("tsc", timings.tscMs);
+  push("decide", timings.decisionMs);
+  push("compile", timings.compileMs);
+  push("verify", timings.verifyMs);
   return `◆ timings: ${parts.join(" · ")} · total ${formatMs(timings.totalMs)}`;
 }
 
@@ -276,7 +264,8 @@ export async function runBuild(
   const registryFactory = deps.createRegistry ?? createOrionGoogleRegistry;
   const registry = registryFactory({ apiKey: resolution.key });
 
-  const registrySnapshot = await buildUnifiedOptionRegistry({ projectRoot });
+  // Task 11C: the unified registry snapshot was replaced by the narrowed
+  // upstream shadcn catalog (MiniSearch + anchors) + the recipe options.
 
   // --spec bypasses the extraction call entirely (zero extract tokens).
   let specInput: unknown;
@@ -284,7 +273,12 @@ export async function runBuild(
     specInput = loadSpec(options.spec);
   }
 
-  const runLoop = deps.runLoop ?? runDecisionBuildLoop;
+  const runLoop = deps.runLoop ?? runAttributeBuildLoop;
+  // Task 11C STEP 1: the narrowed upstream catalog candidates (MiniSearch
+  // + anchors, <= 35) feed Wave 1's coalesced component scan.
+  const catalogCandidates = narrowShadcnCatalog({
+    prompt: promptText === "" ? "Build the requested UI." : promptText,
+  });
   const runGate = deps.runGate ?? defaultGate;
   // Task 10G STEP 4: progressive live HMR waves — auto-on when a dev server
   // is live (or --watch), force-off with --no-progressive, force-on with
@@ -401,7 +395,7 @@ export async function runBuild(
     // Task 10E STEP 2: files the loop itself wrote in earlier steps may be
     // updated again by later steps without tripping the user-owned guard.
     const loopOwnedPaths = new Set<string>();
-    let loopResult: DecisionLoopResult | undefined;
+    let loopResult: AttributeLoopResult | undefined;
     const runOrchestrator = deps.runOrchestrator ?? runOrchestratedBuild;
     const orchestrated = await runOrchestrator({
       projectRoot,
@@ -431,18 +425,18 @@ export async function runBuild(
           return { url: started.url, pid: started.pid, logPath: started.logPath };
         },
         buildUi: async (hookCtx) => {
-          const result: DecisionLoopResult = await runLoop({
+          const result: AttributeLoopResult = await runLoop({
             prompt: hookCtx.richContext.prompt,
             ...(specInput === undefined
               ? {}
               : {
                   spec: specInput as never,
                 }),
-            options: registrySnapshot.options,
+            catalogCandidates,
             decisionModel: registry.decisionModel,
             decisionModelId: registry.decisionModelId,
             extractModel: registry.extractModel,
-            extractModelId: registry.extractModelId,
+            extractFallbackModel: registry.extractFallbackModel,
             // Task 10F STEP 3: automatic lite→flash fallback (absent when the
             // caller pinned ORION_EXTRACT_MODEL / an explicit id).
             ...(registry.extractFallbackModel === undefined
@@ -458,11 +452,11 @@ export async function runBuild(
               // exact loop shape — returning it directly propagates shadcn/install/
               // emit/oxfmt/flush stage timings into the run telemetry structurally
               // (the Round 2 mapping gap reported them all as `0`).
-              compile: async (tree, step): Promise<LoopCompileResult> => {
+              compile: async (tree, step): Promise<AttributeCompileResult> => {
                 io.stderr(
-                  `◆ step ${step + 1}: compiling decided tree (shadcn cache → JSX emit → theme)\n`,
+                  `◆ step ${step + 1} [${tree.mode}]: compiling attribute tree (shadcn → emit → theme)\n`,
                 );
-                const compiled = await compileDecidedTree({
+                const compiled = await compileAttributeTree({
                   projectRoot,
                   tree,
                   dryRun: options.dryRun === true,
@@ -501,7 +495,11 @@ export async function runBuild(
                 ]) {
                   loopOwnedPaths.add(path);
                 }
-                return compiled;
+                return {
+                  ok: compiled.ok,
+                  files: [...compiled.files],
+                  mode: compiled.ok ? tree.mode : tree.mode,
+                };
               },
               verifyLint: async () => {
                 return runGate(projectRoot, "lint");
@@ -519,9 +517,6 @@ export async function runBuild(
                       return health;
                     },
                   }),
-              onStep: (entry) => {
-                io.stderr(`${describeStep(entry)}\n`);
-              },
             },
           });
           loopResult = result;
@@ -529,7 +524,7 @@ export async function runBuild(
         },
       },
     });
-    const result: DecisionLoopResult = await (async () => {
+    const result: AttributeLoopResult = await (async () => {
       if (loopResult !== undefined) {
         return loopResult;
       }
@@ -540,8 +535,32 @@ export async function runBuild(
         reason: orchestrated.done
           ? "orchestration verified (no UI build requested)"
           : "orchestration verification failed",
+        mode: "path_a",
         files: [...orchestrated.files],
         steps: [],
+        tree: {
+          mode: "path_a",
+          entityName: "app",
+          heading: "App",
+          inputPlaceholder: "",
+          submitLabel: "Add",
+          emptyStateText: "No items yet.",
+          fields: [],
+          filterLabels: [],
+          shell: "centered_container",
+          surface: "plain",
+          maxWidth: "lg",
+          hasHeader: true,
+          hasForm: false,
+          hasFilterTabs: false,
+          hasStats: false,
+          collectionView: "none",
+          selectedShadcnComponents: [],
+          requiredNpmDeps: [],
+          darkMode: "dark",
+          themeTokens: {},
+          answers: {},
+        } as never,
         timings: {
           totalMs: 0,
           extractMs: 0,
@@ -551,7 +570,7 @@ export async function runBuild(
         },
         extractTelemetry: undefined,
         circuitBroken: false,
-      } as unknown as DecisionLoopResult;
+      } as unknown as AttributeLoopResult;
     })();
 
     if (isJsonRequested(options)) {
@@ -559,12 +578,19 @@ export async function runBuild(
       // structural choices + every raw reflected-option answer by key.
       const decisions = result.tree
         ? {
-            layout: result.tree.layout,
-            regions: result.tree.regions,
+            mode: result.tree.mode,
+            shell: result.tree.shell,
+            surface: result.tree.surface,
+            collectionView: result.tree.collectionView,
+            hasForm: result.tree.hasForm,
+            hasFilterTabs: result.tree.hasFilterTabs,
+            hasStats: result.tree.hasStats,
+            fields: result.tree.fields,
+            filterLabels: result.tree.filterLabels,
             themeTokens: result.tree.themeTokens,
-            requiredShadcnComponents: result.tree.requiredShadcnComponents,
+            selectedShadcnComponents: result.tree.selectedShadcnComponents,
             requiredNpmDeps: result.tree.requiredNpmDeps,
-            answers: result.tree.componentOptions,
+            answers: result.tree.answers,
           }
         : undefined;
       writeJsonData(
@@ -586,6 +612,11 @@ export async function runBuild(
           ...(result.extractTelemetry === undefined
             ? {}
             : { extractTelemetry: result.extractTelemetry }),
+          mode: result.mode,
+          ...(result.slotContract === undefined ? {} : { slotContract: result.slotContract }),
+          ...(result.awaitingMasterSlotFill === undefined
+            ? {}
+            : { awaitingMasterSlotFill: result.awaitingMasterSlotFill }),
           ...(decisions === undefined ? {} : { decisions }),
           pinnedVersions: Object.fromEntries(
             Object.entries(PINNED_VERSIONS).filter(([name]) =>
@@ -612,8 +643,11 @@ export async function runBuild(
           : `✗ build incomplete after ${result.steps.length} step(s): ${result.reason}\n`,
       );
     }
-    // Task 10E STEP 4c: one compact human-readable timing line on stderr —
-    // the 4m56s dogfood build had NO per-stage telemetry at all.
+    // Task 10E STEP 4c: one compact human-readable timing line on stderr.
+    const lastStep = result.steps.at(-1);
+    if (lastStep !== undefined) {
+      io.stderr(`${describeStep(lastStep)}\n`);
+    }
     io.stderr(`${describeTimings(result.timings)}\n`);
     return result.done ? EXIT_CODES.OK : EXIT_CODES.RUNTIME_ERROR;
   } finally {
