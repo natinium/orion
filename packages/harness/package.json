@@ -32,8 +32,10 @@
   },
   "dependencies": {
     "@orionstack/adapters": "workspace:*",
+    "@orionstack/ai": "workspace:*",
     "@orionstack/core": "workspace:*",
     "@orionstack/exec": "workspace:*",
+    "@orionstack/recipes": "workspace:*",
     "@orionstack/security": "workspace:*"
   },
   "devDependencies": {

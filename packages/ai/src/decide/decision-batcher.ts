@@ -66,8 +66,10 @@ export type CoalescedDecisionAnswer = WorkerDecisionAnswer;
 
 /**
  * Builds the guarded-decide question map entry for one worker question.
- * The SDK question shapes: boolean (criteria), choice (options + criteria),
- * score (levels + criteria) — all keyed by the Google-safe question key.
+ * The AI SDK's decision contract (verified against ai@7.1.15's
+ * `validateDecisionInput`): `choice` carries `criteria` as a NONEMPTY
+ * option map (option -> description), `score` carries `criteria` as an
+ * ordered level array, `boolean` carries instructions only.
  */
 function toSdkQuestion(question: WorkerDecisionQuestion): Record<string, unknown> {
   switch (question.kind) {
@@ -76,18 +78,34 @@ function toSdkQuestion(question: WorkerDecisionQuestion): Record<string, unknown
         type: "boolean",
         instructions: question.instructions,
       };
-    case "choice":
+    case "choice": {
+      const options = question.options ?? [];
+      if (options.length === 0) {
+        throw new OrionError(
+          `Choice question "${question.key}" carries no options — the SDK requires a nonempty criteria map.`,
+          { code: "CONFIG_INVALID", details: { key: question.key } },
+        );
+      }
       return {
         type: "choice",
         instructions: question.instructions,
-        options: question.options ?? [],
+        criteria: Object.fromEntries(options.map((option) => [option, option])),
       };
-    case "score":
+    }
+    case "score": {
+      const levels = question.levels ?? [];
+      if (levels.length === 0) {
+        throw new OrionError(
+          `Score question "${question.key}" carries no levels — the SDK requires at least one ordered level.`,
+          { code: "CONFIG_INVALID", details: { key: question.key } },
+        );
+      }
       return {
         type: "score",
         instructions: question.instructions,
-        levels: question.levels ?? [],
+        criteria: [...levels],
       };
+    }
   }
 }
 

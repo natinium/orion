@@ -13,6 +13,27 @@
 // Package identity
 export { EXIT_GOODBYE, ORION_PACKAGE_NAME, ORION_VERSION } from "./kernel";
 
+// Task 11B — race-free multi-worker orchestrator over the shared blackboard.
+export {
+  BUILTIN_WORKER_SPECS,
+  CORE_WORKER_SPECS,
+  OrionBlackboard,
+  SPECIALIST_WORKER_SPECS,
+  WorkerRegistry,
+  executeRecipeProposals,
+  orderProposalsForCommit,
+  partitionProposalWrites,
+  runEnvPreflight,
+  runOrchestratedBuild,
+  runParallelVerification,
+  sharedResources,
+  withResourceLocks,
+  type OrchestratedBuildResult,
+  type OrchestratorHooks,
+  type OrchestratorOptions,
+  type VerifyCheckResult,
+} from "./orchestrator";
+
 // Headless kernel
 export {
   HarnessKernel,

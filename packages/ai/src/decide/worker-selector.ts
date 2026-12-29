@@ -31,7 +31,12 @@ export function hasExplicitWorkerOverride(
  */
 export async function selectSpecialistWorkers(options: {
   readonly specs: readonly WorkerSpec[];
-  readonly richContext: { readonly prompt: string } & Record<string, unknown>;
+  readonly richContext: {
+    readonly prompt: string;
+    readonly brandMood?: string;
+    readonly visualDirection?: string;
+    readonly projectType?: string;
+  };
   readonly decisionBus: WorkerDecisionBus;
   readonly threshold?: number;
   /** Explicit `--workers` override (verbatim selection, scores skipped). */
