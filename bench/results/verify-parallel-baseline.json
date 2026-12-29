@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-12-29T11:35:41.070Z",
+  "commit": "6d8447e",
+  "node": "v24.24.0",
+  "pairs": 5,
+  "sequential": {
+    "samplesMs": [766, 754, 731, 726, 738],
+    "p50Ms": 738,
+    "p95Ms": 766
+  },
+  "parallel": {
+    "samplesMs": [601, 575, 575, 568, 553],
+    "p50Ms": 575,
+    "p95Ms": 601
+  },
+  "speedupPercent": 22.1,
+  "tools": ["oxlint --type-aware", "tsc --noEmit", "vitest run --passWithNoTests"]
+}

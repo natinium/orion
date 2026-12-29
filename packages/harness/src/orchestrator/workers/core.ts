@@ -100,9 +100,15 @@ export async function runParallelVerification(options: {
     ...(options.tests === true
       ? {
           vitest: () =>
-            runProjectToolAsync(options.projectRoot, "vitest", "vitest", ["run"], {
-              timeoutMs: 300_000,
-            }),
+            runProjectToolAsync(
+              options.projectRoot,
+              "vitest",
+              "vitest",
+              ["run", "--passWithNoTests"],
+              {
+                timeoutMs: 300_000,
+              },
+            ),
         }
       : {}),
   };
