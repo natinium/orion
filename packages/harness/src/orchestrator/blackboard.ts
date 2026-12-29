@@ -55,7 +55,7 @@ export class OrionBlackboard {
   snapshot(): BlackboardSnapshot {
     const frozenFacts: Record<string, Readonly<Record<string, unknown>>> = {};
     for (const [workerId, workerFacts] of this.facts.entries()) {
-      frozenFacts[workerId] = Object.freeze({ ...Object.fromEntries(workerFacts.entries()) });
+      frozenFacts[workerId] = Object.freeze(Object.fromEntries(workerFacts.entries()));
     }
     return Object.freeze({
       facts: Object.freeze(frozenFacts),

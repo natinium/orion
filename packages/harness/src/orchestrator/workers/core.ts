@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { EXIT_CODES, OrionError, type WorkProposal, type WorkerSpec } from "@orionstack/core";
+import { EXIT_CODES, OrionError, type WorkerSpec } from "@orionstack/core";
 import { getGoogleKeyStatus } from "@orionstack/ai";
-import { detectPackageManager, runProjectTool, type ToolRunResult } from "@orionstack/exec";
+import { detectPackageManager, runProjectToolAsync, type ToolRunResult } from "@orionstack/exec";
 import { orderRecipes } from "@orionstack/recipes";
 import { probeHealthUrl } from "../../dev-server";
 import type { OrionBlackboard } from "../blackboard";
@@ -27,28 +27,6 @@ async function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-/** Resolves the pinned TS compiler binary result (tsc --noEmit). */
-function runTsCheck(projectRoot: string): ToolRunResult {
-  return runProjectTool(projectRoot, "typescript", "tsc", ["--noEmit"], { timeoutMs: 120_000 });
-}
-
-/** Runs oxlint (type-aware) via the project's own toolchain. */
-function runLint(projectRoot: string): ToolRunResult {
-  return runProjectTool(projectRoot, "oxlint", "oxlint", ["--type-aware", "."], {
-    timeoutMs: 120_000,
-  });
-}
-
-/** Runs oxfmt --check via the project's own toolchain. */
-function runFormatCheck(projectRoot: string): ToolRunResult {
-  return runProjectTool(projectRoot, "oxfmt", "oxfmt", ["--check", "."], { timeoutMs: 60_000 });
-}
-
-/** Runs the project vitest suite (when the caller requests tests). */
-function runVitest(projectRoot: string): ToolRunResult {
-  return runProjectTool(projectRoot, "vitest", "vitest", ["run"], { timeoutMs: 300_000 });
-}
-
 /** One parallel verification check outcome. */
 export interface VerifyCheckResult {
   readonly id: string;
@@ -59,9 +37,12 @@ export interface VerifyCheckResult {
 }
 
 /** Single check runner lifted for tests. */
-async function timedCheck(id: string, fn: () => ToolRunResult): Promise<VerifyCheckResult> {
+async function timedCheck(
+  id: string,
+  fn: () => Promise<ToolRunResult>,
+): Promise<VerifyCheckResult> {
   const startedAt = performance.now();
-  const result = fn();
+  const result = await fn();
   const durationMs = performance.now() - startedAt;
   return {
     id,
@@ -91,11 +72,39 @@ export async function runParallelVerification(options: {
 }> {
   const startedAt = performance.now();
   const requested: Promise<VerifyCheckResult>[] = [];
-  const runners: Record<string, () => ToolRunResult> = {
-    ...(options.lint === false ? {} : { lint: () => runLint(options.projectRoot) }),
-    ...(options.typecheck === false ? {} : { tsc: () => runTsCheck(options.projectRoot) }),
-    ...(options.formatCheck === false ? {} : { format: () => runFormatCheck(options.projectRoot) }),
-    ...(options.tests === true ? { vitest: () => runVitest(options.projectRoot) } : {}),
+  const runners: Record<string, () => Promise<ToolRunResult>> = {
+    ...(options.lint === false
+      ? {}
+      : {
+          lint: () =>
+            runProjectToolAsync(options.projectRoot, "oxlint", "oxlint", ["--type-aware", "."], {
+              timeoutMs: 120_000,
+            }),
+        }),
+    ...(options.typecheck === false
+      ? {}
+      : {
+          tsc: () =>
+            runProjectToolAsync(options.projectRoot, "typescript", "tsc", ["--noEmit"], {
+              timeoutMs: 120_000,
+            }),
+        }),
+    ...(options.formatCheck === false
+      ? {}
+      : {
+          format: () =>
+            runProjectToolAsync(options.projectRoot, "oxfmt", "oxfmt", ["--check", "."], {
+              timeoutMs: 60_000,
+            }),
+        }),
+    ...(options.tests === true
+      ? {
+          vitest: () =>
+            runProjectToolAsync(options.projectRoot, "vitest", "vitest", ["run"], {
+              timeoutMs: 300_000,
+            }),
+        }
+      : {}),
   };
   for (const [id, fn] of Object.entries(runners)) {
     requested.push(timedCheck(id, fn));
@@ -200,7 +209,7 @@ export async function executeRecipeProposals(options: {
       projectRoot,
       options: {
         ...(await recipeOptionsResolver(recipe.id)),
-        ...(recipeCalls.find((call) => call.recipeId === recipe.id)?.options ?? {}),
+        ...recipeCalls.find((call) => call.recipeId === recipe.id)?.options,
       },
       recipeBaseDir: entry.baseDir,
       ...(options.ownedPaths === undefined ? {} : { ownedPaths: options.ownedPaths }),
@@ -299,14 +308,3 @@ export function readProjectManifestInfo(projectRoot: string): {
     return { dependencies: {}, devDependencies: {} };
   }
 }
-
-/** Stat guard used by specialist workers. */
-export function pathIsDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-export type { WorkProposal };

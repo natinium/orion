@@ -17,8 +17,6 @@ export {
   executeRecipeProposals,
   runEnvPreflight,
   runParallelVerification,
-  readProjectManifestInfo,
-  pathIsDirectory,
   type VerifyCheckResult,
 } from "./workers/core";
 export { SPECIALIST_WORKER_SPECS } from "./workers/specialists";

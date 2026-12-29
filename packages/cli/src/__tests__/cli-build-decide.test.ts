@@ -167,6 +167,44 @@ describe("orion build — unkeyed guard", () => {
   });
 });
 
+/** Task 11B test helper: fake orchestrator that ONLY runs hooks.buildUi. */
+function fakeOrchestrator(): unknown {
+  return async (options: {
+    richContext?: unknown;
+    hooks: {
+      buildUi?: (ctx: unknown) => Promise<{ ok: boolean; files: readonly string[]; done: boolean }>;
+    };
+  }) => {
+    const built =
+      options.hooks.buildUi === undefined
+        ? undefined
+        : await options.hooks.buildUi({
+            richContext: options.richContext ?? { prompt: "test" },
+          });
+    return {
+      ok: built?.ok ?? true,
+      done: built?.done ?? true,
+      workers: { core: [], selected: [], skipped: [], scores: {} },
+      batcher: {
+        totalQuestions: 0,
+        apiCallsExecuted: 0,
+        shards: 0,
+        totalInputTokens: 0,
+        totalOutputTokens: 0,
+        totalLatencyMs: 0,
+        estimatedCostUsd: 0,
+        coalescedSavingsRatio: 0,
+      },
+      proposals: [],
+      committedRecipes: [],
+      files: built?.files ?? [],
+      verification: { ok: true, checks: [], totalMs: 0 },
+      log: [],
+      boardFacts: {},
+    };
+  };
+}
+
 describe("orion build — --spec --dry-run with injected loop", () => {
   it("runs the 2-pass loop, plans the compile, and touches zero files on dry-run", async () => {
     const dir = scratch();
@@ -191,6 +229,7 @@ describe("orion build — --spec --dry-run with injected loop", () => {
             decisionModel: dynamicMockModel(0.99),
           });
         }) as never,
+        runOrchestrator: fakeOrchestrator() as never,
       },
     );
     expect(code).toBe(0);
@@ -270,6 +309,7 @@ describe("orion build — progressive live HMR waves (Task 10G STEP 4)", () => {
             decisionModel: dynamicMockModel(0.99),
           });
         }) as never,
+        runOrchestrator: fakeOrchestrator() as never,
       },
     );
     expect(code).toBe(0);
@@ -317,6 +357,7 @@ describe("orion build — progressive live HMR waves (Task 10G STEP 4)", () => {
             decisionModel: dynamicMockModel(0.99),
           });
         }) as never,
+        runOrchestrator: fakeOrchestrator() as never,
       },
     );
     expect(code).toBe(0);

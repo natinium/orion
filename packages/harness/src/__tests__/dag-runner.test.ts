@@ -30,10 +30,11 @@ function fakeDecisionModel(
     provider: "google",
     modelId: "gemini-decision-2",
     supportedQuestionTypes: ["choice", "score", "boolean"],
-    doDecide: async (options: { questions: Record<string, { type?: string }> }) => {
+    doDecide: async (options) => {
+      const questions = options.questions as Record<string, { type?: string }>;
       const answers: Record<string, unknown> = {};
       const confidence: Record<string, number> = {};
-      for (const [key, question] of Object.entries(options.questions)) {
+      for (const [key, question] of Object.entries(questions)) {
         const configured = config[key] ?? {
           answer:
             question.type === "choice"
@@ -49,7 +50,9 @@ function fakeDecisionModel(
         warnings: [],
         usage: { inputTokens: 100, outputTokens: 0 },
         providerMetadata: { google: { confidence } },
-      };
+      } as unknown as ReturnType<
+        NonNullable<import("@orionstack/ai").DecisionBatcherOptions["model"]>["doDecide"]
+      >;
     },
   };
 }

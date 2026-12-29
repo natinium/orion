@@ -8,12 +8,7 @@ import {
   type WorkerDecisionBus,
   type WorkerSpec,
 } from "@orionstack/core";
-import {
-  applyConfidenceDefault,
-  optionBool,
-  optionChoice,
-  unwrapDecisionValue,
-} from "@orionstack/ai";
+import { applyConfidenceDefault, unwrapDecisionValue } from "@orionstack/ai";
 import type { OrionBlackboard } from "../blackboard";
 import { readProjectManifestInfo } from "./core";
 
@@ -118,11 +113,8 @@ export const SPECIALIST_WORKER_SPECS: readonly WorkerSpec[] = [
           prompt,
         );
       if (!uiSignal) {
-        ctx.options["board"] &&
-          (ctx.options["board"] as OrionBlackboard).logLine(
-            "style-theme",
-            "no UI styling signal in the request — skipping",
-          );
+        const board = ctx.options["board"] as OrionBlackboard | undefined;
+        board?.logLine("style-theme", "no UI styling signal in the request — skipping");
         return undefined;
       }
       // The decided axes fire through the COALESCED bus (one batched call
@@ -396,6 +388,3 @@ export const SPECIALIST_WORKER_SPECS: readonly WorkerSpec[] = [
     },
   },
 ];
-
-/** Re-exported canonical readers for tests. */
-export { optionBool, optionChoice };

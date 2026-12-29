@@ -1,5 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { isRunnerUnavailable as isRunnerUnavailableShared, runProjectTool } from "@orionstack/exec";
+import {
+  isRunnerUnavailable as isRunnerUnavailableShared,
+  runProjectToolAsync,
+  type ToolRunResult,
+} from "@orionstack/exec";
 import { join } from "node:path";
 import { EXIT_CODES } from "@orionstack/core";
 import { auditDependencies } from "./dep-audit";
@@ -44,7 +48,19 @@ export type CheckExec = (command: CheckCommand & { readonly cwd: string }) => {
  * — the Task 10D STEP 2 fix for Windows `.cmd` shim resolution failures and
  * Node 24 `[DEP0190]` warnings. No `pnpm exec` indirection, no shell.
  */
-const defaultExec: CheckExec = ({ args, bin, cwd, pkg }) => runProjectTool(cwd, pkg, bin, args);
+/**
+ * Task 11B STEP 4: when the caller did NOT inject a custom exec, the
+ * toolchain stages (lint/format/typecheck/tests) run through the ASYNC
+ * spawn helpers so `Promise.all` overlaps them for real (the injected sync
+ * exec keeps test determinism and custom pipelines untouched).
+ */
+const asyncExecDefault = async ({
+  args,
+  bin,
+  cwd,
+  pkg,
+}: CheckCommand & { readonly cwd: string }): Promise<ToolRunResult> =>
+  runProjectToolAsync(cwd, pkg, bin, args);
 
 /** Detects "tool runner unreachable" — shared with the exec package. */
 function isRunnerUnavailable(status: number, output: string): boolean {
@@ -63,14 +79,19 @@ export interface OrionCheckOptions {
 }
 
 /** Runs one toolchain command into a CheckStageResult. */
-function runToolStage(
+async function runToolStage(
   id: string,
   label: string,
   command: CheckCommand,
   projectRoot: string,
-  exec: CheckExec,
-): CheckStageResult {
-  const result = exec({ args: command.args, bin: command.bin, cwd: projectRoot, pkg: command.pkg });
+  exec: CheckExec | ((command: CheckCommand & { readonly cwd: string }) => Promise<ToolRunResult>),
+): Promise<CheckStageResult> {
+  const result = await exec({
+    args: command.args,
+    bin: command.bin,
+    cwd: projectRoot,
+    pkg: command.pkg,
+  });
   const combined = `${result.stdout}\n${result.stderr}`;
   const tail = combined.trim().split("\n").slice(-12).join("\n");
   if (result.status === 0) {
@@ -101,7 +122,15 @@ function hasFailure(stages: readonly CheckStageResult[]): boolean {
  * Runs the full Orion check pipeline and returns the report + exit code.
  */
 export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCheckReport> {
-  const { projectRoot, exec = defaultExec } = options;
+  const { projectRoot } = options;
+  // Task 11B: the toolchain stages use the injected exec when the caller
+  // provides one (tests/custom pipelines), else the async default that
+  // truly overlaps under Promise.all. The security stages are pure
+  // static analysis (no process execution).
+  const toolExec:
+    | CheckExec
+    | ((command: CheckCommand & { readonly cwd: string }) => Promise<ToolRunResult>) =
+    options.exec ?? asyncExecDefault;
   const stages: CheckStageResult[] = [];
 
   // ── Stage 1: static security rules ──────────────────────────────────
@@ -218,61 +247,51 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
   }
 
   // ── Stage 4+: toolchain stages (injectable, skippable) ──────────────
+  // Task 11B STEP 4: lint/format/typecheck/tests/e2e run CONCURRENTLY via
+  // Promise.all — with the default (non-injected) exec they genuinely
+  // overlap through the async spawn helpers; an injected sync exec keeps
+  // the exact historical behavior for tests and custom pipelines.
+  const toolStageDefs: { id: string; label: string; command: CheckCommand }[] = [];
   if (!options.skipLint) {
-    stages.push(
-      runToolStage(
-        "lint",
-        "oxlint",
-        { args: ["."], bin: "oxlint", pkg: "oxlint" },
-        projectRoot,
-        exec,
-      ),
-    );
-    stages.push(
-      runToolStage(
-        "format",
-        "oxfmt --check",
-        { args: ["--check", "."], bin: "oxfmt", pkg: "oxfmt" },
-        projectRoot,
-        exec,
-      ),
+    toolStageDefs.push(
+      { id: "lint", label: "oxlint", command: { args: ["."], bin: "oxlint", pkg: "oxlint" } },
+      {
+        id: "format",
+        label: "oxfmt --check",
+        command: { args: ["--check", "."], bin: "oxfmt", pkg: "oxfmt" },
+      },
     );
   }
   if (!options.skipTypecheck) {
-    stages.push(
-      runToolStage(
-        "typecheck",
-        "tsc --noEmit",
-        { args: ["--noEmit"], bin: "tsc", pkg: "typescript" },
-        projectRoot,
-        exec,
-      ),
-    );
+    toolStageDefs.push({
+      id: "typecheck",
+      label: "tsc --noEmit",
+      command: { args: ["--noEmit"], bin: "tsc", pkg: "typescript" },
+    });
   }
   if (!options.skipTests) {
-    stages.push(
-      runToolStage(
-        "tests",
-        "vitest run",
-        // --passWithNoTests: projects without a test suite pass the gate
-        // instead of failing on an empty include glob.
-        { args: ["run", "--passWithNoTests"], bin: "vitest", pkg: "vitest" },
-        projectRoot,
-        exec,
-      ),
-    );
+    toolStageDefs.push({
+      id: "tests",
+      label: "vitest run",
+      // --passWithNoTests: projects without a test suite pass the gate
+      // instead of failing on an empty include glob.
+      command: { args: ["run", "--passWithNoTests"], bin: "vitest", pkg: "vitest" },
+    });
   }
   if (options.e2e) {
-    stages.push(
-      runToolStage(
-        "e2e",
-        "playwright test",
-        { args: ["test"], bin: "playwright", pkg: "@playwright/test" },
-        projectRoot,
-        exec,
-      ),
-    );
+    toolStageDefs.push({
+      id: "e2e",
+      label: "playwright test",
+      command: { args: ["test"], bin: "playwright", pkg: "@playwright/test" },
+    });
   }
+  stages.push(
+    ...(await Promise.all(
+      toolStageDefs.map((def) =>
+        runToolStage(def.id, def.label, def.command, projectRoot, toolExec),
+      ),
+    )),
+  );
 
   const toolchainFailed = hasFailure(stages);
   return {

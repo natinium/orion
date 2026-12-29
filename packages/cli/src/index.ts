@@ -443,7 +443,15 @@ function buildProgram(options: {
           "Progressive live build: flush 4 compilable HMR waves (auto-on while a dev server is live)",
         )
         .option("--spec <jsonOrFile>", "Typed UI spec (inline JSON or file) — bypasses extraction")
-        .option("--watch", "Boot `orion dev` and health-probe every iteration", false),
+        .option("--watch", "Boot `orion dev` and health-probe every iteration", false)
+        .option(
+          "--context <jsonOrFile>",
+          "RichContextPacket (inline JSON or file) — brand mood, audience, visual direction for the Wave 0 worker selection",
+        )
+        .option(
+          "--workers <commaList>",
+          "Explicit specialist-worker override (skips Wave 0 scoring; e.g. style-theme,ui-tree)",
+        ),
     ),
   );
   build.action(async (prompt: string | undefined, opts: Record<string, unknown>) => {
@@ -465,6 +473,8 @@ function buildProgram(options: {
         progressive: typeof opts["progressive"] === "boolean" ? opts["progressive"] : undefined,
         spec: typeof opts["spec"] === "string" ? String(opts["spec"]) : undefined,
         watch: opts["watch"] === true,
+        context: typeof opts["context"] === "string" ? String(opts["context"]) : undefined,
+        workers: typeof opts["workers"] === "string" ? String(opts["workers"]) : undefined,
       },
       commandContext,
     );
