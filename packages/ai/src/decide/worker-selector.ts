@@ -1,5 +1,5 @@
 import { OrionError, type WorkerSelectionResult, type WorkerSpec } from "@orionstack/core";
-import { optionBool } from "../loop/ui-tree";
+import { optionBool } from "./answers";
 import type { WorkerDecisionBus } from "@orionstack/core";
 
 /**

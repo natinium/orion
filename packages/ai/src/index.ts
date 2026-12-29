@@ -98,60 +98,38 @@ export {
   type FreeformUiSpec,
 } from "./extract/freeform-extractor";
 
-// Task 10B — the bounded Decision Loop (2-pass batched structural grammar).
+// Task 11C STEP 2 — the universal attribute-grammar tree + bounded loop
+// (the POC Todo-domain grammar/ui-tree/decision-loop modules are RETIRED).
+export { optionBool, optionChoice } from "./decide/answers";
 export {
-  buildPass1Questions,
-  buildPass2Questions,
-  buildStructuralPass1Questions,
-  buildStructuralPass2Questions,
-  deriveActiveRegions,
-  MAX_WIDTHS,
-  OUTER_SURFACES,
-  PASS1_QUESTION_CAP,
-  PASS2_QUESTION_CAP,
-  PRIMARY_DISPLAYS,
-  REGION_TYPES,
-  ROOT_SHELLS,
-  type GrammarQuestion,
-  type Pass1Plan,
-  type Pass2Plan,
-  type PrimaryDisplay,
-  type RegionType,
-} from "./loop/grammar";
-export {
-  buildDecidedUiTree,
-  DEFAULT_PRIORITY_FIELD,
-  deriveRequiredShadcnComponents,
-  DecidedUiTreeSchema,
-  dedupeReservedItemFields,
-  optionBool,
-  optionChoice,
-  RESERVED_ITEM_FIELD_NAMES,
-  synthesizeUiSpecFields,
-  type DecidedUiTree,
-  type Pass1Answers,
-  type Pass2Answers,
-} from "./loop/ui-tree";
-export {
-  runDecisionBuildLoop,
   DEFAULT_MAX_STEPS,
   GOAL_COMPLETE_THRESHOLD,
   GOAL_COMPLETE_THRESHOLD_GATES_GREEN,
   goalThresholdFor,
   MAX_LOOP_STEPS,
   STALE_REPEAT_ACCEPT_THRESHOLD,
-  type CompileStageTimings,
-  type DecisionLoopCallbacks,
-  type DecisionLoopOptions,
-  type DecisionLoopResult,
-  type DecisionLoopStepTelemetry,
-  type DecisionRunTimings,
-  type LoopCompileResult,
-  type LoopDiagnostics,
-  type LoopHttpProbeResult,
-  type LoopStepTimings,
-  type LoopVerifyResult,
-} from "./loop/decision-loop";
+} from "./decide/loop-constants";
+export {
+  AttributeUiTreeSchema,
+  expandAttributeUiTree,
+  PATH_A_COVERAGE_THRESHOLD,
+  SHELL_LAYOUTS,
+  SURFACES,
+  COLLECTION_VIEWS,
+  FORM_ENGINES,
+  FORM_LAYOUTS,
+  type AttributeUiTree,
+  type InheritedNodeContext,
+  type ExpandAttributeUiTreeOptions,
+} from "./tree/attribute-grammar";
+export {
+  runAttributeBuildLoop,
+  type AttributeLoopCallbacks,
+  type AttributeLoopOptions,
+  type AttributeLoopResult,
+  type AttributeLoopStepTelemetry,
+  type AttributeCompileResult,
+} from "./tree/attribute-build-loop";
 
 // Task 10D — scaffold decision grammar (official create-next-app flags).
 export {

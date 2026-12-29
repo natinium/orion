@@ -221,11 +221,13 @@ describe("orion build — --spec --dry-run with injected loop", () => {
         runGate: (_cwd, gate) => ({ ok: true, output: `${gate} ok` }),
         runLoop: (async (options: unknown) => {
           const loopOptions = options as Parameters<
-            typeof import("@orionstack/ai").runDecisionBuildLoop
+            typeof import("@orionstack/ai").runAttributeBuildLoop
           >[0];
-          const { runDecisionBuildLoop } = await import("@orionstack/ai");
-          return runDecisionBuildLoop({
+          const { runAttributeBuildLoop } = await import("@orionstack/ai");
+          const { narrowShadcnCatalog } = await import("@orionstack/adapters");
+          return runAttributeBuildLoop({
             ...loopOptions,
+            catalogCandidates: narrowShadcnCatalog({ prompt: loopOptions.prompt }),
             decisionModel: dynamicMockModel(0.99),
           });
         }) as never,
@@ -237,13 +239,13 @@ describe("orion build — --spec --dry-run with injected loop", () => {
       done: boolean;
       files: string[];
       reason: string;
-      steps: { pass1?: { questionCount: number }; pass2?: { questionCount: number } }[];
+      steps: { mode: string; batcher: { totalQuestions: number; apiCallsExecuted: number } }[];
     }>(io);
     expect(parsed.command).toBe("build");
     expect(parsed.data.done).toBe(true);
     expect(parsed.data.steps.length).toBe(1);
-    expect(parsed.data.steps[0]?.pass1?.questionCount).toBeGreaterThan(0);
-    expect(parsed.data.steps[0]?.pass2?.questionCount).toBeGreaterThan(0);
+    // Task 11C: the batcher telemetry replaced the pass1/pass2 split.
+    expect(parsed.data.steps[0]?.batcher.totalQuestions).toBeGreaterThan(0);
     // Dry-run: planned writes recorded, zero real files created.
     expect(parsed.data.files.length).toBeGreaterThan(0);
     expect(existsSync(join(dir, "src", "components", "todo-workspace.tsx"))).toBe(false);
@@ -301,11 +303,13 @@ describe("orion build — progressive live HMR waves (Task 10G STEP 4)", () => {
         runGate: (_cwd, gate) => ({ ok: true, output: `${gate} ok` }),
         runLoop: (async (options: unknown) => {
           const loopOptions = options as Parameters<
-            typeof import("@orionstack/ai").runDecisionBuildLoop
+            typeof import("@orionstack/ai").runAttributeBuildLoop
           >[0];
-          const { runDecisionBuildLoop } = await import("@orionstack/ai");
-          return runDecisionBuildLoop({
+          const { runAttributeBuildLoop } = await import("@orionstack/ai");
+          const { narrowShadcnCatalog } = await import("@orionstack/adapters");
+          return runAttributeBuildLoop({
             ...loopOptions,
+            catalogCandidates: narrowShadcnCatalog({ prompt: loopOptions.prompt }),
             decisionModel: dynamicMockModel(0.99),
           });
         }) as never,
@@ -349,11 +353,13 @@ describe("orion build — progressive live HMR waves (Task 10G STEP 4)", () => {
         runGate: (_cwd, gate) => ({ ok: true, output: `${gate} ok` }),
         runLoop: (async (options: unknown) => {
           const loopOptions = options as Parameters<
-            typeof import("@orionstack/ai").runDecisionBuildLoop
+            typeof import("@orionstack/ai").runAttributeBuildLoop
           >[0];
-          const { runDecisionBuildLoop } = await import("@orionstack/ai");
-          return runDecisionBuildLoop({
+          const { runAttributeBuildLoop } = await import("@orionstack/ai");
+          const { narrowShadcnCatalog } = await import("@orionstack/adapters");
+          return runAttributeBuildLoop({
             ...loopOptions,
+            catalogCandidates: narrowShadcnCatalog({ prompt: loopOptions.prompt }),
             decisionModel: dynamicMockModel(0.99),
           });
         }) as never,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OrionBlackboard } from "../orchestrator/blackboard";
@@ -195,6 +195,13 @@ describe("DAG runner (4-stage race-free orchestration)", () => {
   it("verify-gate failure marks done:false and the failed check carries diagnostics", async () => {
     const root = seedProject();
     try {
+      // A deliberately FAILING test file → the vitest gate must fail (the
+      // --passWithNoTests flag only spares EMPTY suites, not red tests).
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(
+        join(root, "src", "broken.test.ts"),
+        `import { describe, expect, it } from "vitest";\n\ndescribe("broken", () => {\n  it("fails on purpose", () => {\n    expect(1).toBe(2);\n  });\n});\n`,
+      );
       const result = await runOrchestratedBuild({
         projectRoot: root,
         richContext: { prompt: "audit deps" },
@@ -205,7 +212,6 @@ describe("DAG runner (4-stage race-free orchestration)", () => {
           lint: false,
           typecheck: false,
           formatCheck: false,
-          // vitest run in a project with no test files fails → done:false
           tests: true,
         },
       });
@@ -217,7 +223,7 @@ describe("DAG runner (4-stage race-free orchestration)", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, 60_000);
 
   it("concurrent proposals touching package.json serialize safely through the lock manager", async () => {
     const root = mkdtempSync(join(tmpdir(), "orion-dag-write-"));
