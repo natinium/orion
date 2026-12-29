@@ -276,6 +276,9 @@ importers:
       '@orionstack/harness':
         specifier: workspace:*
         version: link:../harness
+      '@orionstack/recipes':
+        specifier: workspace:*
+        version: link:../recipes
       '@orionstack/security':
         specifier: workspace:*
         version: link:../security
@@ -310,6 +313,9 @@ importers:
       '@orionstack/exec':
         specifier: workspace:*
         version: link:../exec
+      '@orionstack/recipes':
+        specifier: workspace:*
+        version: link:../recipes
       create-next-app:
         specifier: 16.5.3
         version: 16.5.3
@@ -328,6 +334,9 @@ importers:
       postcss-selector-parser:
         specifier: 7.2.1
         version: 7.2.1
+      shadcn:
+        specifier: 4.24.1
+        version: 4.24.1
       ts-morph:
         specifier: 29.0.1
         version: 29.0.1

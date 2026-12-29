@@ -10,16 +10,39 @@
         "type": "string",
         "description": "Absolute path of the resolved official create-next-app JS entry"
       },
-      "projectName": { "type": "string" },
-      "flags": { "type": "array", "items": { "type": "string" } },
-      "nodeEngine": { "type": "string" },
-      "typescript": { "type": "string" },
-      "typesNode": { "type": "string" },
-      "typesReact": { "type": "string" },
-      "typesReactDom": { "type": "string" },
-      "tailwindcss": { "type": "string" },
-      "tailwindTurbopack": { "type": "string" },
-      "tsCompilerOptions": { "type": "object" }
+      "projectName": {
+        "type": "string"
+      },
+      "flags": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "nodeEngine": {
+        "type": "string"
+      },
+      "typescript": {
+        "type": "string"
+      },
+      "typesNode": {
+        "type": "string"
+      },
+      "typesReact": {
+        "type": "string"
+      },
+      "typesReactDom": {
+        "type": "string"
+      },
+      "tailwindcss": {
+        "type": "string"
+      },
+      "tailwindTurbopack": {
+        "type": "string"
+      },
+      "tsCompilerOptions": {
+        "type": "object"
+      }
     },
     "required": ["cnaBin", "projectName", "flags"]
   },
@@ -47,8 +70,17 @@
       "detect": {
         "kind": "any",
         "predicates": [
-          { "kind": "hasFile", "path": "package.json" },
-          { "kind": "not", "predicate": { "kind": "hasFile", "path": "package.json" } }
+          {
+            "kind": "hasFile",
+            "path": "package.json"
+          },
+          {
+            "kind": "not",
+            "predicate": {
+              "kind": "hasFile",
+              "path": "package.json"
+            }
+          }
         ]
       },
       "steps": [
@@ -57,7 +89,14 @@
           "id": "official-create-next-app",
           "command": "node",
           "args": ["{{options.cnaBin}}", ".", "{{...options.flags}}"],
-          "timeoutMs": 180000
+          "timeoutMs": 180000,
+          "when": {
+            "kind": "not",
+            "predicate": {
+              "kind": "hasFile",
+              "path": "package.json"
+            }
+          }
         },
         {
           "kind": "patch_json",
@@ -66,7 +105,9 @@
           "merge": {
             "name": "{{options.projectName}}",
             "private": true,
-            "engines": { "node": "{{options.nodeEngine}}" }
+            "engines": {
+              "node": "{{options.nodeEngine}}"
+            }
           }
         },
         {
@@ -101,11 +142,27 @@
         }
       ],
       "verify": [
-        { "kind": "json_has_dep", "path": "package.json", "allOf": ["next", "react", "react-dom"] },
-        { "kind": "file_exists", "path": "next.config.ts" },
-        { "kind": "file_exists", "path": ".gitignore" },
-        { "kind": "file_exists", "anyOf": ["src/app/layout.tsx", "app/layout.tsx"] },
-        { "kind": "file_exists", "anyOf": ["src/app/globals.css", "app/globals.css"] },
+        {
+          "kind": "json_has_dep",
+          "path": "package.json",
+          "allOf": ["next", "react", "react-dom"]
+        },
+        {
+          "kind": "file_exists",
+          "path": "next.config.ts"
+        },
+        {
+          "kind": "file_exists",
+          "path": ".gitignore"
+        },
+        {
+          "kind": "file_exists",
+          "anyOf": ["src/app/layout.tsx", "app/layout.tsx"]
+        },
+        {
+          "kind": "file_exists",
+          "anyOf": ["src/app/globals.css", "app/globals.css"]
+        },
         {
           "kind": "json_path_equals",
           "path": "package.json",

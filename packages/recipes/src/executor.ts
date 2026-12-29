@@ -11,16 +11,10 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import {
-  EXIT_CODES,
-  OrionError,
-  type OrionRecipe,
-  type RecipePredicate,
-  type RecipeStep,
-} from "@orionstack/core";
+import { EXIT_CODES, OrionError, type OrionRecipe, type RecipeStep } from "@orionstack/core";
 import { runPathTool } from "@orionstack/exec";
 import { matchRecipeTarget } from "./matcher";
-import { evaluatePredicate, parentDirOf } from "./predicate";
+import { evaluatePredicate } from "./predicate";
 import {
   assertExecAllowed,
   assertNoSymlinkPath,
@@ -380,13 +374,21 @@ export async function executeRecipe(
         const deps = { ...(manifest["dependencies"] as Record<string, string> | undefined) };
         const devDeps = { ...(manifest["devDependencies"] as Record<string, string> | undefined) };
         let changed = false;
-        for (const [name, version] of Object.entries(step.dependencies ?? {})) {
+        const interpolatedDeps = interpolateValue(step.dependencies ?? {}, options) as Record<
+          string,
+          string
+        >;
+        const interpolatedDevDeps = interpolateValue(step.devDependencies ?? {}, options) as Record<
+          string,
+          string
+        >;
+        for (const [name, version] of Object.entries(interpolatedDeps)) {
           if (deps[name] !== version) {
             deps[name] = version;
             changed = true;
           }
         }
-        for (const [name, version] of Object.entries(step.devDependencies ?? {})) {
+        for (const [name, version] of Object.entries(interpolatedDevDeps)) {
           if (devDeps[name] !== version) {
             devDeps[name] = version;
             changed = true;
@@ -617,6 +619,3 @@ export function listDirEntries(dir: string): readonly string[] {
 export function localRequire(): NodeRequire {
   return createRequire(fileURLToPath(import.meta.url));
 }
-
-export type { RecipePredicate };
-export { parentDirOf };

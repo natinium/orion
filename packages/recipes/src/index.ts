@@ -18,7 +18,7 @@ export {
 } from "./sandbox";
 
 // Predicate evaluation
-export { evaluatePredicate, parentDirOf, readProjectManifest, resolveStepCwd } from "./predicate";
+export { evaluatePredicate, resolveStepCwd } from "./predicate";
 
 // Target matching
 export { matchRecipeTarget, type RecipeMatch } from "./matcher";

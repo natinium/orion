@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = [
+  "recipes",
   "core",
   "exec",
   "next",
@@ -158,13 +159,28 @@ async function main() {
   }
 
   // ── 3. Bundle assets proof ─────────────────────────────────────────────
+  // Task 11A: the built-in recipe library bundles inside @orionstack/recipes
+  // (the compiler no longer ships any vendor overlays).
   must(
-    existsSync(join(extracted.get("compiler"), "dist", "overlays", "components.json")),
-    "compiler tarball bundles dist/overlays",
+    existsSync(join(extracted.get("recipes"), "dist", "builtin-recipes", "shadcn", "recipe.json")),
+    "recipes tarball bundles dist/builtin-recipes (incl. the shadcn recipe)",
   );
   must(
-    existsSync(join(extracted.get("compiler"), "dist", "overlays", "AGENTS-orion.md")),
-    "compiler tarball bundles the Orion agent overlay",
+    existsSync(
+      join(
+        extracted.get("recipes"),
+        "dist",
+        "builtin-recipes",
+        "orion-agent-docs",
+        "assets",
+        "SKILL.md",
+      ),
+    ),
+    "recipes tarball bundles the orion-agent-docs skill assets",
+  );
+  must(
+    !existsSync(join(extracted.get("compiler"), "dist", "overlays")),
+    "compiler tarball ships ZERO overlays (Task 11A)",
   );
   must(
     existsSync(join(extracted.get("adapters"), "dist", "_meta", "options.json")),

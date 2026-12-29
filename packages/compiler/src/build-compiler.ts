@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EXIT_CODES, OrionError, PINNED_VERSIONS } from "@orionstack/core";
+import { OrionError, PINNED_VERSIONS } from "@orionstack/core";
 import { detectPackageManager, runPackageManager } from "@orionstack/exec";
-import type { CompileStageTimings, DecidedUiTree } from "@orionstack/ai";
+import { discoverRecipes, executeRecipe, type ExecuteRecipeResult } from "@orionstack/recipes";
+import { optionChoice, type CompileStageTimings, type DecidedUiTree } from "@orionstack/ai";
 import {
   applyThemeModeToLayout,
   applyThemeTokensToGlobals,
@@ -15,7 +16,14 @@ import {
   mergeRequiredDependencies,
   type EmitWaveStage,
 } from "./jsx-emitter";
-import { installShadcnComponents } from "./shadcn-cache";
+import { installShadcnComponents, type InstallShadcnComponentsResult } from "./shadcn-cache";
+import { resolveBuiltinRecipesDir } from "./compilers/init-compiler";
+import {
+  OFFICIAL_SHADCN_VERSION,
+  resolveShadcnBin,
+  SHADCN_BASES,
+  SHADCN_PRESET_STYLES,
+} from "./scaffold/shadcn-cli";
 import { createVfs, type VirtualFileSystem } from "./vfs";
 import {
   flushVfsWithGuardrails,
@@ -298,6 +306,53 @@ function planWaves(
 }
 
 /**
+ * Drives the OFFICIAL `shadcn` recipe (Task 11A STEP 4): `init --preset`
+ * with the decided style/base when the canvas is missing, then `add` for
+ * every required component. The decided axes come from the tree's
+ * `shadcn__style` / `shadcn__base` component options (validated against the
+ * empirically verified CLI lists; defaults: nova + radix).
+ */
+async function runOfficialShadcnRecipe(
+  projectRoot: string,
+  tree: DecidedUiTree,
+  ownedPaths: ReadonlySet<string>,
+): Promise<ExecuteRecipeResult> {
+  const shadcnBin = resolveShadcnBin();
+  const loaded = await discoverRecipes(projectRoot, resolveBuiltinRecipesDir());
+  const entry = loaded.find((candidate) => candidate.recipe.id === "shadcn");
+  if (entry === undefined) {
+    throw new OrionError("The built-in shadcn recipe is not available.", {
+      code: "CONFIG_INVALID",
+      details: { found: loaded.map((candidate) => candidate.recipe.id) },
+    });
+  }
+  const decidedStyle = optionChoice(tree.componentOptions, "shadcn__style");
+  const decidedBase = optionChoice(tree.componentOptions, "shadcn__base");
+  const style =
+    decidedStyle !== undefined && SHADCN_PRESET_STYLES.includes(decidedStyle)
+      ? decidedStyle
+      : "nova";
+  const base =
+    decidedBase !== undefined && SHADCN_BASES.includes(decidedBase) ? decidedBase : "radix";
+  const options = {
+    shadcnBin,
+    projectRoot,
+    style,
+    base,
+    components: [...tree.requiredShadcnComponents],
+    componentUiPaths: tree.requiredShadcnComponents.map(
+      (component) => `src/components/ui/${component}.tsx`,
+    ),
+  };
+  return executeRecipe(entry.recipe, {
+    projectRoot,
+    options,
+    recipeBaseDir: entry.baseDir,
+    ownedPaths,
+  });
+}
+
+/**
  * Compiles one decided tree into the project. Throws typed OrionErrors for
  * structural problems (missing canvas, unpinned dependency); gate results
  * ride the returned object.
@@ -307,17 +362,6 @@ export async function compileDecidedTree(
 ): Promise<CompileDecidedTreeResult> {
   const { projectRoot, tree } = options;
   const compileStartedAt = performance.now();
-
-  if (!existsSync(join(projectRoot, "components.json"))) {
-    throw new OrionError(
-      "No shadcn canvas (components.json) in this directory — run `orion init` first.",
-      {
-        code: "CONFIG_INVALID",
-        exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
-        fixCommand: "orion init my-app",
-      },
-    );
-  }
 
   const pristine = loadPristineRecord(projectRoot);
   const waveDelayMs = (() => {
@@ -332,19 +376,56 @@ export async function compileDecidedTree(
   const sleep = options.sleep ?? defaultSleep;
 
   const vfs: VirtualFileSystem = createVfs();
+  const ownedPaths = new Set<string>(
+    (options.loopOwnedPaths ?? []).map((path) => path.replaceAll("\\", "/")),
+  );
+  const files: string[] = [];
 
-  // 1. shadcn components from the official registry (cached, parallel waves).
+  // 1. shadcn components — Task 11A STEP 4: REAL builds drive the official
+  //    `shadcn` recipe (init --preset with the decided style/base when the
+  //    canvas is missing, then `add` for every required component — genuine
+  //    OKLCH theme + tw-animate wiring + upstream sources). Dry-run/diff
+  //    previews and CLI-failure fallbacks compose deterministically through
+  //    the registry cache (zero disk writes under preview).
   //    Task 10G STEP 4: this happens BEFORE wave 1 in progressive mode too —
   //    every wave can then import its components without a broken-import
   //    error overlay.
   const shadcnStartedAt = performance.now();
-  const shadcn = await installShadcnComponents({
-    projectRoot,
-    components: tree.requiredShadcnComponents,
-    vfs,
-    ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
-    ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
-  });
+  let shadcn: InstallShadcnComponentsResult | undefined;
+  let shadcnViaOfficialRecipe = false;
+  let shadcnNote = "";
+  if (options.dryRun !== true && options.diff !== true) {
+    try {
+      const recipeResult = await runOfficialShadcnRecipe(projectRoot, tree, ownedPaths);
+      shadcnViaOfficialRecipe = true;
+      shadcn = {
+        cacheHits: 0,
+        components: [...tree.requiredShadcnComponents],
+        missingDependencies: [],
+      };
+      for (const touched of recipeResult.touchedPaths) {
+        ownedPaths.add(touched.replaceAll("\\", "/"));
+        if (!files.includes(touched)) {
+          files.push(touched);
+        }
+      }
+      shadcnNote = `shadcn recipe: official CLI (${recipeResult.targetId} target, official@${OFFICIAL_SHADCN_VERSION})`;
+    } catch (error) {
+      shadcnNote = `official shadcn recipe failed (${
+        error instanceof Error ? (error.message.split("\n")[0] ?? "unknown") : "unknown"
+      }) — composing the canvas from the registry cache instead`;
+    }
+  }
+  if (!shadcnViaOfficialRecipe) {
+    shadcn = await installShadcnComponents({
+      projectRoot,
+      components: tree.requiredShadcnComponents,
+      vfs,
+      ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
+      ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
+    });
+  }
+  const shadcnResult = shadcn as InstallShadcnComponentsResult;
   const shadcnMs = performance.now() - shadcnStartedAt;
 
   // 2. Decided theme tokens + light/dark mode (flushed by wave 1 or the
@@ -367,7 +448,7 @@ export async function compileDecidedTree(
   //    new-york-v4 payloads import `cn` from the `cn` package (Task 10C fix).
   let mergedDependencies: readonly string[] = [];
   const packageJsonSource = readProjectFile(projectRoot, "package.json");
-  const requiredDeps = [...new Set([...tree.requiredNpmDeps, ...shadcn.missingDependencies])];
+  const requiredDeps = [...new Set([...tree.requiredNpmDeps, ...shadcnResult.missingDependencies])];
   if (packageJsonSource !== undefined && requiredDeps.length > 0) {
     const merged = mergeRequiredDependencies(packageJsonSource, requiredDeps, PINNED_VERSIONS);
     vfs.writeFile("package.json", merged);
@@ -379,9 +460,6 @@ export async function compileDecidedTree(
   }
 
   const progressive = options.progressive === true && options.dryRun !== true;
-  const ownedPaths = new Set<string>(
-    (options.loopOwnedPaths ?? []).map((path) => path.replaceAll("\\", "/")),
-  );
 
   // Shared install decision (Task 10E STEP 4b): only when a required package
   // is actually missing from the manifest or from node_modules.
@@ -402,7 +480,6 @@ export async function compileDecidedTree(
       ? "all required packages already present in package.json and node_modules — install skipped"
       : "";
 
-  const files: string[] = [];
   const waveEvents: WaveFlushEvent[] = [];
   let emitMs = 0;
   let flushMs = 0;
@@ -454,6 +531,11 @@ export async function compileDecidedTree(
     // ── Single atomic flush (the historical, non-progressive path) ──────
     const emitStartedAt = performance.now();
     const emitted: string[] = [...emitDecidedUiTree(tree, vfs)];
+    // Task 11A: the workspace test is entity-named and ALWAYS regenerated
+    // (init no longer ships a hand-authored base-smoke assertion).
+    const smokePath = `src/__tests__/${tree.entityName}-workspace.test.tsx`;
+    vfs.writeFile(smokePath, generateCanvasSmokeTest(tree));
+    emitted.push(smokePath);
     if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
       vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
       emitted.push("src/__tests__/base-smoke.test.tsx");
@@ -542,8 +624,14 @@ export async function compileDecidedTree(
       const isFinalWave = index === stages.length - 1;
       const emitStartedAt = performance.now();
       emitDecidedUiTree(tree, vfs, { waveStage: plan.stage });
-      if (isFinalWave && existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
-        vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
+      if (isFinalWave) {
+        vfs.writeFile(
+          `src/__tests__/${tree.entityName}-workspace.test.tsx`,
+          generateCanvasSmokeTest(tree),
+        );
+        if (existsSync(join(projectRoot, "src", "__tests__", "base-smoke.test.tsx"))) {
+          vfs.writeFile("src/__tests__/base-smoke.test.tsx", generateCanvasSmokeTest(tree));
+        }
       }
       emitMs += performance.now() - emitStartedAt;
 
@@ -607,8 +695,9 @@ export async function compileDecidedTree(
     timingsMs,
     waves: waveEvents,
     output: [
-      shadcn.cacheHits > 0
-        ? `shadcn cache hits: ${shadcn.cacheHits}/${shadcn.components.length}`
+      shadcnNote,
+      shadcnResult.cacheHits > 0
+        ? `shadcn cache hits: ${shadcnResult.cacheHits}/${shadcnResult.components.length}`
         : "",
       mergedDependencies.length > 0 ? `merged deps: ${mergedDependencies.join(", ")}` : "",
       installRan ? installOutput : installSkippedNote,

@@ -2,9 +2,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { minimatch } from "minimatch";
 import type { OrionRecipe, RecipeTarget, VerifyAssertion } from "@orionstack/core";
-import { readProjectManifest } from "./predicate";
 import { assertExecAllowed } from "./sandbox";
-import type { RecipeExecRunner } from "./executor";
+import { interpolateValue, type RecipeExecRunner } from "./executor";
 
 export type { RecipeExecRunner };
 
@@ -195,17 +194,23 @@ export async function evaluateAssertion(
         return fail(`file missing: ${assertion.path}`);
       }
       const content = readFileSync(path, "utf8");
-      if (assertion.allOf !== undefined) {
-        const missing = assertion.allOf.filter((needle) => !content.includes(needle));
+      const requiredAll = assertion.allOf?.map((needle) =>
+        String(interpolateValue(needle, options)),
+      );
+      const requiredAny = assertion.anyOf?.map((needle) =>
+        String(interpolateValue(needle, options)),
+      );
+      if (requiredAll !== undefined) {
+        const missing = requiredAll.filter((needle) => !content.includes(needle));
         if (missing.length > 0) {
           return fail(`${assertion.path} missing required content: ${missing.join(" | ")}`);
         }
       }
-      if (assertion.anyOf !== undefined) {
-        const found = assertion.anyOf.some((needle) => content.includes(needle));
+      if (requiredAny !== undefined) {
+        const found = requiredAny.some((needle) => content.includes(needle));
         if (!found) {
           return fail(
-            `${assertion.path} carries none of the required alternatives: ${assertion.anyOf.join(" | ")}`,
+            `${assertion.path} carries none of the required alternatives: ${requiredAny.join(" | ")}`,
           );
         }
       }
@@ -217,7 +222,10 @@ export async function evaluateAssertion(
         return pass(`${assertion.path} absent — nothing forbidden to find`);
       }
       const content = readFileSync(path, "utf8");
-      const violations = assertion.forbidden.filter((needle) => content.includes(needle));
+      const forbidden = assertion.forbidden.map((needle) =>
+        String(interpolateValue(needle, options)),
+      );
+      const violations = forbidden.filter((needle) => content.includes(needle));
       return violations.length === 0
         ? pass(`${assertion.path} free of forbidden content`)
         : fail(`${assertion.path} contains forbidden content: ${violations.join(" | ")}`);
@@ -236,15 +244,23 @@ export async function evaluateAssertion(
       const present = (name: string): boolean =>
         manifest.dependencies?.[name] !== undefined ||
         manifest.devDependencies?.[name] !== undefined;
-      if (assertion.allOf !== undefined) {
-        const missing = assertion.allOf.filter((name) => !present(name));
+      const requiredAll =
+        assertion.allOf === undefined
+          ? undefined
+          : assertion.allOf.map((name) => String(interpolateValue(name, options)));
+      const requiredAny =
+        assertion.anyOf === undefined
+          ? undefined
+          : assertion.anyOf.map((name) => String(interpolateValue(name, options)));
+      if (requiredAll !== undefined) {
+        const missing = requiredAll.filter((name) => !present(name));
         if (missing.length > 0) {
           return fail(`${assertion.path} missing deps: ${missing.join(", ")}`);
         }
       }
-      if (assertion.anyOf !== undefined && !assertion.anyOf.some((name) => present(name))) {
+      if (requiredAny !== undefined && !requiredAny.some((name) => present(name))) {
         return fail(
-          `${assertion.path} carries none of the accepted deps: ${assertion.anyOf.join(", ")}`,
+          `${assertion.path} carries none of the accepted deps: ${requiredAny.join(", ")}`,
         );
       }
       return pass(`${assertion.path} carries the required dependencies`);
@@ -264,10 +280,11 @@ export async function evaluateAssertion(
       if (!resolved.found) {
         return fail(`pointer ${assertion.pointer} not found in ${assertion.path}`);
       }
-      return JSON.stringify(resolved.value) === JSON.stringify(assertion.expected)
-        ? pass(`${assertion.pointer} === ${JSON.stringify(assertion.expected)}`)
+      const expected = interpolateValue(assertion.expected, options);
+      return JSON.stringify(resolved.value) === JSON.stringify(expected)
+        ? pass(`${assertion.pointer} === ${stringifyScalar(expected)}`)
         : fail(
-            `${assertion.pointer} is ${stringifyScalar(resolved.value)} but ${stringifyScalar(assertion.expected)} was required`,
+            `${assertion.pointer} is ${stringifyScalar(resolved.value)} but ${stringifyScalar(expected)} was required`,
           );
     }
     case "css_compiles_clean": {
@@ -325,7 +342,6 @@ export async function verifyTargetAssertions(
 }
 
 /** Project manifest helper re-export for verifier consumers. */
-export { readProjectManifest };
 
 /** Stat helper used by caller-side diagnostics. */
 export function pathIsFile(absolutePath: string): boolean {

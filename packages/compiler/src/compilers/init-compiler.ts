@@ -9,50 +9,54 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runBundledOxfmt } from "../format";
-import { OrionError } from "@orionstack/core";
+import { OrionError, ORION_NODE_ENGINE, PINNED_VERSIONS } from "@orionstack/core";
+import {
+  discoverRecipes,
+  executeRecipe,
+  orderRecipes,
+  type ExecuteRecipeResult,
+} from "@orionstack/recipes";
 import { DEFAULT_SCAFFOLD_DECISIONS, type ScaffoldDecisions } from "@orionstack/ai";
 import { normalizeRelPath, walkRealDirectory } from "../vfs";
 import { createVfs } from "../vfs";
 import { flushVfsWithGuardrails, PRISTINE_TRACKED_PATHS } from "../guardrails/flush";
 import type { FlushOptions, FlushResult } from "../guardrails/flush";
-import { isBinaryScaffoldAsset, resolveOverlayRoot } from "../templates-loader";
+import { isBinaryScaffoldAsset, resolveWorkspaceRoot } from "../templates-loader";
 import type { VirtualFileSystem } from "../vfs";
 import {
   runOfficialCreateNextApp,
   OFFICIAL_CREATE_NEXT_APP_VERSION,
+  officialCnaFlags,
   type CreateNextAppRunner,
 } from "../scaffold/create-next-app";
-import {
-  BASE_DEPENDENCIES,
-  BASE_DEV_DEPENDENCIES,
-  BASE_ENGINES,
-  BASE_SCRIPTS,
-  ORION_TS_COMPILER_OPTIONS,
-  PIPELINE_VERSION_OVERRIDES,
-  REMOVED_OFFICIAL_DEVDEPS,
-} from "../scaffold/manifest";
+import { ORION_TS_COMPILER_OPTIONS } from "../scaffold/manifest";
 
 /**
- * `init` compiler (Task 10D STEP 1 — OFFICIAL create-next-app base).
+ * `init` compiler (Task 11A STEP 4 — RECIPE-DRIVEN).
  *
  * Pipeline:
  * 1. The OFFICIAL `create-next-app@16.5.3` generates the base app into a
- *    temp dir (`--skip-install`, cross-OS `shell: false` spawn).
- * 2. Its authentic output (`.gitignore`, `next.config.ts`, `tsconfig.json`,
- *    Geist layout, favicon, ESLint files, …) is read into the init VFS.
- * 3. The minimal Orion overlay is applied (shadcn config, `cn()`, canvas
- *    placeholder page, theme tokens, oxlint/oxfmt/vitest tooling, agent
- *    docs appended to the official AGENTS.md) and ESLint artifacts are
- *    stripped (oxlint replaces it).
- * 4. `package.json` gets the project name + pipeline pins/scripts; the
- *    tsconfig gets the strict compiler options; the Task 08 parent-workspace
- *    isolation guard is preserved.
- * 5. Everything flushes through the standard guardrail chain — the ONLY
- *    disk writer (binary assets like `favicon.ico` copy byte-for-byte after
- *    the flush, path-safety checked).
+ *    temp dir (`--skip-install`, cross-OS `shell: false` spawn) — via the
+ *    `nextjs-app` recipe's declared flow (the runner injection here replaces
+ *    that single exec for offline tests).
+ * 2. The Orion INIT RECIPE CHAIN runs against the composed scaffold:
+ *    `nextjs-app` (manifest identity, tsconfig guarantees, pipeline pins,
+ *    proxy stub) → `oxc-quality` (pinned Oxc toolchain + configs + scripts)
+ *    → `vitest` (jsdom runner + polyfills) → `orion-agent-docs` (CLAUDE.md +
+ *    SKILL.md fast paths). Every step is sandboxed and verify[]-gated by
+ *    `@orionstack/recipes`; ZERO framework files are hand-authored here.
+ * 3. The composed scaffold is read into the init VFS (ESLint artifacts
+ *    dropped — oxlint replaces it), the Task 08 parent-workspace isolation
+ *    guard applies, everything stages through oxfmt, and the guarded flush
+ *    remains the ONLY disk writer (binary assets copy byte-for-byte after).
+ *
+ * The shadcn canvas is intentionally NOT part of init: `orion build` runs
+ * the `shadcn` recipe (official `init --preset` + `add`) when the canvas is
+ * missing, so the decided style/base from the decision model drives it.
  */
 
 /** Options for {@link compileInit} (init composes its own VFS). */
@@ -79,6 +83,8 @@ export interface ScaffoldOutcome {
   readonly source: ScaffoldDecisions["source"];
   /** Decided package manager (drives the post-scaffold install). */
   readonly packageManager: ScaffoldDecisions["packageManager"];
+  /** The recipe chain executed (ids in execution order). */
+  readonly recipes: readonly string[];
 }
 
 /** Result of {@link compileInit}. */
@@ -95,6 +101,17 @@ export interface InitResult {
    */
   readonly parentWorkspace?: string;
 }
+
+/**
+ * Recipe ids of the init chain in canonical order (the DAG resolver applies
+ * the recipes' own `installsAfter` hints on top).
+ */
+export const INIT_RECIPE_CHAIN = [
+  "nextjs-app",
+  "oxc-quality",
+  "vitest",
+  "orion-agent-docs",
+] as const;
 
 /**
  * Files whose PRISTINE post-init SHA-256 is recorded in `.orion/scaffold.json`
@@ -121,6 +138,9 @@ function computePristineHashes(vfs: VirtualFileSystem): Record<string, string> {
 /** Official files dropped from the scaffold (oxlint replaces ESLint). */
 const SCAFFOLD_DROPS = new Set(["eslint.config.mjs"]);
 
+/** npm devDependencies REMOVED from the official scaffold (oxlint replaces ESLint). */
+const REMOVED_OFFICIAL_DEVDEPS: readonly string[] = ["eslint", "eslint-config-next"];
+
 /**
  * Isolated child workspace file written ONLY when a parent workspace was
  * detected (see {@link detectParentWorkspace}).
@@ -132,9 +152,6 @@ const ISOLATED_WORKSPACE_FILE = [
   "packages: []",
   "",
 ].join("\n");
-
-/** Files that must exist in the official output before Orion layers on top. */
-const REQUIRED_OFFICIAL_FILES = ["package.json", "tsconfig.json", "next.config.ts", ".gitignore"];
 
 /**
  * Runtime artifacts the official `.gitignore` does not know about (Task 10E
@@ -165,6 +182,125 @@ function appendOrionGitignoreEntries(vfs: VirtualFileSystem): void {
 }
 
 /**
+ * Resolves the built-in recipes directory for the recipe chain: the raw
+ * `recipes/` tree during monorepo development, the bundled
+ * `dist/builtin-recipes/` copy inside published installs.
+ */
+export function resolveBuiltinRecipesDir(): string {
+  const workspaceRoot = resolveWorkspaceRoot();
+  if (workspaceRoot !== null) {
+    const monorepoRecipes = join(workspaceRoot, "recipes");
+    if (existsSync(monorepoRecipes)) {
+      return monorepoRecipes;
+    }
+  }
+  const thisFile = fileUrlToDirname();
+  const bundled = join(thisFile, "builtin-recipes");
+  if (existsSync(bundled)) {
+    return bundled;
+  }
+  // Published installs: the built-in recipes bundle inside the
+  // @orionstack/recipes package (a direct dependency of this one).
+  try {
+    const req = createRequire(thisFile + "/index.js");
+    const recipesPkgDir = dirname(req.resolve("@orionstack/recipes/package.json"));
+    const bundledRecipes = join(recipesPkgDir, "dist", "builtin-recipes");
+    if (existsSync(bundledRecipes)) {
+      return bundledRecipes;
+    }
+  } catch {
+    // Resolution failure falls through to the monorepo-relative probe.
+  }
+  return join(thisFile, "..", "..", "..", "recipes");
+}
+
+/** Directory of THIS compiled module (dist/ during runtime). */
+function fileUrlToDirname(): string {
+  return dirname(decodeURIComponent(new URL(import.meta.url).pathname));
+}
+
+/** Options per recipe id (pipeline pins live here, tool names stay in recipes). */
+function initRecipeOptions(recipeId: string, projectName: string): Record<string, unknown> {
+  switch (recipeId) {
+    case "nextjs-app":
+      return {
+        projectName,
+        nodeEngine: ORION_NODE_ENGINE,
+        typescript: PINNED_VERSIONS.typescript,
+        typesNode: PINNED_VERSIONS["@types/node"],
+        typesReact: PINNED_VERSIONS["@types/react"],
+        typesReactDom: PINNED_VERSIONS["@types/react-dom"],
+        tailwindcss: PINNED_VERSIONS.tailwindcss,
+        tailwindTurbopack: PINNED_VERSIONS["@tailwindcss/turbopack"],
+        tsCompilerOptions: ORION_TS_COMPILER_OPTIONS,
+      };
+    case "oxc-quality":
+      return {
+        oxlint: PINNED_VERSIONS.oxlint,
+        oxlintTsgolint: PINNED_VERSIONS["oxlint-tsgolint"],
+        oxfmt: PINNED_VERSIONS.oxfmt,
+      };
+    case "vitest":
+      return {
+        vitest: PINNED_VERSIONS.vitest,
+        pluginReact: PINNED_VERSIONS["@vitejs/plugin-react"],
+        jsdom: PINNED_VERSIONS.jsdom,
+        testingLibraryReact: PINNED_VERSIONS["@testing-library/react"],
+        testingLibraryJestDom: PINNED_VERSIONS["@testing-library/jest-dom"],
+        testingLibraryDom: PINNED_VERSIONS["@testing-library/dom"],
+      };
+    default:
+      return {};
+  }
+}
+
+/**
+ * Runs the init recipe chain against the composed scaffold directory. Every
+ * recipe is schema-validated, sandboxed, and verify[]-gated by the engine.
+ */
+export async function runInitRecipeChain(
+  scaffoldDir: string,
+  projectName: string,
+  decisions: ScaffoldDecisions,
+  dryRun: boolean,
+): Promise<readonly ExecuteRecipeResult[]> {
+  const builtinDir = resolveBuiltinRecipesDir();
+  const loaded = await discoverRecipes(scaffoldDir, builtinDir);
+  const byId = new Map(loaded.map((entry) => [entry.recipe.id, entry] as const));
+  const missing = INIT_RECIPE_CHAIN.filter((id) => !byId.has(id));
+  if (missing.length > 0) {
+    throw new OrionError(
+      `The init recipe chain is incomplete — missing built-in recipes: ${missing.join(", ")}.`,
+      {
+        code: "CONFIG_INVALID",
+        details: { builtinDir, found: [...byId.keys()] },
+        fixCommand: "Rebuild @orionstack/recipes (pnpm build bundles dist/builtin-recipes).",
+      },
+    );
+  }
+  const ordered = orderRecipes(INIT_RECIPE_CHAIN.map((id) => byId.get(id)!.recipe));
+  const results: ExecuteRecipeResult[] = [];
+  for (const recipe of ordered) {
+    const entry = byId.get(recipe.id) as { recipe: typeof recipe; baseDir: string };
+    results.push(
+      await executeRecipe(recipe, {
+        projectRoot: scaffoldDir,
+        options: {
+          ...initRecipeOptions(recipe.id, projectName),
+          // Declared but unused during init staging (the scaffold already
+          // exists here); consumed by `orion recipe run nextjs-app`.
+          cnaBin: "",
+          flags: officialCnaFlags(decisions),
+        },
+        ...(dryRun ? { dryRun: true } : {}),
+        recipeBaseDir: entry.baseDir,
+      }),
+    );
+  }
+  return results;
+}
+
+/**
  * Composes the init file set and flushes it with guardrails. In a fresh
  * directory every file is new (`flush.written`); over an existing project the
  * user-owned conflicts behave exactly like every other compiler surface.
@@ -185,133 +321,129 @@ export async function compileInit(options: InitOptions): Promise<InitResult> {
 
   if (options.dryRun === true || options.diff === true) {
     // Preview: zero disk writes anywhere — the official CLI is NOT run.
-    // The planned overlays + mutations are still reported faithfully.
-    scaffoldOutcome = {
-      ran: false,
-      flags: await plannedFlags(projectName, decisions),
-      version: OFFICIAL_CREATE_NEXT_APP_VERSION,
-      source: decisions.source,
-      packageManager: decisions.packageManager,
-    };
-  } else {
-    const run = options.runScaffold
-      ? await options.runScaffold({ projectName, decisions })
-      : await runOfficialCreateNextApp({ projectName, decisions });
-    copyOfficialOutputIntoVfs(run.dir, vfs);
-    applyOverlayIntoVfs(vfs);
-    applyManifestMutations(vfs, projectName);
+    // The recipe chain is planned against a SEEDED staging dir (minimal
+    // official manifest + tsconfig) so every detect predicate evaluates
+    // faithfully, and the planned flags are reported.
+    const staging = mkdtempSync(join(tmpdir(), "orion-init-dry-"));
+    try {
+      seedDryRunStaging(staging);
+      const planned = await runInitRecipeChain(staging, projectName, decisions, true);
+      const plannedFiles = new Set<string>();
+      for (const entry of planned) {
+        for (const plan of entry.plan) {
+          if (plan.selected && "path" in plan.step) {
+            plannedFiles.add(plan.step.path as string);
+          }
+        }
+      }
+      for (const relPath of plannedFiles) {
+        vfs.writeFile(relPath, "");
+      }
+      scaffoldOutcome = {
+        ran: false,
+        flags: [projectName, ...officialCnaFlags(decisions)],
+        version: OFFICIAL_CREATE_NEXT_APP_VERSION,
+        source: decisions.source,
+        packageManager: decisions.packageManager,
+        recipes: planned.map((entry) => `${entry.recipeId}@${entry.targetId}`),
+      };
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+    applyCompilerVfsSteps(vfs, projectName);
     appendOrionGitignoreEntries(vfs);
     if (parentWorkspace !== undefined) {
       vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);
     }
-
-    // Stage the intended set through oxfmt BEFORE the flush: what lands on
-    // disk is already in its final formatted shape, so RE-INIT over an
-    // existing scaffold compares equal (the old post-flush format pass made
-    // every second run report user-owned conflicts).
     stageVfsThroughOxfmt(vfs);
-
-    // After staging: the scaffold record carries the PRISTINE hashes of the
-    // formatted final content (Task 10G STEP 2) — hashing pre-stage bytes
-    // would not match the flushed (formatted) files the guard compares.
-    writeScaffoldRecord(vfs, decisions, run.flags, run.version);
-
+    writeScaffoldRecord(vfs, decisions, scaffoldOutcome.flags, scaffoldOutcome.version);
     const flush = await flushVfsWithGuardrails({ ...options, vfs });
-    // Binary scaffold assets (favicon, fonts) bypass the UTF-8 VFS and copy
-    // byte-for-byte AFTER the flush; then the temp tree is removed.
-    copyBinaryScaffoldAssets(run.dir, options.projectRoot);
-    rmSync(join(run.dir, ".."), { recursive: true, force: true });
-
     return {
       flush,
-      scaffold: {
-        ran: true,
-        flags: run.flags,
-        version: run.version,
-        source: decisions.source,
-        packageManager: decisions.packageManager,
-      },
+      scaffold: scaffoldOutcome,
       ...(parentWorkspace === undefined ? {} : { parentWorkspace }),
     };
   }
 
-  // Dry-run preview path: the official CLI was NOT run. The deterministic
-  // overlays + mutations are still reported faithfully as planned writes.
-  applyOverlayIntoVfs(vfs);
-  applyManifestMutations(vfs, projectName);
+  // Real run: the OFFICIAL CLI generates the base (injectable runner keeps
+  // offline tests deterministic), then the recipe chain composes Orion onto
+  // it INSIDE the temp dir, and the guarded flush remains the only disk
+  // writer into the real project.
+  const run = options.runScaffold
+    ? await options.runScaffold({ projectName, decisions })
+    : await runOfficialCreateNextApp({ projectName, decisions });
+  let chainResults: readonly ExecuteRecipeResult[] = [];
+  try {
+    chainResults = await runInitRecipeChain(run.dir, projectName, decisions, false);
+  } catch (error) {
+    rmSync(join(run.dir, ".."), { recursive: true, force: true });
+    throw error;
+  }
+  copyComposedScaffoldIntoVfs(run.dir, vfs);
+  applyCompilerVfsSteps(vfs, projectName);
   appendOrionGitignoreEntries(vfs);
   if (parentWorkspace !== undefined) {
     vfs.writeFile("pnpm-workspace.yaml", ISOLATED_WORKSPACE_FILE);
   }
+
+  // Stage the intended set through oxfmt BEFORE the flush: what lands on
+  // disk is already in its final formatted shape, so RE-INIT over an
+  // existing scaffold compares equal (the old post-flush format pass made
+  // every second run report user-owned conflicts).
   stageVfsThroughOxfmt(vfs);
-  writeScaffoldRecord(vfs, decisions, scaffoldOutcome.flags, scaffoldOutcome.version);
+
+  // After staging: the scaffold record carries the PRISTINE hashes of the
+  // formatted final content (Task 10G STEP 2) — hashing pre-stage bytes
+  // would not match the flushed (formatted) files the guard compares.
+  writeScaffoldRecord(vfs, decisions, run.flags, run.version);
+
   const flush = await flushVfsWithGuardrails({ ...options, vfs });
+  // Binary scaffold assets (favicon, fonts) bypass the UTF-8 VFS and copy
+  // byte-for-byte AFTER the flush; then the temp tree is removed.
+  copyBinaryScaffoldAssets(run.dir, options.projectRoot);
+  rmSync(join(run.dir, ".."), { recursive: true, force: true });
+
   return {
     flush,
-    scaffold: scaffoldOutcome,
+    scaffold: {
+      ran: true,
+      flags: run.flags,
+      version: run.version,
+      source: decisions.source,
+      packageManager: decisions.packageManager,
+      recipes: chainResults.map((entry) => `${entry.recipeId}@${entry.targetId}`),
+    },
     ...(parentWorkspace === undefined ? {} : { parentWorkspace }),
   };
 }
 
-/** Builds the flag list for dry-run reporting without running anything. */
-async function plannedFlags(
-  projectName: string,
-  decisions: ScaffoldDecisions,
-): Promise<readonly string[]> {
-  // The runner builds the argv; importing lazily avoids a cycle at module
-  // init. Deterministic flags only — no spawn.
-  const { officialCnaFlags } = await import("../scaffold/create-next-app");
-  return [projectName, ...officialCnaFlags(decisions)];
-}
-
 /**
- * Copies the official create-next-app output into the VFS as UTF-8 text.
- * Binary assets (favicon, fonts, images) are NOT VFS'd — they copy
- * byte-for-byte after the flush (see {@link copyBinaryScaffoldAssets}).
+ * Compiler-side VFS steps that stay OUT of the recipes: dropping the
+ * official ESLint artifacts (oxlint replaces the toolchain — the engine's
+ * patch/merge contract cannot delete manifest keys) and rewriting the
+ * official layout's generated-global prop type so a fresh scaffold passes
+ * `tsc --noEmit` before any build.
  */
-function copyOfficialOutputIntoVfs(cnaDir: string, vfs: VirtualFileSystem): void {
-  for (const relPath of listScaffoldFiles(cnaDir)) {
-    if (isBinaryScaffoldAsset(relPath) || SCAFFOLD_DROPS.has(relPath)) {
-      continue;
+function applyCompilerVfsSteps(vfs: VirtualFileSystem, projectName: string): void {
+  const files = vfs.listFiles();
+  if (!files.includes("package.json")) {
+    throw new OrionError(
+      "The composed scaffold has no package.json — refusing to layer Orion onto an incomplete scaffold.",
+      { code: "INTERNAL_ERROR", details: { found: files.slice(0, 40) }, exitCode: 1 },
+    );
+  }
+  const packageJsonSource = vfs.readFile("package.json");
+  if (packageJsonSource.trim() !== "") {
+    const packageJson = JSON.parse(packageJsonSource) as {
+      devDependencies?: Record<string, string>;
+    };
+    for (const removed of REMOVED_OFFICIAL_DEVDEPS) {
+      delete packageJson.devDependencies?.[removed];
     }
-    vfs.writeFile(relPath, readFileSync(`${cnaDir}/${relPath}`, "utf8"));
+    vfs.writeFile("package.json", `${JSON.stringify(packageJson, null, 2)}\n`);
   }
-  for (const required of REQUIRED_OFFICIAL_FILES) {
-    if (!vfs.listFiles().includes(required)) {
-      throw new OrionError(
-        `The official create-next-app output is missing "${required}" — refusing to layer Orion onto an incomplete scaffold.`,
-        {
-          code: "INTERNAL_ERROR",
-          details: { required, found: vfs.listFiles().slice(0, 40) },
-          exitCode: 1,
-        },
-      );
-    }
-  }
-}
-
-/** Lists every text file of the generated app as normalized relative paths. */
-function listScaffoldFiles(cnaDir: string): readonly string[] {
-  return walkRealDirectory(cnaDir).map((absolute) =>
-    normalizeRelPath(absolute.slice(cnaDir.length + 1)),
-  );
-}
-
-/** Layers the Orion overlay onto the official output (CNA files win none). */
-function applyOverlayIntoVfs(vfs: VirtualFileSystem): void {
-  const overlayRoot = resolveOverlayRoot();
-  for (const relPath of walkRealDirectory(overlayRoot)) {
-    const normalized = normalizeRelPath(relPath.slice(overlayRoot.length + 1));
-    vfs.writeFile(normalized, readFileSync(relPath, "utf8"));
-  }
-  // The official AGENTS.md (regenerated by `next dev` — never delete it)
-  // keeps its Next.js guidance; Orion's workflow overlay is APPENDED. Under
-  // dry-run the official CLI never ran, so the overlay stands alone.
-  const orionOverlay = readFileSync(`${resolveOverlayRoot()}/AGENTS-orion.md`, "utf8");
-  const agents = vfs.listFiles().includes("AGENTS.md")
-    ? `${vfs.readFile("AGENTS.md").trimEnd()}\n\n${orionOverlay}`
-    : orionOverlay;
-  vfs.writeFile("AGENTS.md", agents);
+  rewriteLayoutForStandaloneTypecheck(vfs);
+  void projectName;
 }
 
 /**
@@ -346,15 +478,9 @@ function rewriteLayoutForStandaloneTypecheck(vfs: VirtualFileSystem): void {
 }
 
 /**
- * Applies the manifest mutations: project name, pipeline pins, Orion
- * scripts, engines — plus the strict tsconfig options and ESLint dep
- * removal. Deterministic JSON edits, never hand-authored framework files.
- */
-/**
- * Seeds a REPRESENTATIVE official manifest when the real CNA output is not
- * in the VFS (dry-run previews compose the deterministic outcome without
- * running the official CLI). Dependencies mirror the captured official
- * 16.5.3 output; versions still get the pipeline overrides applied.
+ * Seeds a REPRESENTATIVE official staging for dry-run previews (the real
+ * CNA output never exists there). Dependencies mirror the captured official
+ * 16.5.3 output so every recipe detect predicate evaluates faithfully.
  */
 const OFFICIAL_BASE_PACKAGE_JSON: Record<string, unknown> = {
   name: "base",
@@ -379,94 +505,42 @@ const OFFICIAL_BASE_PACKAGE_JSON: Record<string, unknown> = {
   },
 };
 
-function applyManifestMutations(vfs: VirtualFileSystem, projectName: string): void {
-  if (!vfs.listFiles().includes("package.json")) {
-    vfs.writeFile("package.json", `${JSON.stringify(OFFICIAL_BASE_PACKAGE_JSON, null, 2)}\n`);
-  }
-  const packageJson = JSON.parse(vfs.readFile("package.json")) as {
-    name?: string;
-    version?: string;
-    private?: boolean;
-    scripts?: Record<string, string>;
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    engines?: Record<string, string>;
-  };
-  packageJson["name"] = projectName;
-  packageJson["private"] = true;
-  packageJson["scripts"] = { ...BASE_SCRIPTS };
-  const dependencies = { ...packageJson["dependencies"] };
-  for (const [name, version] of Object.entries({
-    ...BASE_DEPENDENCIES,
-    ...PIPELINE_VERSION_OVERRIDES,
-  })) {
-    dependencies[name] = version;
-  }
-  packageJson["dependencies"] = sortedEntries(dependencies);
-  const devDependencies = { ...packageJson["devDependencies"] };
-  for (const removed of REMOVED_OFFICIAL_DEVDEPS) {
-    delete devDependencies[removed];
-  }
-  for (const [name, version] of Object.entries(BASE_DEV_DEPENDENCIES)) {
-    devDependencies[name] = version;
-  }
-  packageJson["devDependencies"] = sortedEntries(devDependencies);
-  packageJson["engines"] = { ...BASE_ENGINES };
-  vfs.writeFile("package.json", `${JSON.stringify(packageJson, null, 2)}\n`);
-
-  rewriteStrictTsconfig(vfs);
-  rewriteLayoutForStandaloneTypecheck(vfs);
-}
-
-/** Sorts a dependency record alphabetically (stable manifests). */
-function sortedEntries(record: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(
-    Object.keys(record)
-      .sort()
-      .map((name) => [name, record[name] as string]),
+function seedDryRunStaging(staging: string): void {
+  writeFileSync(
+    join(staging, "package.json"),
+    `${JSON.stringify(OFFICIAL_BASE_PACKAGE_JSON, null, 2)}\n`,
+  );
+  writeFileSync(
+    join(staging, "tsconfig.json"),
+    `${JSON.stringify({ compilerOptions: { strict: true }, include: ["**/*.ts"], exclude: ["node_modules"] }, null, 2)}\n`,
   );
 }
 
 /**
- * Layers Orion's strict compiler options ONTO the official CNA tsconfig
- * (Orion options win — they are pipeline guarantees like `noUnusedLocals`).
- *
- * Task 10G STEP 3: Next 16.5.3's dev server generates internal type files
- * under `.next/dev/types/` (e.g. `validator.ts` carrying unused types) and
- * references them from the tsconfig `include`. Combined with Orion's
- * pipeline `noUnusedLocals: true`, running `orion check` while `orion dev
- * start` is live failed `tsc --noEmit` with TS6196 on Next's OWN generated
- * code. The generated tsconfig therefore puts `.next/dev` in `exclude`:
- * TypeScript exclusion WINS over include patterns, so Next's dev-generated
- * files are never type-checked while strict checking stays active across
- * `src/**`.
- *
- * The include entry Next expects is deliberately NOT stripped: removing it
- * makes every `next build`/`next dev` REWRITE the tsconfig (Next's JSON
- * re-serialization uses long arrays and is not oxfmt-clean), which broke the
- * canvas `orion check` format gate on the very next toolchain run — verified
- * end-to-end by the packed-tarball CLI smoke.
+ * Copies the composed (recipe-processed) scaffold into the VFS as UTF-8
+ * text. Binary assets (favicon, fonts, images) are NOT VFS'd — they copy
+ * byte-for-byte after the flush (see {@link copyBinaryScaffoldAssets}).
  */
-function rewriteStrictTsconfig(vfs: VirtualFileSystem): void {
-  if (!vfs.listFiles().includes("tsconfig.json")) {
-    return;
+function copyComposedScaffoldIntoVfs(scaffoldDir: string, vfs: VirtualFileSystem): void {
+  for (const relPath of listScaffoldFiles(scaffoldDir)) {
+    if (isBinaryScaffoldAsset(relPath) || SCAFFOLD_DROPS.has(relPath)) {
+      continue;
+    }
+    vfs.writeFile(relPath, readFileSync(`${scaffoldDir}/${relPath}`, "utf8"));
   }
-  const tsconfig = JSON.parse(vfs.readFile("tsconfig.json")) as {
-    compilerOptions?: Record<string, unknown>;
-    include?: unknown;
-    exclude?: unknown;
-  };
-  tsconfig.compilerOptions = {
-    ...tsconfig.compilerOptions,
-    ...ORION_TS_COMPILER_OPTIONS,
-  };
-  // `.next/dev` is machine-generated dev-server output — never type-checked
-  // (exclusion beats include in the TypeScript resolution order).
-  const exclude = Array.isArray(tsconfig.exclude)
-    ? (tsconfig.exclude as unknown[]).filter((entry): entry is string => typeof entry === "string")
-    : [];
-  tsconfig["exclude"] = [...new Set([...exclude, "node_modules", ".next/dev"])];
-  vfs.writeFile("tsconfig.json", `${JSON.stringify(tsconfig, null, 2)}\n`);
+  if (!vfs.listFiles().includes("package.json")) {
+    throw new OrionError(
+      "The composed scaffold is missing package.json — refusing to layer Orion onto an incomplete scaffold.",
+      { code: "INTERNAL_ERROR", exitCode: 1 },
+    );
+  }
+}
+
+/** Lists every text file of the composed scaffold as normalized relative paths. */
+function listScaffoldFiles(scaffoldDir: string): readonly string[] {
+  return walkRealDirectory(scaffoldDir).map((absolute) =>
+    normalizeRelPath(absolute.slice(scaffoldDir.length + 1)),
+  );
 }
 
 /**

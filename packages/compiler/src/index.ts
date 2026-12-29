@@ -81,12 +81,10 @@ export {
   type WaveFlushEvent,
 } from "./build-compiler";
 
-// Asset resolution & formatting (Task 10D: overlay resolver, no vendored template)
+// Asset resolution & formatting (Task 11A: overlay-free official composition)
 export {
   BINARY_SCAFFOLD_EXTENSIONS,
-  OVERLAY_FILES,
   isBinaryScaffoldAsset,
-  resolveOverlayRoot,
   resolveWorkspaceRoot,
 } from "./templates-loader";
 export { formatPathsWithOxfmt, type OxfmtFormatResult } from "./format";
@@ -103,18 +101,23 @@ export {
   type CreateNextAppRunResult,
   type CreateNextAppRunner,
 } from "./scaffold/create-next-app";
+export { BASE_ENGINES, ORION_TS_COMPILER_OPTIONS } from "./scaffold/manifest";
+
+// Task 11A — official shadcn CLI driver (empirically verified contract)
 export {
-  BASE_DEPENDENCIES,
-  BASE_DEV_DEPENDENCIES,
-  BASE_ENGINES,
-  BASE_SCRIPTS,
-  ORION_TS_COMPILER_OPTIONS,
-  PIPELINE_VERSION_OVERRIDES,
-  REMOVED_OFFICIAL_DEVDEPS,
-} from "./scaffold/manifest";
+  OFFICIAL_SHADCN_VERSION,
+  SHADCN_BASES,
+  SHADCN_PRESET_STYLES,
+  resolveShadcnBin,
+} from "./scaffold/shadcn-cli";
 
 // Compilers
-export { compileInit } from "./compilers/init-compiler";
+export {
+  INIT_RECIPE_CHAIN,
+  compileInit,
+  resolveBuiltinRecipesDir,
+  runInitRecipeChain,
+} from "./compilers/init-compiler";
 export type { InitOptions, InitResult, ScaffoldOutcome } from "./compilers/init-compiler";
 
 // Package identity

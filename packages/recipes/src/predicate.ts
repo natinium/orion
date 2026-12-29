@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { RecipePredicate } from "@orionstack/core";
 
 /**
@@ -16,7 +16,7 @@ interface PackageManifest {
 }
 
 /** Reads the project's package.json (undefined when absent or unparseable). */
-export function readProjectManifest(projectRoot: string): PackageManifest | undefined {
+function readProjectManifest(projectRoot: string): PackageManifest | undefined {
   const path = join(projectRoot, "package.json");
   if (!existsSync(path)) {
     return undefined;
@@ -98,9 +98,4 @@ export function evaluatePredicate(
 /** Resolves a step/target `cwd` relative to the project root. */
 export function resolveStepCwd(projectRoot: string, cwd?: string): string {
   return cwd === undefined ? projectRoot : join(projectRoot, cwd);
-}
-
-/** Directory of a relative path (for `mkdir -p` semantics before writes). */
-export function parentDirOf(relPath: string): string {
-  return dirname(relPath);
 }
