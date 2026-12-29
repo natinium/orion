@@ -61,6 +61,24 @@ export {
   type GuardedDecideOutcome,
   type GuardedDecideResult,
 } from "./decide/call-guard";
+// Task 11B — DecisionBatcher coalescing, confidence gate, Wave 0 selection.
+export {
+  DecisionBatcher,
+  type CoalescedDecisionAnswer,
+  type DecisionBatcherOptions,
+  type DecisionBatcherStats,
+} from "./decide/decision-batcher";
+export {
+  applyConfidenceDefault,
+  SUBJECTIVE_CONFIDENCE_THRESHOLD,
+  unwrapDecisionValue,
+  type ConfidenceGateResult,
+} from "./decide/confidence-gate";
+export {
+  hasExplicitWorkerOverride,
+  selectSpecialistWorkers,
+  SPECIALIST_ACTIVATION_THRESHOLD,
+} from "./decide/worker-selector";
 export {
   enrichDecidedFeatureText,
   extractFreeformUiSpec,
