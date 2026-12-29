@@ -73,6 +73,7 @@ export {
   compileAttributeTree,
   type CompileAttributeTreeOptions,
   type CompileAttributeTreeResult,
+  type CompileStageTimings,
   type CompileTimingsMs,
   type WaveFlushEvent,
 } from "./build-compiler";

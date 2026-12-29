@@ -25,7 +25,7 @@ function pascalCase(value: string): string {
 
 /** One valid, typed usage snippet per component family. */
 const PLACEHOLDER_USAGE: Record<string, string> = {
-  card: `<Card><CardHeader><CardTitle>Slot</CardTitle><CardContent>…</CardContent></Card>`,
+  card: `<Card><CardHeader><CardTitle>Slot</CardTitle></CardHeader><CardContent>…</CardContent></Card>`,
   button: `<Button variant="outline">Action</Button>`,
   badge: `<Badge>status</Badge>`,
   input: `<Input placeholder="…" />`,

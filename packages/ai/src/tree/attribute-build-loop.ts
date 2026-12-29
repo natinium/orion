@@ -1,11 +1,8 @@
 import { EXIT_CODES, OrionError } from "@orionstack/core";
 import type { FreeformUiSpec } from "../extract/freeform-extractor";
-import { optionBool } from "../decide/answers";
 import { DecisionBatcher, type DecisionBatcherStats } from "../decide/decision-batcher";
 import {
   goalThresholdFor,
-  GOAL_COMPLETE_THRESHOLD,
-  GOAL_COMPLETE_THRESHOLD_GATES_GREEN,
   MAX_LOOP_STEPS,
   STALE_REPEAT_ACCEPT_THRESHOLD,
 } from "../decide/loop-constants";
@@ -372,5 +369,3 @@ export async function runAttributeBuildLoop(
     circuitBroken: false,
   };
 }
-
-export { GOAL_COMPLETE_THRESHOLD, GOAL_COMPLETE_THRESHOLD_GATES_GREEN, optionBool };

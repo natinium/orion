@@ -20,8 +20,6 @@ import { optionBool, optionChoice } from "../decide/answers";
 /** The Path A/B switch threshold (`grammar__path_covered`). */
 export const PATH_A_COVERAGE_THRESHOLD = 0.7;
 
-export { STALE_REPEAT_ACCEPT_THRESHOLD } from "../decide/loop-constants";
-
 /** Shell layout choices (generic, domain-agnostic). */
 export const SHELL_LAYOUTS = [
   "centered_container",
@@ -290,7 +288,7 @@ export async function expandAttributeUiTree(
               : "mode decided path_b",
         }
       : {}),
-    answers,
+    answers: { ...answers, ...containers.answers },
   };
   // Field-derivation sanity for the boolean-field presentation (spec-driven).
   void specBooleanFields;

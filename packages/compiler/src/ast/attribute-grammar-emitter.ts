@@ -1,5 +1,3 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import type { AttributeUiTree } from "@orionstack/ai";
 import type { VirtualFileSystem } from "../vfs";
 
@@ -24,16 +22,6 @@ import type { VirtualFileSystem } from "../vfs";
  * selects) and `tree.fields` (name/label/kind) — the SAME emitter compiles
  * a Todo checklist, an invoice register, or a hotel booking log.
  */
-
-/** Real shadcn button cva variants (type-safe clamp). */
-const BUTTON_VARIANTS = [
-  "default",
-  "destructive",
-  "outline",
-  "secondary",
-  "ghost",
-  "link",
-] as const;
 
 /** Tailwind max-width class per bucket. */
 const MAX_WIDTH_CLASS: Record<string, string> = {
@@ -137,14 +125,27 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const showStats = tree.hasStats && stage === "complete";
   const showFormRegion = showForm;
   const usesClientState = showDisplay || showFormRegion;
+  const usesState = usesClientState;
+  const usesEffect = usesClientState;
+  const usesMemo = showDisplay;
+  const usesCallback = showFormRegion || showDisplay;
   const imports: string[] = [];
   const body: string[] = [];
 
   // ── Imports (exactly the decided components) ──────────────────────────
-  imports.push('import { useCallback, useEffect, useMemo, useState } from "react";');
+  const hookNames: string[] = [];
+  if (usesState) hookNames.push("useState");
+  if (usesEffect) hookNames.push("useEffect");
+  if (usesMemo) hookNames.push("useMemo");
+  if (usesCallback) hookNames.push("useCallback");
+  if (hookNames.length > 0) {
+    imports.push(`import { ${hookNames.join(", ")} } from "react";`);
+  }
   if (has(tree, "card") && tree.surface === "card") {
     imports.push(
-      'import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";',
+      tree.subtitle === undefined
+        ? 'import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";'
+        : 'import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";',
     );
   }
   if (has(tree, "input") && showFormRegion && textFields.length > 0) {
@@ -161,10 +162,19 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   if (has(tree, "button") && showFormRegion) {
     imports.push('import { Button } from "@/components/ui/button";');
   }
-  if (has(tree, "checkbox") && showDisplay) {
+  if (
+    has(tree, "checkbox") &&
+    showDisplay &&
+    (tree.collectionView === "row_list" || (showFormRegion && tree.formEngine !== "tanstack_form"))
+  ) {
     imports.push('import { Checkbox } from "@/components/ui/checkbox";');
   }
-  if (has(tree, "badge") && showDisplay && enumFields.length > 0) {
+  if (
+    has(tree, "badge") &&
+    showDisplay &&
+    enumFields.length > 0 &&
+    tree.collectionView === "row_list"
+  ) {
     imports.push('import { Badge } from "@/components/ui/badge";');
   }
   if (has(tree, "tabs") && showTabs) {
@@ -178,8 +188,10 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   }
   if (tree.collectionView === "data_table" && showDisplay) {
     imports.push(
-      'import { getCoreRowModel, getSortedRowModel, useReactTable, type ColumnDef, type SortingState } from "@tanstack/react-table";',
+      'import { getCoreRowModel, getSortedRowModel, useLegacyTable, type LegacyColumnDef, type LegacyRow } from "@tanstack/react-table/legacy";',
     );
+    // SortingState rides the legacy subpath's own declaration files.
+    void 0;
   }
 
   // ── Item type + state ─────────────────────────────────────────────────
@@ -225,9 +237,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
     if (showTabs) {
       body.push(`  const [activeFilter, setActiveFilter] = useState<string>("all");`);
     }
-    if (tree.collectionView === "data_table" && showDisplay) {
-      body.push(`  const [sorting, setSorting] = useState<SortingState>([]);`);
-    }
+
     body.push("");
     body.push(
       `  useEffect(() => {`,
@@ -311,7 +321,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   }
 
   // ── Toggle / remove handlers (presentation from DECIDED components) ───
-  if (showDisplay && booleanFields.length > 0) {
+  if (showDisplay && booleanFields.length > 0 && tree.collectionView === "row_list") {
     const firstBoolean = booleanFields[0] as { name: string };
     body.push(`  const toggleBooleanField = useCallback((id: string) => {`);
     body.push(
@@ -319,7 +329,11 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
     );
     body.push(`  }, []);`, "");
   }
-  if (showDisplay && has(tree, "button")) {
+  if (
+    showDisplay &&
+    has(tree, "button") &&
+    (tree.collectionView === "row_list" || tree.collectionView === "data_table")
+  ) {
     body.push(
       `  const removeItem = useCallback((id: string) => {`,
       `    setItems((current) => current.filter((item) => item.id !== id));`,
@@ -330,7 +344,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
 
   // ── TanStack Table columns (generic, field-driven) ────────────────────
   if (tree.collectionView === "data_table" && showDisplay) {
-    body.push(`  const columns = useMemo<ColumnDef<${Item}>[]>(() => [`);
+    body.push(`  const columns = useMemo<LegacyColumnDef<${Item}>[]>(() => [`);
     for (const field of tree.fields) {
       body.push(`    {`);
       body.push(`      accessorKey: ${str(camelCase(field.name))},`);
@@ -338,16 +352,21 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
       body.push(`    },`);
     }
     if (has(tree, "button")) {
-      body.push(`    {`, `      id: "actions",`, `      header: "",`, `      cell: ({ row }) => (`);
       body.push(
+        `    {`,
+        `      id: "actions",`,
+        `      header: "",`,
+        `      cell: ({ row }: { row: LegacyRow<${Item}> }) => (`,
         `        <Button variant="ghost" size="sm" onClick={() => removeItem(row.original.id)}>`,
+        `          Remove`,
+        `        </Button>`,
+        `      ),`,
+        `    },`,
       );
-      body.push(`          Remove`, `        </Button>`, `      ),`, `    },`);
     }
     body.push(`  ], [removeItem]);`, "");
-    body.push(`  const table = useReactTable({`);
+    body.push(`  const table = useLegacyTable({`);
     body.push(`    data: filteredItems,`, `    columns,`);
-    body.push(`    state: { sorting },`, `    onSortingChange: setSorting,`);
     body.push(
       `    getCoreRowModel: getCoreRowModel(),`,
       `    getSortedRowModel: getSortedRowModel(),`,
@@ -414,7 +433,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
     );
     if (tree.formEngine === "tanstack_form") {
       body.push(
-        `          onSubmit={(event) => {`,
+        `          onSubmit={(event: { preventDefault(): void }) => {`,
         `            event.preventDefault();`,
         `            void form.handleSubmit();`,
         `          }}`,
@@ -422,7 +441,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
       );
     } else {
       body.push(
-        `          onSubmit={(event) => {`,
+        `          onSubmit={(event: { preventDefault(): void }) => {`,
         `            event.preventDefault();`,
         `            addItem();`,
         `          }}`,
@@ -507,7 +526,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
       body.push(`              id=${str(fieldId)}`);
       body.push(`              value={draft[${str(field.name)}] ?? ""}`);
       body.push(
-        `              onChange={(event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => updateDraft(${str(field.name)}, event.target.value)}`,
+        `              onChange={(event: { target: { value: string } }) => updateDraft(${str(field.name)}, event.target.value)}`,
       );
       body.push(`              placeholder=${str(tree.inputPlaceholder)}`);
       body.push(`            />`);
@@ -564,7 +583,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
       body.push(`              <tr key={row.id} className="border-b">`);
       body.push(`                {row.getVisibleCells().map((cell) => (`);
       body.push(
-        `                  <td key={cell.id} className="p-4 align-middle">{cell.renderValue() as React.ReactNode}</td>`,
+        `                  <td key={cell.id} className="p-4 align-middle">{String(cell.renderValue() ?? "")}</td>`,
       );
       body.push(`                ))}`);
       body.push(`              </tr>`);
@@ -681,7 +700,7 @@ function emitWorkspaceTest(tree: AttributeUiTree, workspaceComponent: string): s
   return [
     `// Machine-managed by \`orion build\` — regenerated for the compiled`,
     `// workspace. Remove this marker line to own the file by hand.`,
-    `import { render, screen } from "@testing-library/react";`,
+    `import { render } from "@testing-library/react";`,
     `import { describe, expect, it } from "vitest";`,
     `import { ${workspaceComponent} } from "../components/${tree.entityName}-workspace";`,
     "",
@@ -714,23 +733,3 @@ function escapeJsx(value: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
-
-/** Writes the emitted files straight to disk (Path B + smoke helpers). */
-export function writeEmittedFiles(
-  projectRoot: string,
-  files: Readonly<Record<string, string>>,
-): void {
-  for (const [relPath, content] of Object.entries(files)) {
-    const absolute = join(projectRoot, relPath);
-    mkdirSync(dirname2(absolute), { recursive: true });
-    writeFileSync(absolute, content);
-  }
-}
-
-function dirname2(path: string): string {
-  const segments = path.split("/");
-  segments.pop();
-  return segments.join("/");
-}
-
-export { BUTTON_VARIANTS, pascalCase };
