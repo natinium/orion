@@ -21,6 +21,7 @@ export default defineConfig({
       "bench/vitest.config.ts",
       "scripts/vitest.config.ts",
       "packages/core/vitest.config.ts",
+      "packages/recipes/vitest.config.ts",
       "packages/next/vitest.config.ts",
       "packages/adapters/vitest.config.ts",
       "packages/compiler/vitest.config.ts",
@@ -36,6 +37,7 @@ export default defineConfig({
       reporter: ["text", "json-summary", "json"],
       include: [
         "packages/core/src/**",
+        "packages/recipes/src/**",
         "packages/next/src/**",
         "packages/adapters/src/**",
         "packages/compiler/src/**",
@@ -59,6 +61,7 @@ export default defineConfig({
         "packages/*/src/index.ts",
         // Pure type-only modules: zero runtime branches by construction.
         "packages/core/src/types/context.ts",
+        "packages/core/src/types/recipe.ts",
         "packages/core/src/types/infer.ts",
         "packages/adapters/src/types.ts",
         // Constant-only identity modules.

@@ -22,7 +22,10 @@
     },
     "packages/compiler": {
       "ignoreDependencies": ["create-next-app", "oxfmt", "cn", "radix-ui"],
-      "ignore": ["overlays/**"]
+      "ignore": []
+    },
+    "packages/recipes": {
+      "entry": ["src/index.ts"]
     }
   },
   "ignore": [

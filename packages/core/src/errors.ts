@@ -26,6 +26,11 @@ export type OrionErrorCode =
   | "MISSING_API_KEY"
   | "MISSING_REQUIRED_FLAGS"
   | "PATH_VIOLATION"
+  // Task 11A STEP 1 — recipe engine failure surface.
+  | "RECIPE_CAPABILITY_DENIED"
+  | "RECIPE_NO_MATCHING_TARGET"
+  | "RECIPE_VERIFY_FAILED"
+  | "RECIPE_CYCLE_DETECTED"
   // Task 10H STEP 1 — dev-server lifecycle failure surface.
   | "PORT_IN_USE"
   | "DEV_SERVER_EXITED"

@@ -15,6 +15,7 @@ const config: UserConfig = {
         "repo",
         "core",
         "exec",
+        "recipes",
         "adapters",
         "registry",
         "compiler",

@@ -1,0 +1,6 @@
+{
+  "name": "orion-recipe-oxc-quality",
+  "version": "1.0.0",
+  "private": true,
+  "orionRecipe": "./recipe.json"
+}

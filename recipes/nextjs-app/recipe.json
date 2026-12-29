@@ -1,0 +1,130 @@
+{
+  "id": "nextjs-app",
+  "version": "1.0.0",
+  "category": "framework",
+  "description": "Scaffolds a production Next.js App Router project by driving the OFFICIAL create-next-app CLI with decided flags, then patches the pipeline-required tsconfig/manifest guarantees. Leaves every official file byte-identical.",
+  "optionsSchema": {
+    "type": "object",
+    "properties": {
+      "cnaBin": {
+        "type": "string",
+        "description": "Absolute path of the resolved official create-next-app JS entry"
+      },
+      "projectName": { "type": "string" },
+      "flags": { "type": "array", "items": { "type": "string" } },
+      "nodeEngine": { "type": "string" },
+      "typescript": { "type": "string" },
+      "typesNode": { "type": "string" },
+      "typesReact": { "type": "string" },
+      "typesReactDom": { "type": "string" },
+      "tailwindcss": { "type": "string" },
+      "tailwindTurbopack": { "type": "string" },
+      "tsCompilerOptions": { "type": "object" }
+    },
+    "required": ["cnaBin", "projectName", "flags"]
+  },
+  "capabilities": {
+    "exec": ["node"],
+    "write": [
+      "package.json",
+      "tsconfig.json",
+      "next.config.ts",
+      "next-env.d.ts",
+      "postcss.config.mjs",
+      "eslint.config.mjs",
+      ".gitignore",
+      "README.md",
+      "AGENTS.md",
+      "src/**",
+      "public/**"
+    ]
+  },
+  "installsAfter": [],
+  "targets": [
+    {
+      "id": "default",
+      "description": "An empty staging directory that becomes the project root",
+      "detect": {
+        "kind": "any",
+        "predicates": [
+          { "kind": "hasFile", "path": "package.json" },
+          { "kind": "not", "predicate": { "kind": "hasFile", "path": "package.json" } }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "exec",
+          "id": "official-create-next-app",
+          "command": "node",
+          "args": ["{{options.cnaBin}}", ".", "{{...options.flags}}"],
+          "timeoutMs": 180000
+        },
+        {
+          "kind": "patch_json",
+          "id": "manifest-project-identity",
+          "path": "package.json",
+          "merge": {
+            "name": "{{options.projectName}}",
+            "private": true,
+            "engines": { "node": "{{options.nodeEngine}}" }
+          }
+        },
+        {
+          "kind": "patch_json",
+          "id": "tsconfig-pipeline-guarantees",
+          "path": "tsconfig.json",
+          "merge": {
+            "compilerOptions": "{{options.tsCompilerOptions}}",
+            "exclude": ["node_modules", ".next/dev"]
+          }
+        },
+        {
+          "kind": "ensure_deps",
+          "id": "pipeline-version-pins",
+          "dependencies": {
+            "tailwindcss": "{{options.tailwindcss}}",
+            "@tailwindcss/turbopack": "{{options.tailwindTurbopack}}"
+          },
+          "devDependencies": {
+            "typescript": "{{options.typescript}}",
+            "@types/node": "{{options.typesNode}}",
+            "@types/react": "{{options.typesReact}}",
+            "@types/react-dom": "{{options.typesReactDom}}"
+          }
+        },
+        {
+          "kind": "write_file",
+          "id": "orion-proxy-stub",
+          "path": "src/proxy.ts",
+          "overwrite": "if_pristine",
+          "content": "import { NextResponse, type NextRequest } from \"next/server\";\n\n/**\n * Routing-only proxy stub. This file is NEVER an authorization boundary:\n * it must not import auth, databases, or session code. It exists so the\n * request pipeline has a stable routing/headers seam.\n */\nexport function proxy(_request: NextRequest) {\n  return NextResponse.next();\n}\n"
+        }
+      ],
+      "verify": [
+        { "kind": "json_has_dep", "path": "package.json", "allOf": ["next", "react", "react-dom"] },
+        { "kind": "file_exists", "path": "next.config.ts" },
+        { "kind": "file_exists", "path": ".gitignore" },
+        { "kind": "file_exists", "anyOf": ["src/app/layout.tsx", "app/layout.tsx"] },
+        { "kind": "file_exists", "anyOf": ["src/app/globals.css", "app/globals.css"] },
+        {
+          "kind": "json_path_equals",
+          "path": "package.json",
+          "pointer": "/engines/node",
+          "expected": "{{options.nodeEngine}}"
+        },
+        {
+          "kind": "json_path_equals",
+          "path": "package.json",
+          "pointer": "/devDependencies/typescript",
+          "expected": "{{options.typescript}}"
+        },
+        {
+          "kind": "json_path_equals",
+          "path": "package.json",
+          "pointer": "/name",
+          "expected": "{{options.projectName}}"
+        }
+      ]
+    }
+  ]
+}
