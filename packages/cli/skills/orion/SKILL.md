@@ -57,7 +57,21 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
   line on stderr prints the exact live URL (`⚡ HMR Wave 1/4: … →
   http://127.0.0.1:3001`).
 
-## 2. FreeformUiSpec — pass `--spec` for deterministic builds
+## 2. Rich context (`--context`) — better decisions, better UI
+
+When the user gives brand/audience/visual context, pass it as a JSON object
+so the Wave 0 worker selection and every worker decision see it:
+
+```bash
+orion build "<prompt>" --context '{"brandMood":"warm minimal","targetAudience":"students","visualDirection":"soft rounded, generous spacing"}' --json
+```
+
+Fields (all optional except `prompt`, which the positional prompt fills):
+`brandMood`, `targetAudience`, `visualDirection`, `projectType`,
+`domainConstraints` (string[]), `existingFilesSummary`, `customInstructions`.
+An explicit `--workers style-theme,ui-tree` override skips Wave 0 scoring.
+
+## 3. FreeformUiSpec — pass `--spec` for deterministic builds
 
 ```json
 {
@@ -83,7 +97,7 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
 `createdAt` are built in automatically (duplicates are dropped safely).
 `subtitle` and `filterLabels` are optional.
 
-## 3. Recipe library (inspect the capability-sandboxed tool recipes)
+## 4. Recipe library (inspect the capability-sandboxed tool recipes)
 
 ```bash
 orion recipe list --json          # discovered recipes + hierarchical targets
@@ -91,7 +105,7 @@ orion recipe inspect shadcn --json  # full target/step/verify[] contract
 orion recipe run nextjs-app --dry-run   # compose the plan without executing
 ```
 
-## 4. Hard rules
+## 5. Hard rules
 
 - Do NOT manually edit generated UI files when `orion build` succeeds.
 - If `orion check --json` passes, DONE — summarize the live URL

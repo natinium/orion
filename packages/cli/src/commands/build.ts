@@ -1,4 +1,5 @@
-import { EXIT_CODES, OrionError, PINNED_VERSIONS } from "@orionstack/core";
+import { EXIT_CODES, OrionError, PINNED_VERSIONS, type RichContextPacket } from "@orionstack/core";
+import { runOrchestratedBuild } from "@orionstack/harness";
 import { buildUnifiedOptionRegistry } from "@orionstack/adapters";
 import { compileDecidedTree } from "@orionstack/compiler";
 import {
@@ -30,6 +31,12 @@ import { writeJsonData } from "../io";
  */
 
 export interface BuildCommandOptions {
+  /**
+   * Task 11B STEP 4: rich context packet (inline JSON or file path) from
+   * the calling agent — brand mood, audience, visual direction, domain
+   * constraints feed the Wave 0 selection + worker decisions.
+   */
+  readonly context?: string;
   readonly diff?: boolean;
   readonly dryRun?: boolean;
   readonly json?: boolean;
@@ -46,6 +53,8 @@ export interface BuildCommandOptions {
    */
   readonly progressive?: boolean;
   readonly spec?: string;
+  /** Task 11B STEP 4: explicit specialist-worker override (comma list). */
+  readonly workers?: string;
   readonly watch?: boolean;
 }
 
@@ -59,12 +68,60 @@ export interface BuildCommandDeps {
   readonly createRegistry?: typeof createOrionGoogleRegistry;
   /** Loop runner override (tests inject a deterministic fake). */
   readonly runLoop?: typeof runDecisionBuildLoop;
+  /**
+   * Task 11B STEP 4: orchestrator runner override — tests inject a fake
+   * that simply delegates to hooks.buildUi so the injected fake loop runs
+   * without any real Wave 0 decision call.
+   */
+  readonly runOrchestrator?: typeof runOrchestratedBuild;
   /** Gate runner override (tests avoid real oxlint/tsc). */
   readonly runGate?: (cwd: string, gate: "lint" | "typecheck") => { ok: boolean; output: string };
   /** shadcn registry fetch override (tests stay fully offline). */
   readonly fetchFn?: typeof fetch;
   /** Dev-server supervisor factory override (tests inject a fake). */
   readonly startDevServer?: typeof import("@orionstack/harness").startDevServer;
+}
+
+/**
+ * Parses `--context <jsonOrFile>` into a RichContextPacket: inline JSON or
+ * a file path. The prompt field defaults from the positional prompt when
+ * absent, so `orion build "<prompt>" --context ctx.json` reads naturally.
+ */
+function loadRichContext(raw: string, fallbackPrompt: string): RichContextPacket {
+  const trimmed = raw.trim();
+  const parsed = (trimmed.startsWith("{")
+    ? (JSON.parse(trimmed) as unknown)
+    : existsSync(trimmed)
+      ? (JSON.parse(readFileSync(trimmed, "utf8")) as unknown)
+      : (() => {
+          throw new OrionError(`Context file not found: ${trimmed}`, {
+            code: "MISSING_REQUIRED_FLAGS",
+            exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+            fixCommand: 'orion build "<prompt>" --context <ctx.json>',
+          });
+        })()) as unknown as RichContextPacket;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new OrionError("The --context payload must be a JSON object (RichContextPacket).", {
+      code: "CONFIG_INVALID",
+    });
+  }
+  const record = parsed as unknown as Record<string, unknown>;
+  if (typeof record["prompt"] !== "string" || (record["prompt"] as string).trim() === "") {
+    record["prompt"] = fallbackPrompt;
+  }
+  return record as unknown as RichContextPacket;
+}
+
+/** Parses `--workers "a,b,c"` into a clean id list. */
+function parseWorkers(raw: string | undefined): readonly string[] | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const ids = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  return ids.length === 0 ? undefined : ids;
 }
 
 /** Parses `--spec <jsonOrFile>`: inline JSON object or a file path. */
@@ -305,103 +362,197 @@ export async function runBuild(
     devServer?.url ??
     (recordedEndpoint !== undefined ? `http://127.0.0.1:${recordedEndpoint.port}` : undefined);
 
+  // Task 11B STEP 4: the ORCHESTRATOR wraps the proven decision loop —
+  // Wave 0 selects the specialist workers, worker questions coalesce
+  // through the batcher, shared-resource commits serialize through the
+  // lock manager, and verification runs in true parallel.
+  const richContext: RichContextPacket =
+    options.context === undefined
+      ? { prompt: promptText === "" ? "Build the requested UI." : promptText }
+      : loadRichContext(
+          options.context,
+          promptText === "" ? "Build the requested UI." : promptText,
+        );
+  const explicitWorkers = parseWorkers(options.workers);
+  if (explicitWorkers !== undefined) {
+    io.stderr(`◆ explicit workers: ${explicitWorkers.join(", ")}\n`);
+  }
+
+  // The compiler-backed recipe option resolver (host-owned tool knowledge).
+  const compiler = await import("@orionstack/compiler");
+  const recipeOptionsResolver = async (recipeId: string): Promise<Record<string, unknown>> => {
+    if (recipeId === "nextjs-app") {
+      const { DEFAULT_SCAFFOLD_DECISIONS } = await import("@orionstack/ai");
+      return {
+        cnaBin: compiler.resolveCreateNextAppBin(),
+        projectRoot,
+        projectName: "",
+        flags: compiler.officialCnaFlags(DEFAULT_SCAFFOLD_DECISIONS),
+      };
+    }
+    if (recipeId === "shadcn") {
+      return { shadcnBin: compiler.resolveShadcnBin(), projectRoot, style: "nova", base: "radix" };
+    }
+    return {};
+  };
+  const builtinRecipesDir = compiler.resolveBuiltinRecipesDir();
+
   try {
     // Task 10E STEP 2: files the loop itself wrote in earlier steps may be
     // updated again by later steps without tripping the user-owned guard.
     const loopOwnedPaths = new Set<string>();
-    const result: DecisionLoopResult = await runLoop({
-      prompt: promptText === "" ? "Build the requested UI." : promptText,
-      ...(specInput === undefined
-        ? {}
-        : {
-            spec: specInput as never,
-          }),
-      options: registrySnapshot.options,
-      decisionModel: registry.decisionModel,
-      decisionModelId: registry.decisionModelId,
-      extractModel: registry.extractModel,
-      extractModelId: registry.extractModelId,
-      // Task 10F STEP 3: automatic lite→flash fallback (absent when the
-      // caller pinned ORION_EXTRACT_MODEL / an explicit id).
-      ...(registry.extractFallbackModel === undefined
-        ? {}
-        : {
-            extractFallbackModel: registry.extractFallbackModel,
-            extractFallbackModelId: registry.extractFallbackModelId,
-          }),
-      ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
-      ...(devServer === undefined ? {} : { probeUrl: devServer.url }),
-      callbacks: {
-        // Task 10F STEP 4: `CompileDecidedTreeResult` carries `timings` in the
-        // exact loop shape — returning it directly propagates shadcn/install/
-        // emit/oxfmt/flush stage timings into the run telemetry structurally
-        // (the Round 2 mapping gap reported them all as `0`).
-        compile: async (tree, step): Promise<LoopCompileResult> => {
-          io.stderr(
-            `◆ step ${step + 1}: compiling decided tree (shadcn cache → JSX emit → theme)\n`,
-          );
-          const compiled = await compileDecidedTree({
+    let loopResult: DecisionLoopResult | undefined;
+    const runOrchestrator = deps.runOrchestrator ?? runOrchestratedBuild;
+    const orchestrated = await runOrchestrator({
+      projectRoot,
+      richContext,
+      model: registry.decisionModel,
+      modelId: registry.decisionModelId,
+      ...(explicitWorkers === undefined ? {} : { explicitWorkers }),
+      ...(options.watch === true ? { watch: true } : {}),
+      ...(options.open === true ? { open: true } : {}),
+      ...(options.dryRun === true ? { dryRun: true } : {}),
+      verify: {
+        lint: false,
+        typecheck: false,
+        formatCheck: false,
+        // The loop's own gates cover lint/tsc per step; the orchestrator's
+        // Stage 4 adds the live HTTP probe when a dev server paints.
+        ...(liveWaveUrl === undefined ? {} : { probeUrl: liveWaveUrl }),
+      },
+      hooks: {
+        recipeOptionsResolver,
+        builtinDir: builtinRecipesDir,
+        startDevServer: async (hookOptions) => {
+          const started = await harness.startDetachedDevServer({
             projectRoot,
-            tree,
-            dryRun: options.dryRun === true,
-            diff: options.diff === true,
-            overwrite: options.overwrite === true,
-            noInstall: options.noInstall === true,
-            ...(deps.fetchFn === undefined ? {} : { fetchFn: deps.fetchFn }),
-            ...(loopOwnedPaths.size === 0 ? {} : { loopOwnedPaths: [...loopOwnedPaths] }),
-            // Task 10G STEP 4: progressive live HMR waves + per-wave stderr.
-            ...(progressive ? { progressive: true } : {}),
-            ...(progressive
-              ? {
-                  onWaveFlush: (event) => {
-                    io.stderr(
-                      `⚡ HMR Wave ${event.wave}/${event.totalWaves}: ${event.label}` +
-                        (liveWaveUrl === undefined ? "\n" : ` → ${liveWaveUrl}\n`),
-                    );
-                  },
-                }
-              : {}),
+            open: hookOptions.open,
           });
-          // Task 10H STEP 1: Wave 4 completes the workspace — confirm the
-          // live URL actually answers a healthy HTTP 200 app render.
-          if (progressive && liveWaveUrl !== undefined && recordedEndpoint !== undefined) {
-            const waveHealth = await harness.probeHealthUrl(liveWaveUrl);
-            io.stderr(
-              waveHealth.ok
-                ? `⚡ live check: HTTP ${waveHealth.status} — the app is painting at ${liveWaveUrl}\n`
-                : `⚠ live check failed: ${liveWaveUrl} answered ${waveHealth.status} (error overlay: ${waveHealth.hasNextErrorOverlay ? "yes" : "no"})\n`,
-            );
-          }
-          for (const path of [
-            ...compiled.flush.written,
-            ...compiled.flush.updated,
-            ...compiled.flush.merged.map((entry) => entry.path),
-          ]) {
-            loopOwnedPaths.add(path);
-          }
-          return compiled;
+          return { url: started.url, pid: started.pid, logPath: started.logPath };
         },
-        verifyLint: async () => {
-          return runGate(projectRoot, "lint");
-        },
-        verifyTypecheck: async () => {
-          return runGate(projectRoot, "typecheck");
-        },
-        ...(devServer === undefined
-          ? {}
-          : {
-              probeHttp: async (url) => {
-                const health = await devServer.probeHealth(
-                  url.startsWith("http") ? url.replace(devServer.url, "") : url,
+        buildUi: async (hookCtx) => {
+          const result: DecisionLoopResult = await runLoop({
+            prompt: hookCtx.richContext.prompt,
+            ...(specInput === undefined
+              ? {}
+              : {
+                  spec: specInput as never,
+                }),
+            options: registrySnapshot.options,
+            decisionModel: registry.decisionModel,
+            decisionModelId: registry.decisionModelId,
+            extractModel: registry.extractModel,
+            extractModelId: registry.extractModelId,
+            // Task 10F STEP 3: automatic lite→flash fallback (absent when the
+            // caller pinned ORION_EXTRACT_MODEL / an explicit id).
+            ...(registry.extractFallbackModel === undefined
+              ? {}
+              : {
+                  extractFallbackModel: registry.extractFallbackModel,
+                  extractFallbackModelId: registry.extractFallbackModelId,
+                }),
+            ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
+            ...(devServer === undefined ? {} : { probeUrl: devServer.url }),
+            callbacks: {
+              // Task 10F STEP 4: `CompileDecidedTreeResult` carries `timings` in the
+              // exact loop shape — returning it directly propagates shadcn/install/
+              // emit/oxfmt/flush stage timings into the run telemetry structurally
+              // (the Round 2 mapping gap reported them all as `0`).
+              compile: async (tree, step): Promise<LoopCompileResult> => {
+                io.stderr(
+                  `◆ step ${step + 1}: compiling decided tree (shadcn cache → JSX emit → theme)\n`,
                 );
-                return health;
+                const compiled = await compileDecidedTree({
+                  projectRoot,
+                  tree,
+                  dryRun: options.dryRun === true,
+                  diff: options.diff === true,
+                  overwrite: options.overwrite === true,
+                  noInstall: options.noInstall === true,
+                  ...(deps.fetchFn === undefined ? {} : { fetchFn: deps.fetchFn }),
+                  ...(loopOwnedPaths.size === 0 ? {} : { loopOwnedPaths: [...loopOwnedPaths] }),
+                  // Task 10G STEP 4: progressive live HMR waves + per-wave stderr.
+                  ...(progressive ? { progressive: true } : {}),
+                  ...(progressive
+                    ? {
+                        onWaveFlush: (event) => {
+                          io.stderr(
+                            `⚡ HMR Wave ${event.wave}/${event.totalWaves}: ${event.label}` +
+                              (liveWaveUrl === undefined ? "\n" : ` → ${liveWaveUrl}\n`),
+                          );
+                        },
+                      }
+                    : {}),
+                });
+                // Task 10H STEP 1: Wave 4 completes the workspace — confirm the
+                // live URL actually answers a healthy HTTP 200 app render.
+                if (progressive && liveWaveUrl !== undefined && recordedEndpoint !== undefined) {
+                  const waveHealth = await harness.probeHealthUrl(liveWaveUrl);
+                  io.stderr(
+                    waveHealth.ok
+                      ? `⚡ live check: HTTP ${waveHealth.status} — the app is painting at ${liveWaveUrl}\n`
+                      : `⚠ live check failed: ${liveWaveUrl} answered ${waveHealth.status} (error overlay: ${waveHealth.hasNextErrorOverlay ? "yes" : "no"})\n`,
+                  );
+                }
+                for (const path of [
+                  ...compiled.flush.written,
+                  ...compiled.flush.updated,
+                  ...compiled.flush.merged.map((entry) => entry.path),
+                ]) {
+                  loopOwnedPaths.add(path);
+                }
+                return compiled;
               },
-            }),
-        onStep: (entry) => {
-          io.stderr(`${describeStep(entry)}\n`);
+              verifyLint: async () => {
+                return runGate(projectRoot, "lint");
+              },
+              verifyTypecheck: async () => {
+                return runGate(projectRoot, "typecheck");
+              },
+              ...(devServer === undefined
+                ? {}
+                : {
+                    probeHttp: async (url) => {
+                      const health = await devServer.probeHealth(
+                        url.startsWith("http") ? url.replace(devServer.url, "") : url,
+                      );
+                      return health;
+                    },
+                  }),
+              onStep: (entry) => {
+                io.stderr(`${describeStep(entry)}\n`);
+              },
+            },
+          });
+          loopResult = result;
+          return { ok: result.done, files: [...result.files], done: result.done };
         },
       },
     });
+    const result: DecisionLoopResult = await (async () => {
+      if (loopResult !== undefined) {
+        return loopResult;
+      }
+      // Non-UI orchestration (ui-tree skipped): the loop never ran — surface
+      // an honest no-UI-built result with the orchestrator's verification.
+      return {
+        done: orchestrated.done,
+        reason: orchestrated.done
+          ? "orchestration verified (no UI build requested)"
+          : "orchestration verification failed",
+        files: [...orchestrated.files],
+        steps: [],
+        timings: {
+          totalMs: 0,
+          extractMs: 0,
+          decisionMs: 0,
+          compileMs: 0,
+          verifyMs: orchestrated.verification.totalMs,
+        },
+        extractTelemetry: undefined,
+        circuitBroken: false,
+      } as unknown as DecisionLoopResult;
+    })();
 
     if (isJsonRequested(options)) {
       // Compact decision record for harness/bench consumers: the exact
@@ -428,6 +579,10 @@ export async function runBuild(
           steps: result.steps,
           timings: result.timings,
           goalThreshold: result.steps.at(-1)?.goalThreshold ?? goalThresholdFor(true),
+          // Task 11B STEP 4: worker selection + batcher coalescing telemetry.
+          workers: orchestrated.workers,
+          batcher: orchestrated.batcher,
+          orchestratorLog: orchestrated.log,
           ...(result.extractTelemetry === undefined
             ? {}
             : { extractTelemetry: result.extractTelemetry }),
@@ -445,6 +600,12 @@ export async function runBuild(
       );
     } else {
       const lastThreshold = result.steps.at(-1)?.goalThreshold ?? goalThresholdFor(true);
+      io.stderr(
+        `◆ workers: core=[${orchestrated.workers.core.join(", ")}] selected=[${orchestrated.workers.selected.join(", ") || "none"}] skipped=[${orchestrated.workers.skipped.join(", ") || "none"}]\n`,
+      );
+      io.stderr(
+        `◆ batcher: ${orchestrated.batcher.totalQuestions} questions → ${orchestrated.batcher.apiCallsExecuted} API call(s) (${orchestrated.batcher.shards} shard(s))\n`,
+      );
       io.stderr(
         result.done
           ? `✔ build complete — ${result.files.length} file(s) verified (lint + tsc + goal ≥ ${lastThreshold}).\n`
