@@ -9,11 +9,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runBundledOxfmt } from "../format";
 import { OrionError, ORION_NODE_ENGINE, PINNED_VERSIONS } from "@orionstack/core";
+import { resolvePackageRoot } from "@orionstack/exec";
 import {
   discoverRecipes,
   executeRecipe,
@@ -201,22 +202,38 @@ export function resolveBuiltinRecipesDir(): string {
   }
   // Published installs: the built-in recipes bundle inside the
   // @orionstack/recipes package (a direct dependency of this one).
+  // Task 11C-Fix STEP 2: createRequire resolution is the AUTHORITATIVE
+  // candidate — the old `../../../recipes` relative fallback resolved to
+  // `node_modules/recipes` (nonexistent) inside nested installs like
+  // `node_modules/@orionstack/cli/node_modules/@orionstack/compiler/dist/`.
   try {
-    const req = createRequire(thisFile + "/index.js");
-    const recipesPkgDir = dirname(req.resolve("@orionstack/recipes/package.json"));
+    // Task 11C-Fix STEP 2: resolvePackageRoot walks up from the package's
+    // ENTRY point — `./package.json` subpath resolution throws inside
+    // packed installs (Orion exports maps expose only ".").
+    const recipesPkgDir = resolvePackageRoot(thisFile + "/index.js", "@orionstack/recipes");
     const bundledRecipes = join(recipesPkgDir, "dist", "builtin-recipes");
     if (existsSync(bundledRecipes)) {
       return bundledRecipes;
     }
-  } catch {
+  } catch (error) {
     // Resolution failure falls through to the monorepo-relative probe.
+    console.error(
+      `[orion] builtin-recipes createRequire resolution failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   return join(thisFile, "..", "..", "..", "recipes");
 }
 
-/** Directory of THIS compiled module (dist/ during runtime). */
+/**
+ * Directory of THIS compiled module (dist/ during runtime).
+ *
+ * Task 11C-Fix STEP 1: `fileURLToPath` is the ONLY correct URL→path
+ * conversion. `new URL(...).pathname` yields `/C:/Users/...` on Windows
+ * (leading slash → `\C:\...` breaks every fs API) — silently passing on
+ * Linux CI.
+ */
 function fileUrlToDirname(): string {
-  return dirname(decodeURIComponent(new URL(import.meta.url).pathname));
+  return dirname(fileURLToPath(import.meta.url));
 }
 
 /** Options per recipe id (pipeline pins live here, tool names stay in recipes). */

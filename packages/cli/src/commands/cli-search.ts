@@ -1,5 +1,9 @@
 import { EXIT_CODES } from "@orionstack/core";
-import { buildUnifiedOptionRegistry, createOptionSearch } from "@orionstack/adapters";
+import {
+  buildUnifiedOptionRegistry,
+  createOptionSearch,
+  narrowShadcnCatalog,
+} from "@orionstack/adapters";
 import { isJsonRequested } from "../command-context";
 import type { CommandContext } from "../command-context";
 import { writeJsonData } from "../io";
@@ -53,12 +57,31 @@ export async function runCliSearch(
   const { search } = createOptionSearch(snapshot.options);
   const hits = trimmed === "" ? [] : search(trimmed, limit);
 
+  // Task 11C-Fix STEP 3: the upstream shadcn catalog rides the same search
+  // surface — `shadcn_cmp__<name>` hits prove the snapshot resolves in THIS
+  // context (monorepo dev AND packed installs).
+  // The COMBINED hit list stays within the caller's limit: registry hits
+  // rank first, catalog candidates fill the remainder.
+  const catalogHits =
+    trimmed === "" || hits.length >= limit
+      ? []
+      : narrowShadcnCatalog({ prompt: trimmed, maxComponents: limit - hits.length })
+          .slice(0, limit - hits.length)
+          .map((candidate) => ({
+            key: candidate.key,
+            library: "shadcn-catalog",
+            instructions: candidate.description,
+            category: candidate.category,
+            score: 1,
+          }));
+  const combinedHits = [...hits, ...catalogHits];
+
   if (isJsonRequested(options)) {
     writeJsonData(io, "cli search", {
       libraries: snapshot.libraries,
       query: trimmed,
       totalOptions: snapshot.options.length,
-      hits,
+      hits: combinedHits,
     });
     return EXIT_CODES.OK;
   }
@@ -66,11 +89,11 @@ export async function runCliSearch(
   io.stderr(
     `◆ ${snapshot.options.length} reflected options from ${Object.keys(snapshot.libraries).sort().join(", ") || "(no libraries detected)"}\n`,
   );
-  if (hits.length === 0) {
+  if (combinedHits.length === 0) {
     io.stderr("  (no hits — try a broader query, e.g. `orion cli search radius`)\n");
     return EXIT_CODES.OK;
   }
-  for (const hit of hits) {
+  for (const hit of combinedHits) {
     io.stderr(`${renderHit(hit)}\n`);
   }
   return EXIT_CODES.OK;
