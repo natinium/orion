@@ -1,0 +1,455 @@
+{
+  "$comment": "Offline snapshot of the upstream shadcn registry index (ui.shadcn.com/r/index.json), enriched with descriptions/categories/tags for deterministic offline CI. Refresh with: node scripts/generate-shadcn-catalog.mjs --online (requires network).",
+  "snapshotVersion": 1,
+  "generatedFrom": "ui.shadcn.com/r/index.json",
+  "items": [
+    {
+      "name": "accordion",
+      "type": "registry:ui",
+      "description": "Displays an vertically stacked list of collapsible sections that expand and collapse to reveal hidden content.",
+      "category": "layout",
+      "tags": ["expand", "collapse", "faq", "sections"]
+    },
+    {
+      "name": "alert",
+      "type": "registry:ui",
+      "description": "Renders a prominent callout banner for attention-grabbing informational, warning, or success messages.",
+      "category": "feedback",
+      "tags": ["callout", "banner", "notice", "warning", "info"]
+    },
+    {
+      "name": "alert-dialog",
+      "type": "registry:ui",
+      "description": "Shows a modal dialog that interrupts the flow to confirm a critical action before proceeding.",
+      "category": "overlays",
+      "tags": ["confirm", "delete", "critical", "modal"]
+    },
+    {
+      "name": "aspect-ratio",
+      "type": "registry:ui",
+      "description": "Wraps media in a container that preserves a fixed width-to-height ratio.",
+      "category": "layout",
+      "tags": ["media", "image", "video", "ratio"]
+    },
+    {
+      "name": "attachment",
+      "type": "registry:ui",
+      "description": "Renders file attachment chips with previews for uploaded or referenced files.",
+      "category": "inputs",
+      "tags": ["file", "upload", "chip"]
+    },
+    {
+      "name": "avatar",
+      "type": "registry:ui",
+      "description": "Displays a user profile image, initials, or fallback icon in a circular frame.",
+      "category": "display",
+      "tags": ["user", "profile", "image", "photo", "initials"]
+    },
+    {
+      "name": "badge",
+      "type": "registry:ui",
+      "description": "Renders a small status descriptor or label pill for categorizing and highlighting items.",
+      "category": "display",
+      "tags": ["status", "label", "pill", "tag", "priority", "category", "chip"]
+    },
+    {
+      "name": "breadcrumb",
+      "type": "registry:ui",
+      "description": "Renders a trail of navigation links showing the current page's position in a hierarchy.",
+      "category": "navigation",
+      "tags": ["navigation", "hierarchy", "path", "trail"]
+    },
+    {
+      "name": "bubble",
+      "type": "registry:ui",
+      "description": "Renders a chat conversation bubble anchored to a sender avatar.",
+      "category": "feedback",
+      "tags": ["chat", "conversation", "sender"]
+    },
+    {
+      "name": "button",
+      "type": "registry:ui",
+      "description": "Renders clickable action buttons in multiple visual variants and sizes.",
+      "category": "inputs",
+      "tags": ["action", "click", "submit", "cta", "send"]
+    },
+    {
+      "name": "button-group",
+      "type": "registry:ui",
+      "description": "Groups related buttons into a connected segmented control row.",
+      "category": "inputs",
+      "tags": ["segmented", "toolbar", "group"]
+    },
+    {
+      "name": "calendar",
+      "type": "registry:ui",
+      "description": "Renders an interactive month-grid date picker for selecting single dates or date ranges.",
+      "category": "data",
+      "tags": ["date", "booking", "schedule", "month", "picker", "reservation", "range"]
+    },
+    {
+      "name": "card",
+      "type": "registry:ui",
+      "description": "Renders a bordered content container with header, title, description, content, and footer sections.",
+      "category": "layout",
+      "tags": ["container", "surface", "panel", "grid", "summary"]
+    },
+    {
+      "name": "carousel",
+      "type": "registry:ui",
+      "description": "Renders a horizontally scrolling slider region for cycling through items.",
+      "category": "data",
+      "tags": ["slider", "cycle", "swipe", "gallery"]
+    },
+    {
+      "name": "chart",
+      "type": "registry:ui",
+      "description": "Renders data visualizations such as bar, line, pie, and area charts from tabular data.",
+      "category": "data",
+      "tags": ["analytics", "graph", "bar", "line", "pie", "dashboard", "metrics", "visualization"]
+    },
+    {
+      "name": "checkbox",
+      "type": "registry:ui",
+      "description": "Renders a binary on/off toggle control that users can check or uncheck.",
+      "category": "inputs",
+      "tags": ["toggle", "check", "complete", "done", "task", "boolean", "select-items"]
+    },
+    {
+      "name": "code-block",
+      "type": "registry:ui",
+      "description": "Renders syntax-highlighted source code with an optional copy action.",
+      "category": "display",
+      "tags": ["code", "snippet", "syntax"]
+    },
+    {
+      "name": "collapsible",
+      "type": "registry:ui",
+      "description": "Toggles a section of content between visible and hidden with an animated reveal.",
+      "category": "layout",
+      "tags": ["expand", "reveal", "details"]
+    },
+    {
+      "name": "combobox",
+      "type": "registry:ui",
+      "description": "Renders a filterable input paired with a popup list for selecting one option from many.",
+      "category": "inputs",
+      "tags": ["search", "filter", "autocomplete", "dropdown"]
+    },
+    {
+      "name": "command",
+      "type": "registry:ui",
+      "description": "Renders a searchable command palette with grouped keyboard-navigable actions.",
+      "category": "navigation",
+      "tags": ["palette", "search", "shortcut", "actions"]
+    },
+    {
+      "name": "context-menu",
+      "type": "registry:ui",
+      "description": "Opens a menu of actions at the pointer position on right-click or long-press.",
+      "category": "overlays",
+      "tags": ["right-click", "menu", "actions"]
+    },
+    {
+      "name": "dialog",
+      "type": "registry:ui",
+      "description": "Renders a modal overlay window for focused content that blocks the page until dismissed.",
+      "category": "overlays",
+      "tags": ["modal", "popup", "detail", "edit", "booking"]
+    },
+    {
+      "name": "drawer",
+      "type": "registry:ui",
+      "description": "Renders a panel that slides in from the screen edge for supplementary content.",
+      "category": "overlays",
+      "tags": ["slide", "panel", "edge", "mobile"]
+    },
+    {
+      "name": "dropdown-menu",
+      "type": "registry:ui",
+      "description": "Opens a menu of actions or options from a trigger button.",
+      "category": "overlays",
+      "tags": ["menu", "actions", "options", "row-actions"]
+    },
+    {
+      "name": "empty",
+      "type": "registry:ui",
+      "description": "Renders a placeholder state with icon, title, and description when a collection has no items.",
+      "category": "feedback",
+      "tags": ["placeholder", "no-items", "blank", "onboarding"]
+    },
+    {
+      "name": "field",
+      "type": "registry:ui",
+      "description": "Renders labeled form field wrappers that pair inputs with labels, descriptions, and errors.",
+      "category": "inputs",
+      "tags": ["label", "error", "validation", "form"]
+    },
+    {
+      "name": "form",
+      "type": "registry:ui",
+      "description": "Renders accessible form primitives that wire field registration and validation messaging.",
+      "category": "inputs",
+      "tags": ["validation", "schema", "react-hook", "submit"]
+    },
+    {
+      "name": "hover-card",
+      "type": "registry:ui",
+      "description": "Shows a non-modal card with extra details when hovering a trigger element.",
+      "category": "overlays",
+      "tags": ["preview", "hover", "details"]
+    },
+    {
+      "name": "input",
+      "type": "registry:ui",
+      "description": "Renders a single-line text entry field for typed user input.",
+      "category": "inputs",
+      "tags": ["text", "entry", "add-item", "search", "title", "name"]
+    },
+    {
+      "name": "input-group",
+      "type": "registry:ui",
+      "description": "Composes inputs with leading/trailing addons such as icons, units, or buttons.",
+      "category": "inputs",
+      "tags": ["icon", "addon", "unit", "prefix"]
+    },
+    {
+      "name": "input-otp",
+      "type": "registry:ui",
+      "description": "Renders a one-time-code entry field of segmented character boxes.",
+      "category": "inputs",
+      "tags": ["otp", "code", "verification"]
+    },
+    {
+      "name": "item",
+      "type": "registry:ui",
+      "description": "Renders flexible list item primitives combining media, title, description, and actions.",
+      "category": "layout",
+      "tags": ["list", "row", "media", "actions"]
+    },
+    {
+      "name": "kbd",
+      "type": "registry:ui",
+      "description": "Renders keyboard shortcut keys in a styled monospace chip.",
+      "category": "display",
+      "tags": ["keyboard", "shortcut", "keys"]
+    },
+    {
+      "name": "label",
+      "type": "registry:ui",
+      "description": "Renders an accessible text label associated with a form control.",
+      "category": "inputs",
+      "tags": ["form", "caption"]
+    },
+    {
+      "name": "marker",
+      "type": "registry:ui",
+      "description": "Highlights or annotates specific text substrings inside content.",
+      "category": "display",
+      "tags": ["highlight", "annotate", "search-terms"]
+    },
+    {
+      "name": "menubar",
+      "type": "registry:ui",
+      "description": "Renders a horizontal bar of dropdown menus like a desktop application menu.",
+      "category": "navigation",
+      "tags": ["menu", "desktop", "application"]
+    },
+    {
+      "name": "message",
+      "type": "registry:ui",
+      "description": "Renders a chat or conversational message with avatar and metadata.",
+      "category": "feedback",
+      "tags": ["chat", "conversation", "bubble"]
+    },
+    {
+      "name": "message-scroller",
+      "type": "registry:ui",
+      "description": "Renders an auto-scrolling container for chat message streams.",
+      "category": "feedback",
+      "tags": ["chat", "stream", "auto-scroll"]
+    },
+    {
+      "name": "native-select",
+      "type": "registry:ui",
+      "description": "Renders the platform-native select dropdown styled to match the design system.",
+      "category": "inputs",
+      "tags": ["dropdown", "select", "platform"]
+    },
+    {
+      "name": "navigation-menu",
+      "type": "registry:ui",
+      "description": "Renders a horizontal site navigation with dropdown panels of links.",
+      "category": "navigation",
+      "tags": ["site", "header", "links", "nav"]
+    },
+    {
+      "name": "pagination",
+      "type": "registry:ui",
+      "description": "Renders page-number navigation controls for paged collections.",
+      "category": "navigation",
+      "tags": ["pages", "paged", "collection"]
+    },
+    {
+      "name": "popover",
+      "type": "registry:ui",
+      "description": "Opens a small anchored card of content when its trigger is activated.",
+      "category": "overlays",
+      "tags": ["anchored", "details", "popup"]
+    },
+    {
+      "name": "progress",
+      "type": "registry:ui",
+      "description": "Renders a horizontal bar indicating completion percentage of a task.",
+      "category": "feedback",
+      "tags": ["loading", "completion", "percent", "bar"]
+    },
+    {
+      "name": "questionnaire",
+      "type": "registry:ui",
+      "description": "Renders multi-question survey or quiz forms with structured answer inputs.",
+      "category": "inputs",
+      "tags": ["survey", "quiz", "multi-question"]
+    },
+    {
+      "name": "radio-group",
+      "type": "registry:ui",
+      "description": "Renders a set of mutually exclusive option radio buttons.",
+      "category": "inputs",
+      "tags": ["options", "exclusive", "choice", "enum"]
+    },
+    {
+      "name": "resizable",
+      "type": "registry:ui",
+      "description": "Renders panels whose sizes users can adjust by dragging dividers.",
+      "category": "layout",
+      "tags": ["panels", "drag", "size"]
+    },
+    {
+      "name": "scroll-area",
+      "type": "registry:ui",
+      "description": "Wraps content in a custom-styled scrollable region with visible scrollbars.",
+      "category": "layout",
+      "tags": ["scroll", "overflow", "container"]
+    },
+    {
+      "name": "select",
+      "type": "registry:ui",
+      "description": "Renders a dropdown selector for choosing one option from a styled list.",
+      "category": "inputs",
+      "tags": ["dropdown", "enum", "priority", "status", "choice", "options"]
+    },
+    {
+      "name": "separator",
+      "type": "registry:ui",
+      "description": "Renders a visual horizontal or vertical divider line between sections.",
+      "category": "layout",
+      "tags": ["divider", "line", "section"]
+    },
+    {
+      "name": "sheet",
+      "type": "registry:ui",
+      "description": "Renders a modal side panel sliding over the page edge for focused tasks.",
+      "category": "overlays",
+      "tags": ["side-panel", "modal", "edge", "detail"]
+    },
+    {
+      "name": "sidebar",
+      "type": "registry:ui",
+      "description": "Renders a collapsible application side navigation workspace.",
+      "category": "navigation",
+      "tags": ["navigation", "workspace", "app-shell", "dashboard"]
+    },
+    {
+      "name": "skeleton",
+      "type": "registry:ui",
+      "description": "Renders gray placeholder shimmer blocks shown while real content loads.",
+      "category": "feedback",
+      "tags": ["loading", "placeholder", "shimmer"]
+    },
+    {
+      "name": "slider",
+      "type": "registry:ui",
+      "description": "Renders a draggable track control for selecting a numeric value in a range.",
+      "category": "inputs",
+      "tags": ["range", "value", "drag", "number"]
+    },
+    {
+      "name": "sonner",
+      "type": "registry:ui",
+      "description": "Renders stacked toast notifications that pop in and auto-dismiss.",
+      "category": "feedback",
+      "tags": ["toast", "notification", "alert"]
+    },
+    {
+      "name": "spinner",
+      "type": "registry:ui",
+      "description": "Renders an animated loading indicator circle.",
+      "category": "feedback",
+      "tags": ["loading", "busy", "indicator"]
+    },
+    {
+      "name": "switch",
+      "type": "registry:ui",
+      "description": "Renders a toggle switch control for instant on/off settings.",
+      "category": "inputs",
+      "tags": ["toggle", "settings", "on-off", "boolean"]
+    },
+    {
+      "name": "table",
+      "type": "registry:ui",
+      "description": "Renders a structured data table with header, rows, cells, and caption primitives.",
+      "category": "data",
+      "tags": ["data", "rows", "columns", "sortable", "collection", "records", "grid"]
+    },
+    {
+      "name": "tabs",
+      "type": "registry:ui",
+      "description": "Renders tabbed panels that switch between related content sections.",
+      "category": "layout",
+      "tags": ["filter", "sections", "switch", "all-active-done", "views"]
+    },
+    {
+      "name": "textarea",
+      "type": "registry:ui",
+      "description": "Renders a multi-line text entry field for longer typed input.",
+      "category": "inputs",
+      "tags": ["multiline", "description", "notes", "long-text"]
+    },
+    {
+      "name": "toast",
+      "type": "registry:ui",
+      "description": "Renders ephemeral notification messages that appear and auto-dismiss.",
+      "category": "feedback",
+      "tags": ["notification", "ephemeral", "alert"]
+    },
+    {
+      "name": "toggle",
+      "type": "registry:ui",
+      "description": "Renders a pressed-state toggle button for binary visual choices.",
+      "category": "inputs",
+      "tags": ["pressed", "bold", "binary"]
+    },
+    {
+      "name": "toggle-group",
+      "type": "registry:ui",
+      "description": "Renders a row of related toggle buttons sharing one selected state.",
+      "category": "inputs",
+      "tags": ["toolbar", "view-switch", "group"]
+    },
+    {
+      "name": "tooltip",
+      "type": "registry:ui",
+      "description": "Shows a small informational label on hover or focus of a trigger.",
+      "category": "overlays",
+      "tags": ["hint", "hover", "label", "help"]
+    },
+    {
+      "name": "trace",
+      "type": "registry:ui",
+      "description": "Renders step-by-step trace timelines for debugging or progress display.",
+      "category": "feedback",
+      "tags": ["timeline", "steps", "debug"]
+    }
+  ]
+}
