@@ -1,0 +1,55 @@
+{
+  "id": "orion-agent-docs",
+  "version": "1.0.0",
+  "category": "docs",
+  "description": "Writes the Orion agent-facing documentation set: CLAUDE.md (Orion workflow) and the SKILL.md fast-path guides for external coding harnesses, in both the .agents and .claude skill conventions. Touches zero src/ app files.",
+  "optionsSchema": {
+    "type": "object",
+    "properties": {}
+  },
+  "capabilities": {
+    "exec": [],
+    "write": ["CLAUDE.md", ".agents/**", ".claude/**"]
+  },
+  "installsAfter": ["shadcn"],
+  "targets": [
+    {
+      "id": "default",
+      "description": "Any project directory",
+      "detect": { "kind": "hasFile", "path": "package.json" },
+      "steps": [
+        {
+          "kind": "write_file",
+          "id": "claude-md",
+          "path": "CLAUDE.md",
+          "assetPath": "assets/CLAUDE.md",
+          "overwrite": "if_pristine"
+        },
+        {
+          "kind": "write_file",
+          "id": "agents-skill",
+          "path": ".agents/skills/orion/SKILL.md",
+          "assetPath": "assets/SKILL.md",
+          "overwrite": "if_pristine"
+        },
+        {
+          "kind": "write_file",
+          "id": "claude-skill",
+          "path": ".claude/skills/orion/SKILL.md",
+          "assetPath": "assets/SKILL.md",
+          "overwrite": "if_pristine"
+        }
+      ],
+      "verify": [
+        { "kind": "file_exists", "path": "CLAUDE.md" },
+        { "kind": "file_exists", "path": ".agents/skills/orion/SKILL.md" },
+        { "kind": "file_exists", "path": ".claude/skills/orion/SKILL.md" },
+        {
+          "kind": "file_contains",
+          "path": "CLAUDE.md",
+          "allOf": ["orion build", "orion check"]
+        }
+      ]
+    }
+  ]
+}

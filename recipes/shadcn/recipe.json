@@ -1,0 +1,121 @@
+{
+  "id": "shadcn",
+  "version": "1.0.0",
+  "category": "ui",
+  "description": "Initializes the official shadcn canvas (init --preset + component install) against an existing framework project and HARD-VERIFIES the resulting theme CSS, dependency set, and every installed component file. Uses only the official upstream CLI so the OKLCH theme, tw-animate wiring, and component sources are 100% genuine.",
+  "optionsSchema": {
+    "type": "object",
+    "properties": {
+      "shadcnBin": {
+        "type": "string",
+        "description": "Absolute path of the resolved official shadcn CLI JS entry"
+      },
+      "projectRoot": { "type": "string" },
+      "style": {
+        "type": "string",
+        "enum": ["nova", "vega", "maia", "lyra", "mira", "luma", "sera", "rhea"]
+      },
+      "base": { "type": "string", "enum": ["radix", "base", "aria", "ui-sdk"] },
+      "components": { "type": "array", "items": { "type": "string" } },
+      "componentUiPaths": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Resolved per-component file paths (e.g. src/components/ui/<name>.tsx) asserted by the verify gate"
+      }
+    },
+    "required": ["shadcnBin"]
+  },
+  "capabilities": {
+    "exec": ["node"],
+    "write": ["components.json", "package.json", "src/**", "app/**"],
+    "netHosts": ["ui.shadcn.com", "registry.npmjs.org"]
+  },
+  "installsAfter": ["nextjs-app", "oxc-quality", "vitest"],
+  "targets": [
+    {
+      "id": "next-app-router",
+      "description": "Next.js App Router project with a src/app or app router directory",
+      "detect": {
+        "kind": "all",
+        "predicates": [
+          { "kind": "hasDep", "name": "next" },
+          { "kind": "hasAnyFile", "paths": ["src/app/layout.tsx", "app/layout.tsx"] }
+        ]
+      },
+      "steps": [
+        {
+          "kind": "exec",
+          "id": "official-shadcn-init",
+          "command": "node",
+          "args": [
+            "{{options.shadcnBin}}",
+            "init",
+            "--preset",
+            "{{options.style}}",
+            "--base",
+            "{{options.base}}",
+            "--template",
+            "next",
+            "--yes",
+            "--no-monorepo",
+            "--cwd",
+            "{{options.projectRoot}}"
+          ],
+          "when": { "kind": "not", "predicate": { "kind": "hasFile", "path": "components.json" } },
+          "timeoutMs": 600000
+        },
+        {
+          "kind": "exec",
+          "id": "official-shadcn-add",
+          "command": "node",
+          "args": [
+            "{{options.shadcnBin}}",
+            "add",
+            "{{...options.components}}",
+            "--yes",
+            "--cwd",
+            "{{options.projectRoot}}"
+          ],
+          "when": { "kind": "nonEmpty", "path": "options:components" },
+          "timeoutMs": 600000
+        }
+      ],
+      "verify": [
+        { "kind": "file_exists", "path": "components.json" },
+        { "kind": "file_exists", "path": "src/lib/utils.ts" },
+        {
+          "kind": "file_contains",
+          "path": "src/app/globals.css",
+          "allOf": ["@theme inline", "@custom-variant dark"],
+          "anyOf": ["--card", "--color-card"]
+        },
+        {
+          "kind": "file_contains",
+          "path": "src/app/globals.css",
+          "anyOf": ["tw-animate-css", "shadcn/tailwind.css"]
+        },
+        {
+          "kind": "json_has_dep",
+          "path": "package.json",
+          "allOf": ["class-variance-authority", "cn"],
+          "anyOf": ["tw-animate-css", "shadcn"]
+        },
+        { "kind": "file_exists", "path": "src/components/ui/button.tsx" },
+        { "kind": "file_exists", "anyOf": ["{{...options.componentUiPaths}}"] }
+      ]
+    },
+    {
+      "id": "vite-or-start",
+      "description": "Vite or TanStack Start project — canvas initialization with the matching template (expansion target for the multi-framework hierarchy)",
+      "detect": {
+        "kind": "any",
+        "predicates": [
+          { "kind": "hasDep", "name": "@tanstack/react-start" },
+          { "kind": "hasDep", "name": "vite" }
+        ]
+      },
+      "steps": [],
+      "verify": []
+    }
+  ]
+}

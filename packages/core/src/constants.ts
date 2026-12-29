@@ -99,4 +99,15 @@ export const PINNED_VERSIONS = {
   vitest: "5.1.2",
   zod: "4.6.7",
   zustand: "5.1.0",
+  // Task 11A — pipeline pins consumed by the init recipe chain options.
+  "@tailwindcss/turbopack": "4.3.5",
+  typescript: "7.1.2",
+  "@types/node": "24.19.5",
+  "@types/react": "19.3.4",
+  "@types/react-dom": "19.3.0",
+  "@vitejs/plugin-react": "6.3.1",
+  jsdom: "31.3.0",
+  "@testing-library/dom": "10.4.2",
+  "@testing-library/jest-dom": "6.10.0",
+  "@testing-library/react": "16.3.3",
 } as const;

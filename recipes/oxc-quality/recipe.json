@@ -1,0 +1,74 @@
+{
+  "id": "oxc-quality",
+  "version": "1.0.0",
+  "category": "quality",
+  "description": "Installs the pinned Oxc lint/format toolchain (oxlint with type-aware rules via tsgolint, oxfmt), writes the shared config pair, and wires the lint/format/typecheck scripts into package.json.",
+  "optionsSchema": {
+    "type": "object",
+    "properties": {
+      "oxlint": { "type": "string" },
+      "oxlintTsgolint": { "type": "string" },
+      "oxfmt": { "type": "string" }
+    },
+    "required": ["oxlint", "oxlintTsgolint", "oxfmt"]
+  },
+  "capabilities": {
+    "exec": [],
+    "write": ["package.json", ".oxlintrc.json", ".oxfmtrc.json"]
+  },
+  "installsAfter": ["nextjs-app"],
+  "targets": [
+    {
+      "id": "typescript-project",
+      "description": "Any project with a tsconfig.json",
+      "detect": { "kind": "hasFile", "path": "tsconfig.json" },
+      "steps": [
+        {
+          "kind": "ensure_deps",
+          "id": "pin-oxc-toolchain",
+          "devDependencies": {
+            "oxlint": "{{options.oxlint}}",
+            "oxlint-tsgolint": "{{options.oxlintTsgolint}}",
+            "oxfmt": "{{options.oxfmt}}"
+          }
+        },
+        {
+          "kind": "write_file",
+          "id": "oxlint-config",
+          "path": ".oxlintrc.json",
+          "overwrite": "if_pristine",
+          "content": "{\n  \"$schema\": \"./node_modules/oxlint/configuration_schema.json\",\n  \"categories\": {\n    \"correctness\": \"error\"\n  },\n  \"rules\": {\n    \"no-unused-vars\": \"error\"\n  },\n  \"ignorePatterns\": [\"dist/**\", \".next/**\", \"coverage/**\"]\n}\n"
+        },
+        {
+          "kind": "write_file",
+          "id": "oxfmt-config",
+          "path": ".oxfmtrc.json",
+          "overwrite": "if_pristine",
+          "content": "{\n  \"$schema\": \"./node_modules/oxfmt/configuration_schema.json\"\n}\n"
+        },
+        {
+          "kind": "patch_json",
+          "id": "wire-quality-scripts",
+          "path": "package.json",
+          "merge": {
+            "scripts": {
+              "lint": "oxlint --type-aware .",
+              "format": "oxfmt .",
+              "format:check": "oxfmt --check .",
+              "typecheck": "tsc --noEmit"
+            }
+          }
+        }
+      ],
+      "verify": [
+        { "kind": "file_exists", "path": ".oxlintrc.json" },
+        { "kind": "file_exists", "path": ".oxfmtrc.json" },
+        {
+          "kind": "json_has_dep",
+          "path": "package.json",
+          "allOf": ["oxlint", "oxfmt"]
+        }
+      ]
+    }
+  ]
+}

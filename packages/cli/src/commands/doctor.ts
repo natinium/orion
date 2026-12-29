@@ -198,8 +198,8 @@ export async function runDoctor(
       check(
         "base-canvas",
         "warn",
-        "No shadcn canvas (components.json / src/app/globals.css) — run inside an Orion base project or scaffold one.",
-        "orion init my-app",
+        "No shadcn canvas yet (components.json / src/app/globals.css) — `orion build` runs the official shadcn recipe to create it.",
+        'orion build "your UI prompt" --json',
       ),
     );
   }

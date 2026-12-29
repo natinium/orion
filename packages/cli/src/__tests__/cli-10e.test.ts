@@ -133,20 +133,25 @@ describe("orion skill install (Task 10E STEP 6)", () => {
     );
   });
 
-  it("the npm tarball ships skills/ and the CLI bundle matches the overlay copies", () => {
+  it("the npm tarball ships skills/ and the CLI bundle matches the recipe asset copies", () => {
     const cliRoot = resolve(__dirname, "..", "..");
     const manifest = JSON.parse(readFileSync(join(cliRoot, "package.json"), "utf8")) as {
       files: string[];
     };
     expect(manifest["files"]).toContain("skills");
     const bundled = readFileSync(join(cliRoot, "skills/orion/SKILL.md"), "utf8");
-    const compilerRoot = resolve(cliRoot, "..", "compiler");
-    expect(readFileSync(join(compilerRoot, "overlays/.agents/skills/orion/SKILL.md"), "utf8")).toBe(
-      bundled,
+    // Task 11A: the SKILL.md copies ship inside the orion-agent-docs recipe
+    // assets (the overlay directory no longer exists).
+    const recipeAssets = resolve(
+      cliRoot,
+      "..",
+      "..",
+      "recipes",
+      "orion-agent-docs",
+      "assets",
+      "SKILL.md",
     );
-    expect(readFileSync(join(compilerRoot, "overlays/.claude/skills/orion/SKILL.md"), "utf8")).toBe(
-      bundled,
-    );
+    expect(readFileSync(recipeAssets, "utf8")).toBe(bundled);
   });
 });
 

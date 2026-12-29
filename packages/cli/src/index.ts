@@ -64,6 +64,7 @@ export const KNOWN_COMMANDS: readonly string[] = [
   "cli",
   "decide",
   "dev",
+  "recipe",
   "doctor",
   "help",
   "init",
@@ -190,6 +191,54 @@ function buildProgram(options: {
         // Commander delivers option values as strings; parse defensively.
         limit: typeof rawLimit === "string" ? Number.parseInt(rawLimit, 10) : undefined,
       },
+      commandContext,
+    );
+  });
+
+  // ── orion recipe <list|inspect|run> ────────────────────────────────
+  const recipe = withHelp(
+    program
+      .command("recipe")
+      .description(
+        "Tool-agnostic recipe library: list, inspect, and run the built-in capability-sandboxed recipes.",
+      ),
+  );
+  const recipeList = withHelp(
+    recipe
+      .command("list")
+      .description("List discovered recipes with their hierarchical targets and capabilities.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  recipeList.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/recipe.js");
+    exitCode.current = await mod.runRecipeList({ json: opts["json"] === true }, commandContext);
+  });
+  const recipeInspect = withHelp(
+    recipe
+      .command("inspect <id>")
+      .description("Dump one recipe's full target/step/verify contract.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  recipeInspect.action(async (id: string, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/recipe.js");
+    exitCode.current = await mod.runRecipeInspect(
+      String(id),
+      { json: opts["json"] === true },
+      commandContext,
+    );
+  });
+  const recipeRun = withHelp(
+    recipe
+      .command("run <id>")
+      .description("Execute one recipe's matching target with sandbox + verify[] gates.")
+      .option("--dry-run", "Compose the plan without executing anything", false)
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  recipeRun.action(async (id: string, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/recipe.js");
+    exitCode.current = await mod.runRecipeRun(
+      String(id),
+      { json: opts["json"] === true, dryRun: opts["dry-run"] === true },
       commandContext,
     );
   });

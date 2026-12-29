@@ -275,7 +275,16 @@ describe("pristineHashes conflict-guard bypass (Task 10G STEP 2)", () => {
         mkdirSync(join(dir, "src", "app"), { recursive: true });
         writeFileSync(
           join(dir, "package.json"),
-          JSON.stringify({ name: projectName, private: true, dependencies: {} }, null, 2),
+          JSON.stringify(
+            {
+              name: projectName,
+              private: true,
+              dependencies: { next: "16.5.3", react: "19.3.1", "react-dom": "19.3.1" },
+              devDependencies: { typescript: "^5" },
+            },
+            null,
+            2,
+          ),
           "utf8",
         );
         writeFileSync(
@@ -357,7 +366,16 @@ describe(".next/dev tsconfig exclusion (Task 10G STEP 3)", () => {
         mkdirSync(join(dir, "src", "app"), { recursive: true });
         writeFileSync(
           join(dir, "package.json"),
-          JSON.stringify({ name: projectName, private: true, dependencies: {} }, null, 2),
+          JSON.stringify(
+            {
+              name: projectName,
+              private: true,
+              dependencies: { next: "16.5.3", react: "19.3.1", "react-dom": "19.3.1" },
+              devDependencies: { typescript: "^5" },
+            },
+            null,
+            2,
+          ),
           "utf8",
         );
         // The official CNA 16.5.3 shape: .next/dev types are included.
