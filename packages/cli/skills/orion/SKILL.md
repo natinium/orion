@@ -83,7 +83,15 @@ orion check --json                 # 4. security + lint + format + tsc + vitest 
 `createdAt` are built in automatically (duplicates are dropped safely).
 `subtitle` and `filterLabels` are optional.
 
-## 3. Hard rules
+## 3. Recipe library (inspect the capability-sandboxed tool recipes)
+
+```bash
+orion recipe list --json          # discovered recipes + hierarchical targets
+orion recipe inspect shadcn --json  # full target/step/verify[] contract
+orion recipe run nextjs-app --dry-run   # compose the plan without executing
+```
+
+## 4. Hard rules
 
 - Do NOT manually edit generated UI files when `orion build` succeeds.
 - If `orion check --json` passes, DONE — summarize the live URL

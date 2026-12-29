@@ -9,7 +9,7 @@
  *      via `pnpm pack` (publish-shape verification).
  *   3. `orion init smoke-base --yes --json --no-install` in a clean temp
  *      dir OUTSIDE the repo — the OFFICIAL create-next-app@16.5.3 runs
- *      (pinned dependency) and Orion layers the overlay on top.
+ *      (pinned dependency) and Orion runs the init recipe chain on top.
  *   4. Proves the official-canvas contract: `.gitignore` + `next.config.ts`
  *      + `favicon.ico` survive from the official CLI, AGENTS.md carries the
  *      official Next.js block + the Orion overlay, zero `@orionstack/*`
@@ -164,9 +164,16 @@ async function main() {
   const initEnvelope = JSON.parse(init.stdout);
   must(initEnvelope.ok === true, "init --json envelope must be ok:true", init.stdout.slice(0, 400));
   must(initEnvelope.data.files.written.includes("package.json"), "package.json must be written");
+  // Task 11A: the shadcn canvas is NOT part of init — `orion build` runs the
+  // official shadcn recipe (init --preset) when the canvas is missing.
   must(
-    initEnvelope.data.files.written.includes("components.json"),
-    "components.json (shadcn v4) must be written",
+    !initEnvelope.data.files.written.includes("components.json"),
+    "components.json must NOT be written by init (the build-time shadcn recipe owns it)",
+  );
+  must(
+    initEnvelope.data.scaffold?.recipes?.length === 4,
+    "the init recipe chain (nextjs-app, oxc-quality, vitest, orion-agent-docs) must report 4 runs",
+    JSON.stringify(initEnvelope.data.scaffold?.recipes),
   );
   console.log(`  files=${initEnvelope.data.files.written.length}`);
 
@@ -221,8 +228,8 @@ async function main() {
   );
   const agentsDoc = readFileSync(join(appDir, "AGENTS.md"), "utf8");
   must(
-    agentsDoc.includes("BEGIN:nextjs-agent-rules") && agentsDoc.includes("Orion overlay"),
-    "AGENTS.md must carry BOTH the official Next.js block and the Orion overlay",
+    agentsDoc.includes("BEGIN:nextjs-agent-rules"),
+    "AGENTS.md must carry the official Next.js agent block (untouched)",
   );
   must(
     !existsSync(join(appDir, "eslint.config.mjs")),
@@ -263,13 +270,38 @@ async function main() {
     JSON.stringify({ projectName: dotEnvelope.data.projectName, expected: expectedName }),
   );
   must(
-    existsSync(join(dotDir, "package.json")) && existsSync(join(dotDir, "components.json")),
+    existsSync(join(dotDir, "package.json")) && existsSync(join(dotDir, "vitest.config.ts")),
     "init . must scaffold into the current directory",
   );
   must(
     dotEnvelope.data.scaffold?.source === "defaults" && dotEnvelope.data.scaffold?.ran === true,
     "init . must report official scaffold provenance (unkeyed → defaults)",
     JSON.stringify(dotEnvelope.data.scaffold),
+  );
+
+  // ── 4c. orion recipe list/inspect (Task 11A CLI surface) ────────────
+  step("4c. orion recipe list --json + inspect shadcn --json");
+  const recipeList = run("orion recipe list", process.execPath, [bin, "recipe", "list", "--json"], {
+    cwd: appDir,
+  });
+  must(recipeList.ok, "orion recipe list failed", recipeList.stderr.slice(-1500));
+  const recipeListEnvelope = JSON.parse(recipeList.stdout);
+  must(recipeListEnvelope.ok === true, "recipe list envelope must be ok:true");
+  const recipeIds = recipeListEnvelope.data.recipes.map((entry) => entry.id);
+  for (const id of ["nextjs-app", "shadcn", "oxc-quality", "vitest", "orion-agent-docs"]) {
+    must(recipeIds.includes(id), `recipe library must include ${id}`);
+  }
+  const recipeInspect = run(
+    "orion recipe inspect",
+    process.execPath,
+    [bin, "recipe", "inspect", "shadcn", "--json"],
+    { cwd: appDir },
+  );
+  must(recipeInspect.ok, "orion recipe inspect shadcn failed", recipeInspect.stderr.slice(-1500));
+  const inspectEnvelope = JSON.parse(recipeInspect.stdout);
+  must(
+    inspectEnvelope.data.recipe.targets.length === 2,
+    "shadcn recipe must expose hierarchical targets (next-app-router, vite-or-start)",
   );
 
   // ── 5. pnpm install (real npm deps only) ────────────────────────────
@@ -491,7 +523,13 @@ async function main() {
     JSON.stringify(failedChecks),
   );
   const canvasCheck = doctorEnvelope.data.checks.find((entry) => entry.id === "base-canvas");
-  must(canvasCheck?.status === "pass", "doctor must see the shadcn canvas");
+  // Task 11A: a fresh init has NO canvas — `orion build` creates it via the
+  // official shadcn recipe. Doctor WARNs (never fails) until the first build.
+  must(
+    canvasCheck?.status === "warn",
+    "doctor must WARN (not fail) on the fresh canvas-less scaffold",
+    JSON.stringify(canvasCheck),
+  );
   const lockInCheck = doctorEnvelope.data.checks.find((entry) => entry.id === "zero-lock-in");
   must(lockInCheck?.status === "pass", "doctor must confirm zero lock-in");
 

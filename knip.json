@@ -21,8 +21,8 @@
       "ignoreDependencies": ["tailwindcss", "@tanstack/react-form", "@tanstack/react-table", "next"]
     },
     "packages/compiler": {
-      "ignoreDependencies": ["create-next-app", "oxfmt", "cn", "radix-ui"],
-      "ignore": ["overlays/**"]
+      "ignoreDependencies": ["create-next-app", "oxfmt", "cn", "radix-ui", "shadcn"],
+      "ignore": []
     }
   },
   "ignore": [
@@ -30,5 +30,5 @@
     "templates/next-web/src/db/schema/todos.ts",
     "templates/next-web/src/features/todos/api.ts"
   ],
-  "ignoreBinaries": ["hyperfine", "dev"]
+  "ignoreBinaries": ["hyperfine"]
 }

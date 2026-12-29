@@ -255,6 +255,8 @@ export async function runInit(
       flags: result.scaffold.flags,
       packageManager: result.scaffold.packageManager,
       ran: result.scaffold.ran,
+      // Task 11A: the recipe chain executed (id@target per run).
+      recipes: result.scaffold.recipes,
       source: result.scaffold.source,
     },
   };

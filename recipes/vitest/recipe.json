@@ -1,0 +1,98 @@
+{
+  "id": "vitest",
+  "version": "1.0.0",
+  "category": "testing",
+  "description": "Installs the pinned Vitest 5 React testing stack and wires the jsdom test runner: vitest.config.ts (jsdom + alias), vitest.setup.ts (ResizeObserver + matchMedia polyfills + jest-dom matchers), and the test script.",
+  "optionsSchema": {
+    "type": "object",
+    "properties": {
+      "vitest": {
+        "type": "string"
+      },
+      "pluginReact": {
+        "type": "string"
+      },
+      "jsdom": {
+        "type": "string"
+      },
+      "testingLibraryReact": {
+        "type": "string"
+      },
+      "testingLibraryJestDom": {
+        "type": "string"
+      },
+      "testingLibraryDom": {
+        "type": "string"
+      }
+    },
+    "required": ["vitest", "pluginReact", "jsdom"]
+  },
+  "capabilities": {
+    "exec": [],
+    "write": ["package.json", "vitest.config.ts", "vitest.setup.ts"]
+  },
+  "installsAfter": ["oxc-quality"],
+  "targets": [
+    {
+      "id": "react-testing",
+      "description": "Any project that depends on react",
+      "detect": {
+        "kind": "hasDep",
+        "name": "react"
+      },
+      "steps": [
+        {
+          "kind": "ensure_deps",
+          "id": "pin-vitest-stack",
+          "devDependencies": {
+            "vitest": "{{options.vitest}}",
+            "@vitejs/plugin-react": "{{options.pluginReact}}",
+            "jsdom": "{{options.jsdom}}",
+            "@testing-library/react": "{{options.testingLibraryReact}}",
+            "@testing-library/jest-dom": "{{options.testingLibraryJestDom}}",
+            "@testing-library/dom": "{{options.testingLibraryDom}}"
+          }
+        },
+        {
+          "kind": "write_file",
+          "id": "vitest-config",
+          "path": "vitest.config.ts",
+          "overwrite": "if_pristine",
+          "content": "import react from \"@vitejs/plugin-react\";\nimport { fileURLToPath } from \"node:url\";\nimport { defineConfig } from \"vitest/config\";\n\n/**\n * Project test runner (written by the Orion vitest recipe). Everything\n * renders in jsdom \u2014 one clean environment covers the whole canvas.\n */\nexport default defineConfig({\n  plugins: [react()],\n  resolve: {\n    alias: {\n      \"@\": fileURLToPath(new URL(\"./src\", import.meta.url)),\n    },\n  },\n  test: {\n    environment: \"jsdom\",\n    // Radix <Select>/<Tabs> need ResizeObserver + matchMedia polyfills in\n    // jsdom \u2014 the setup file also loads jest-dom matchers.\n    setupFiles: [\"./vitest.setup.ts\"],\n    include: [\"src/**/*.test.{ts,tsx}\"],\n    env: {\n      NODE_ENV: \"test\",\n    },\n  },\n});\n"
+        },
+        {
+          "kind": "write_file",
+          "id": "vitest-setup",
+          "path": "vitest.setup.ts",
+          "overwrite": "if_pristine",
+          "content": "// Wired via `setupFiles` in vitest.config.ts. Radix primitives\n// (<Select>, <Tabs>) call `ResizeObserver` and `matchMedia` on mount,\n// neither of which jsdom implements \u2014 without these polyfills every\n// workspace render test crashes with \"ResizeObserver is not defined\".\nimport \"@testing-library/jest-dom/vitest\";\n\nclass ResizeObserverStub {\n  observe(): void {}\n\n  unobserve(): void {}\n\n  disconnect(): void {}\n}\n\nObject.defineProperty(globalThis, \"ResizeObserver\", {\n  configurable: true,\n  writable: true,\n  value: ResizeObserverStub,\n});\n\nif (typeof window !== \"undefined\" && typeof window.matchMedia !== \"function\") {\n  Object.defineProperty(window, \"matchMedia\", {\n    configurable: true,\n    writable: true,\n    value: (query: string): MediaQueryList =>\n      ({\n        matches: false,\n        media: query,\n        onchange: null,\n        addListener: () => undefined,\n        removeListener: () => undefined,\n        addEventListener: () => undefined,\n        removeEventListener: () => undefined,\n        dispatchEvent: () => false,\n      }) as MediaQueryList,\n  });\n}\n"
+        },
+        {
+          "kind": "patch_json",
+          "id": "wire-test-script",
+          "path": "package.json",
+          "merge": {
+            "scripts": {
+              "test": "vitest run --passWithNoTests"
+            }
+          }
+        }
+      ],
+      "verify": [
+        {
+          "kind": "file_exists",
+          "path": "vitest.config.ts"
+        },
+        {
+          "kind": "file_exists",
+          "path": "vitest.setup.ts"
+        },
+        {
+          "kind": "json_has_dep",
+          "path": "package.json",
+          "allOf": ["vitest"]
+        }
+      ]
+    }
+  ]
+}

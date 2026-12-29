@@ -25,7 +25,9 @@ export * from "./types/infer";
 export * from "./types/plugin";
 export * from "./types/config";
 export * from "./types/adapters";
+export * from "./types/recipe";
 
 // Schemas
 export * from "./schemas/manifest";
 export * from "./schemas/blueprint";
+export * from "./schemas/recipe";
