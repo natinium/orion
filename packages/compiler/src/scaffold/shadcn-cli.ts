@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { EXIT_CODES, OrionError } from "@orionstack/core";
+import { resolvePackageRoot } from "@orionstack/exec";
 
 /**
  * OFFICIAL `shadcn` CLI driver (Task 11A STEP 3/4).
@@ -48,10 +48,13 @@ export const SHADCN_BASES: readonly string[] = ["radix", "base", "aria", "ui-sdk
 
 /** Resolves the pinned official `shadcn` JS entry from THIS package. */
 export function resolveShadcnBin(): string {
+  // Task 11C-Fix STEP 2: shadcn@4.24.1's exports map does NOT expose
+  // `./package.json` — resolve the ENTRY and walk up to the package root,
+  // then read package.json from DISK (fs reads bypass exports maps).
   let pkgJsonPath: string;
   try {
-    const req = createRequire(fileURLToPath(import.meta.url));
-    pkgJsonPath = req.resolve(`${SHADCN_PACKAGE}/package.json`);
+    const pkgRoot = resolvePackageRoot(fileURLToPath(import.meta.url), SHADCN_PACKAGE);
+    pkgJsonPath = join(pkgRoot, "package.json");
   } catch (error) {
     throw new OrionError(
       `The official ${SHADCN_PACKAGE}@${OFFICIAL_SHADCN_VERSION} package is not installed next to @orionstack/compiler.`,

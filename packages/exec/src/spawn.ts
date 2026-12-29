@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /**
  * Cross-OS project-tool execution (Task 10D STEP 2).
@@ -405,4 +405,35 @@ export async function runPackageManagerAsync(
     ...options,
     cwd: options.cwd ?? projectRoot,
   });
+}
+
+/**
+ * Resolves a package's ROOT DIRECTORY from a given module context — without
+ * relying on the `./package.json` subpath (Task 11C-Fix STEP 2: Orion's own
+ * exports maps expose only `"."`, so `resolve("<pkg>/package.json")` throws
+ * `Package subpath './package.json' is not defined by "exports"` inside
+ * packed installs). Resolves the package's ENTRY point, then walks up to
+ * the directory whose package.json owns it.
+ */
+export function resolvePackageRoot(fromModulePath: string, packageName: string): string {
+  const req = createRequire(fromModulePath);
+  let entry: string;
+  try {
+    entry = req.resolve(packageName);
+  } catch (error) {
+    throw new Error(`Package not resolvable from context: ${packageName}`, {
+      cause: error instanceof Error ? error : new Error(String(error)),
+    });
+  }
+  let dir = dirname(entry);
+  for (;;) {
+    if (existsSync(join(dir, "package.json"))) {
+      return dir;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new Error(`Package root not found for ${packageName} (entry: ${entry})`);
+    }
+    dir = parent;
+  }
 }

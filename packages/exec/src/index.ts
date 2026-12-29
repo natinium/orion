@@ -16,6 +16,7 @@ export {
   runPackageManagerAsync,
   runPathTool,
   runPathToolAsync,
+  resolvePackageRoot,
   runProjectTool,
   runProjectToolAsync,
   type PackageManager,

@@ -254,6 +254,62 @@ async function main() {
     hitKeys.join(", "),
   );
 
+  // Task 11C-Fix STEP 3 — PACKED RECIPE RESOLUTION AUDIT: the Antigravity
+  // Windows failure (resolved `\C:\...\node_modules\recipes`) passed Linux
+  // CI because nothing ran `orion recipe list` from the ISOLATED packed
+  // install. This probe runs the packed binary in the temp global install
+  // and asserts the builtin-recipes directory resolves through the nested
+  // `@orionstack/recipes` package.
+  console.log("  running packed `orion recipe list` smoke…");
+  const recipeList = spawnSync(orionBin, ["recipe", "list", "--json"], {
+    cwd: installDir,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  must(
+    recipeList.status === 0,
+    "packed orion recipe list exits cleanly",
+    recipeList.stderr?.slice(-400),
+  );
+  const recipeEnvelope = JSON.parse(recipeList.stdout);
+  must(recipeEnvelope.ok === true, "packed recipe list envelope ok:true");
+  const recipeIds = recipeEnvelope.data.recipes.map((entry) => entry.id);
+  for (const id of ["nextjs-app", "shadcn", "oxc-quality", "vitest", "orion-agent-docs"]) {
+    must(
+      recipeIds.includes(id),
+      `packed recipe list resolves builtin "${id}"`,
+      recipeIds.join(", "),
+    );
+  }
+
+  // Task 11C-Fix STEP 3 — PACKED CATALOG RESOLUTION AUDIT: the shadcn
+  // catalog snapshot must resolve inside the packed global install too.
+  console.log("  running packed `orion cli search calendar` smoke…");
+  // --limit 12: the 10 core anchors always fill the narrowed set, so
+  // `calendar` (9th anchor) needs a limit above the default 5.
+  const calendarSearch = spawnSync(
+    orionBin,
+    ["cli", "search", "calendar", "--json", "--limit", "12"],
+    {
+      cwd: installDir,
+      encoding: "utf8",
+      timeout: 120_000,
+    },
+  );
+  must(
+    calendarSearch.status === 0,
+    "packed orion cli search (calendar) exits cleanly",
+    calendarSearch.stderr?.slice(-400),
+  );
+  const calendarEnvelope = JSON.parse(calendarSearch.stdout);
+  must(calendarEnvelope.ok === true, "packed calendar search envelope ok:true");
+  const calendarKeys = calendarEnvelope.data.hits.map((hit) => hit.key);
+  must(
+    calendarKeys.some((key) => key.includes("calendar")),
+    "calendar option resolved from the packed snapshot",
+    calendarKeys.join(", "),
+  );
+
   console.log("  running packed `orion key status --json` smoke…");
   const keyStatus = spawnSync(orionBin, ["key", "status", "--json"], {
     cwd: installDir,

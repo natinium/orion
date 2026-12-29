@@ -117,6 +117,33 @@ export async function loadBuiltinRecipes(builtinDir: string): Promise<readonly L
  */
 export function defaultBuiltinRecipesDir(): string {
   const here = dirname(fileURLToPath(import.meta.url));
+  // Task 11C-Fix STEP 2 — candidate B is the AUTHORITATIVE nested-install
+  // resolution: createRequire resolves `@orionstack/recipes`'s entry point
+  // even inside `node_modules/@orionstack/cli/node_modules/@orionstack/
+  // recipes/dist/` or `.pnpm/` layouts, where relative climbing resolves
+  // to nonexistent sibling folders (the Antigravity Windows failure).
+  try {
+    const req = createRequire(import.meta.url);
+    const entry = req.resolve("@orionstack/recipes");
+    const nested = join(dirname(entry), "builtin-recipes");
+    if (existsSync(nested) && statSync(nested).isDirectory()) {
+      return nested;
+    }
+    // The entry may be the package root itself (main: ./index.mjs) — walk
+    // up from it to find the dist/builtin-recipes sibling.
+    let dir = dirname(entry);
+    for (;;) {
+      const candidate = join(dir, "dist", "builtin-recipes");
+      if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+        return candidate;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {
+    // Self-resolution failure (unbundled Vitest src runs) falls through.
+  }
   const candidates = [
     join(here, "builtin-recipes"),
     join(here, "..", "builtin-recipes"),
