@@ -64,18 +64,32 @@ function snapshotPath(): string {
       return candidate;
     }
   }
-  // pnpm store layouts resolve through the package root.
+  // Task 11C-Fix STEP 2: nested installs (packed @orionstack/cli outside
+  // the monorepo) resolve @orionstack/adapters via createRequire from the
+  // package ENTRY (exports maps expose only "." — the ./package.json
+  // subpath throws), then prefer the SHIPPED dist copy, then the src tree.
   try {
     const req = createRequire(here + "/index.js");
-    return join(
-      dirname(req.resolve("@orionstack/adapters/package.json")),
-      "src",
-      "snapshots",
-      "shadcn-catalog.json",
-    );
+    const entry = req.resolve("@orionstack/adapters");
+    let dir = dirname(entry);
+    for (;;) {
+      const distCopy = join(dir, "dist", "snapshots", "shadcn-catalog.json");
+      if (existsSync(distCopy)) {
+        return distCopy;
+      }
+      const srcCopy = join(dir, "src", "snapshots", "shadcn-catalog.json");
+      if (existsSync(srcCopy)) {
+        return srcCopy;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
   } catch {
     return candidates[0] as string;
   }
+  // The entry walk-up found no copy — final fallback to the first probe.
+  return candidates[0] as string;
 }
 
 /** Loads the offline catalog snapshot (throws with an actionable message when absent). */
