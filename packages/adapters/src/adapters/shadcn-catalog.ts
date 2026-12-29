@@ -56,6 +56,8 @@ function snapshotPath(): string {
     join(here, "snapshots", "shadcn-catalog.json"),
     join(here, "..", "snapshots", "shadcn-catalog.json"),
     join(here, "..", "..", "src", "snapshots", "shadcn-catalog.json"),
+    // Published installs: probe @orionstack/adapters' sibling src tree via
+    // createRequire as the LAST resort (handled below).
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {

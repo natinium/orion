@@ -42,11 +42,7 @@ export {
 export { addPluginToConfig, exportSchemaInIndex } from "./ast/config-mutator";
 export { mergeCssTokens } from "./ast/css-vars";
 export type { CssTokenSets } from "./ast/css-vars";
-export {
-  applyThemeModeToLayout,
-  applyThemeTokensToGlobals,
-  decidedThemeMode,
-} from "./ast/decided-theme";
+export { applyThemeModeToLayout, applyThemeTokensToGlobals } from "./ast/decided-theme";
 
 // Task 10B — shadcn registry cache, pure JSX emitter, build compiler
 export {
@@ -65,18 +61,18 @@ export {
   type ShadcnCacheOptions,
   type ShadcnRegistryPayload,
 } from "./shadcn-cache";
+// Task 11C STEP 3 — the universal attribute-grammar + Path B slot emitters.
+export { mergeRequiredDependencies, createEmitterVfs } from "./deps-merge";
 export {
-  createEmitterVfs,
-  emitDecidedUiTree,
-  generateCanvasSmokeTest,
-  mergeRequiredDependencies,
-  type EmitDecidedUiTreeOptions,
-  type EmitWaveStage,
-} from "./jsx-emitter";
+  emitAttributeUiTree,
+  type EmitAttributeTreeOptions,
+  type EmitAttributeTreeResult,
+} from "./ast/attribute-grammar-emitter";
+export { emitPathBSlotSkeleton } from "./ast/path-b-slot-emitter";
 export {
-  compileDecidedTree,
-  type CompileDecidedTreeOptions,
-  type CompileDecidedTreeResult,
+  compileAttributeTree,
+  type CompileAttributeTreeOptions,
+  type CompileAttributeTreeResult,
   type CompileTimingsMs,
   type WaveFlushEvent,
 } from "./build-compiler";

@@ -1,4 +1,3 @@
-import { optionChoice, type DecidedUiTree } from "@orionstack/ai";
 import { mergeCssTokens } from "./css-vars";
 
 /**
@@ -78,14 +77,4 @@ export function applyThemeModeToLayout(layoutSource: string, mode: "dark" | "lig
     updatedTag = updatedTag.replace(/\s+/, " ").replace(/\s+>/, ">");
   }
   return layoutSource.replace(tag, updatedTag);
-}
-
-/**
- * Reads the decided mode from the tree's component options
- * (`tailwind__mode` reflected option: "dark" | "light" | other). Task 10F
- * STEP 1: raw decision answers are `{ choice }` wrappers — a bare `=== "dark"`
- * never matched them and decided dark mode silently degraded to light.
- */
-export function decidedThemeMode(tree: DecidedUiTree): "dark" | "light" {
-  return optionChoice(tree.componentOptions, "tailwind__mode") === "dark" ? "dark" : "light";
 }

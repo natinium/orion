@@ -10,8 +10,9 @@
     "directory": "packages/adapters"
   },
   "files": [
+    "README.md",
     "dist",
-    "README.md"
+    "src/snapshots"
   ],
   "type": "module",
   "sideEffects": false,
@@ -26,7 +27,7 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsdown && node scripts/emit-options.mjs",
+    "build": "tsdown && node scripts/emit-options.mjs && node scripts/copy-snapshot.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
