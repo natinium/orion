@@ -26,6 +26,8 @@ export type OrionErrorCode =
   | "MISSING_API_KEY"
   | "MISSING_REQUIRED_FLAGS"
   | "PATH_VIOLATION"
+  // Task 11B STEP 2 — decision batcher failure surface.
+  | "DUPLICATE_DECISION_KEY"
   // Task 11A STEP 1 — recipe engine failure surface.
   | "RECIPE_CAPABILITY_DENIED"
   | "RECIPE_NO_MATCHING_TARGET"
