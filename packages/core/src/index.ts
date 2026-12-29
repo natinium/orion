@@ -26,6 +26,7 @@ export * from "./types/plugin";
 export * from "./types/config";
 export * from "./types/adapters";
 export * from "./types/recipe";
+export * from "./types/worker";
 
 // Schemas
 export * from "./schemas/manifest";
