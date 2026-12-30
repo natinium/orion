@@ -458,7 +458,17 @@ export async function compileAttributeTree(
         }
       }
     }
-    for (const rel of ["src/lib/utils.ts", "tsconfig.json"]) {
+    // Task 11E BUG 2: the official `shadcn init` also touches the app
+    // layout, globals.css, and tsconfig — include EVERY app-level file so
+    // oxfmt --check passes on a fresh build (the Windows dogfood failed
+    // format ONLY on globals.css because this list omitted it).
+    for (const rel of [
+      "src/lib/utils.ts",
+      "tsconfig.json",
+      "src/app/globals.css",
+      "src/app/layout.tsx",
+      "src/app/page.tsx",
+    ]) {
       if (existsSync(join(projectRoot, rel))) {
         shadcnWritten.push(rel);
       }
