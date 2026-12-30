@@ -38,6 +38,20 @@ import {
 } from "./guardrails/flush";
 
 /**
+ * App-level surfaces the official `shadcn` CLI mutates as an EXEC side
+ * effect (Task 11E BUG 2 list, shared by the post-shadcn oxfmt pass and the
+ * Task 11H FIX 1 loop-ownership/pristine refresh). The recipe engine tracks
+ * write-file steps only, so these NEVER appear in `touchedPaths`.
+ */
+const SHADCN_APP_SURFACES = [
+  "src/lib/utils.ts",
+  "tsconfig.json",
+  "src/app/globals.css",
+  "src/app/layout.tsx",
+  "src/app/page.tsx",
+] as const;
+
+/**
  * Build compiler (Task 10B STEP 4, revised Task 10E STEP 4, Task 10G STEP 2/4).
  *
  * Orchestrates the deterministic pipeline for one decided tree:
@@ -224,7 +238,10 @@ function loadPristineRecord(projectRoot: string):
  * tracked file this build actually wrote (Task 10G STEP 2) so REPEAT builds
  * stay clean without `--overwrite` while a manual user edit still trips the
  * guard. Rides the guarded flush (`.orion/**` is machine-owned) — the
- * guarded writer stays the only disk writer.
+ * guarded writer stays the only disk writer. ALSO updates the in-memory
+ * map (Task 11H FIX 1): a caller that refreshes mid-build (the shadcn
+ * surfaces) needs the guarded flush of the SAME build to see the new
+ * baseline, not only the next one.
  */
 async function refreshPristineHashes(
   projectRoot: string,
@@ -255,6 +272,7 @@ async function refreshPristineHashes(
   if (!changed) {
     return;
   }
+  pristine.pristineHashes = refreshed;
   const refreshVfs = createVfs();
   refreshVfs.writeFile(
     ".orion/scaffold.json",
@@ -449,8 +467,8 @@ export async function compileAttributeTree(
   // fresh Windows build. Re-format every shadcn-written surface (components,
   // utils, tsconfig) immediately so the canvas is oxfmt-clean BEFORE the
   // verify gates run. Best-effort: the loop's lint gate owns hard failures.
+  const shadcnWritten: string[] = [];
   if (options.dryRun !== true && options.diff !== true) {
-    const shadcnWritten: string[] = [];
     const uiDir = join(projectRoot, "src", "components", "ui");
     if (existsSync(uiDir)) {
       for (const entry of readdirSync(uiDir, { withFileTypes: true })) {
@@ -463,13 +481,7 @@ export async function compileAttributeTree(
     // layout, globals.css, and tsconfig — include EVERY app-level file so
     // oxfmt --check passes on a fresh build (the Windows dogfood failed
     // format ONLY on globals.css because this list omitted it).
-    for (const rel of [
-      "src/lib/utils.ts",
-      "tsconfig.json",
-      "src/app/globals.css",
-      "src/app/layout.tsx",
-      "src/app/page.tsx",
-    ]) {
+    for (const rel of SHADCN_APP_SURFACES) {
       if (existsSync(join(projectRoot, rel))) {
         shadcnWritten.push(rel);
       }
@@ -480,6 +492,30 @@ export async function compileAttributeTree(
       } catch {
         // oxfmt failures never fail the compile — the loop's lint gate owns them.
       }
+    }
+  }
+
+  // Task 11H FIX 1: the official shadcn CLI mutates the app surfaces as an
+  // EXEC side effect — the recipe engine tracks write-file steps only, so
+  // `touchedPaths` came back EMPTY and the guarded flush classified Orion's
+  // OWN recipe output as a user-owned conflict ("Refusing to overwrite
+  // user-owned file(s): src/app/globals.css") the moment the font-cycle fix
+  // tried to update it. When the recipe ACTUALLY ran this invocation, mark
+  // every existing shadcn surface loop-owned for THIS build and refresh its
+  // recorded pristine hash (persisted to `.orion/scaffold.json`) so the
+  // flush proceeds cleanly. When the recipe did NOT run (cache fallback),
+  // nothing is marked — a manually edited globals.css stays protected.
+  if (shadcnViaOfficialRecipe) {
+    for (const rel of SHADCN_APP_SURFACES) {
+      if (existsSync(join(projectRoot, rel))) {
+        ownedPaths.add(rel);
+        if (!files.includes(rel)) {
+          files.push(rel);
+        }
+      }
+    }
+    if (pristine !== undefined && shadcnWritten.length > 0) {
+      await refreshPristineHashes(projectRoot, tree.entityName, shadcnWritten, pristine);
     }
   }
 
