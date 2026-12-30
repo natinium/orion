@@ -289,6 +289,45 @@ describe("expandAttributeUiTree (universal grammar)", () => {
     expect(tree.hasForm).toBe(false);
   });
 
+  it("normalizes filterLabels to EXACTLY the renderable tabs (11I FIX 4)", async () => {
+    // "Urgent" matches NO enum value — it would be dead metadata in the
+    // decisions summary; the tree now carries exactly what renders.
+    const tree = await expandAttributeUiTree({
+      prompt: "a todo app with priorities",
+      spec: {
+        ...SPEC,
+        fields: [
+          {
+            name: "priority",
+            label: "Priority",
+            kind: "enum",
+            enumValues: ["low", "medium", "high"],
+          },
+        ],
+        filterLabels: ["All", "Urgent", "Low"],
+      },
+      catalogCandidates: CANDIDATES,
+      decisionBus: fakeBus(UI_CONFIG),
+    });
+    expect(tree.filterLabels).toEqual(["All", "Low", "medium", "high"]);
+    expect(tree.hasFilterTabs).toBe(true);
+  });
+
+  it("drops the tabs entirely when no field can back the filter (11I FIX 4)", async () => {
+    const tree = await expandAttributeUiTree({
+      prompt: "a list with hot/cold chips",
+      spec: {
+        ...SPEC,
+        fields: [{ name: "title", label: "Title", kind: "text" }],
+        filterLabels: ["All", "Hot", "Cold"],
+      },
+      catalogCandidates: CANDIDATES,
+      decisionBus: fakeBus(UI_CONFIG),
+    });
+    expect(tree.filterLabels).toEqual([]);
+    expect(tree.hasFilterTabs).toBe(false);
+  });
+
   it("the answers record carries every raw decision (telemetry contract)", async () => {
     const tree = await expandAttributeUiTree({
       prompt: "todo app",
@@ -412,6 +451,12 @@ describe("runAttributeBuildLoop (bounded verification)", () => {
     });
     expect(result.done).toBe(false);
     expect(result.reason).toContain("oxlint failed");
+    // Task 11I FIX 2: a failed gate is never an opaque boolean — the step
+    // telemetry carries a compact output tail.
+    const lastStep = result.steps.at(-1);
+    expect(lastStep?.lintOk).toBe(false);
+    expect(lastStep?.lintOutputTail).toBe("oxlint exploded");
+    expect(lastStep?.tscOutputTail).toBeUndefined();
   });
 
   it("the stale-tree circuit breaker breaks after repeating an identical failing step", async () => {

@@ -52,6 +52,16 @@ function str(value: string): string {
   return JSON.stringify(value);
 }
 
+/** kebab-slug for the namespaced localStorage key (Task 11I FIX 1). */
+function slugify(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "app"
+  );
+}
+
 /** A resolved filter tab: the STATE value + the display label. */
 interface FilterTab {
   readonly label: string;
@@ -225,6 +235,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const usesClientState = showDisplay || showFormRegion;
   const usesState = usesClientState;
   const usesEffect = usesClientState;
+  const usesRef = usesClientState;
   const usesMemo = showDisplay;
   const usesCallback = showFormRegion || showDisplay;
   // Task 11G BUG 2: the decided Card IS the workspace container — every
@@ -242,6 +253,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const hookNames: string[] = [];
   if (usesState) hookNames.push("useState");
   if (usesEffect) hookNames.push("useEffect");
+  if (usesRef) hookNames.push("useRef");
   if (usesMemo) hookNames.push("useMemo");
   if (usesCallback) hookNames.push("useCallback");
   if (hookNames.length > 0) {
@@ -319,37 +331,49 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
 
   const itemStateType = `readonly ${Item}[]`;
   if (usesClientState) {
-    body.push(
-      `const STORAGE_KEY = ${str(`orion-${entity}-items`)};`,
-      "",
-      `function loadInitialItems(): ${itemStateType} {`,
-      `  if (typeof window === "undefined") return [];`,
-      `  try {`,
-      `    const raw = window.localStorage.getItem(STORAGE_KEY);`,
-      `    return raw === null ? [] : (JSON.parse(raw) as ${itemStateType});`,
-      `  } catch {`,
-      `    return [];`,
-      `  }`,
-      `}`,
-      "",
-    );
+    // Task 11I FIX 1: the storage key is NAMESPACED per app + entity —
+    // two apps reusing the same dev port (3003) must never leak each
+    // other's items through one shared `orion-<entity>-items` bucket.
+    body.push(`const STORAGE_KEY = ${str(`orion:${slugify(tree.heading)}:${entity}:items`)};`, "");
   }
 
   // ── Component shell ───────────────────────────────────────────────────
   body.push(`export function ${workspaceComponent}() {`);
   if (usesClientState) {
-    body.push(`  const [items, setItems] = useState<${itemStateType}>(loadInitialItems);`);
+    // Task 11I FIX 1 — hydration-safe persistence: BOTH the server render
+    // AND the first client render produce `[]` (identical markup, zero
+    // hydration mismatch), the stored items load INSIDE an effect, and a
+    // hasHydrated ref flips only AFTER the save effect is declared so the
+    // first mount can never wipe the stored items with the initial `[]`.
+    body.push(`  const [items, setItems] = useState<${itemStateType}>([]);`);
     body.push(`  const [draft, setDraft] = useState<Record<string, string>>({});`);
     if (showTabs) {
       body.push(`  const [activeFilter, setActiveFilter] = useState<string>("all");`);
     }
+    body.push(`  const hasHydrated = useRef(false);`);
 
     body.push("");
     body.push(
       `  useEffect(() => {`,
-      `    if (typeof window === "undefined") return;`,
+      `    try {`,
+      `      const raw = window.localStorage.getItem(STORAGE_KEY);`,
+      `      if (raw !== null) {`,
+      `        const parsed = JSON.parse(raw) as ${itemStateType};`,
+      `        if (Array.isArray(parsed)) setItems(parsed);`,
+      `      }`,
+      `    } catch {`,
+      `      // Corrupted storage starts fresh — never blocks the boot.`,
+      `    }`,
+      `  }, []);`,
+      "",
+      `  useEffect(() => {`,
+      `    if (!hasHydrated.current) return;`,
       `    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));`,
       `  }, [items]);`,
+      "",
+      `  useEffect(() => {`,
+      `    hasHydrated.current = true;`,
+      `  }, []);`,
       "",
     );
   }
@@ -613,6 +637,15 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
         continue;
       }
       if (field.kind === "boolean") {
+        // Task 11I FIX 4: when the ROW already renders the toggle (row_list
+        // + decided Checkbox), the creation form stays CLEAN — a redundant
+        // in-form "Completed" checkbox next to the row toggle is noise, and
+        // new items simply start not-done. Views WITHOUT a row checkbox
+        // (data_table / card_grid) keep the in-form toggle as the only way
+        // to set the field.
+        if (showDisplay && tree.collectionView === "row_list" && has(tree, "checkbox")) {
+          continue;
+        }
         if (tree.formEngine === "tanstack_form") {
           // Task 11G BUG 2: a boolean field has NO text input — the row's
           // Checkbox toggle owns it; the TanStack form just carries the
@@ -674,10 +707,11 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   // Filter tabs — values come from the RESOLVED plan (11G BUG 3): status
   // tabs carry normalized values ("all" | "active" | "completed") with the
   // spec's labels; enum tabs carry the ACTUAL enum values. `showTabs` is
-  // already plan-gated, so a plan always exists here.
+  // already plan-gated, so a plan always exists here. Task 11I FIX 4: the
+  // mt-4 gives the filter bar crisp vertical separation from the Add form.
   if (showTabs) {
     body.push(
-      `        <Tabs value={activeFilter} onValueChange={(value: string) => setActiveFilter(value)}>`,
+      `        <Tabs className="mt-4" value={activeFilter} onValueChange={(value: string) => setActiveFilter(value)}>`,
     );
     body.push(`          <TabsList>`);
     for (const tab of tabPlan.tabs) {

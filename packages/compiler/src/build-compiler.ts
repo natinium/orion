@@ -14,7 +14,11 @@ export interface CompileStageTimings {
   readonly oxfmtMs: number;
   readonly pnpmInstallMs: number;
 }
-import { applyThemeModeToLayout, applyThemeTokensToGlobals } from "./ast/decided-theme";
+import {
+  applyThemeModeToLayout,
+  applyThemeTokensToGlobals,
+  applyTitleToLayout,
+} from "./ast/decided-theme";
 import { fixSelfReferencingFontVars } from "./ast/css-vars";
 import { formatPathsWithOxfmt } from "./format";
 import { emitAttributeUiTree } from "./ast/attribute-grammar-emitter";
@@ -536,7 +540,12 @@ export async function compileAttributeTree(
   }
   const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
   if (layoutSource !== undefined) {
-    const updatedLayout = applyThemeModeToLayout(layoutSource, tree.darkMode);
+    // Task 11I FIX 4: the app title replaces the create-next-app DEFAULT
+    // metadata.title (a user's custom title is never touched).
+    const updatedLayout = applyTitleToLayout(
+      applyThemeModeToLayout(layoutSource, tree.darkMode),
+      tree.heading,
+    );
     if (updatedLayout !== layoutSource) {
       vfs.writeFile("src/app/layout.tsx", updatedLayout);
     }

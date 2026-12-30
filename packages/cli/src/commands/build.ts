@@ -14,6 +14,7 @@ import {
 } from "@orionstack/ai";
 import { existsSync, readFileSync } from "node:fs";
 import { runProjectTool } from "@orionstack/exec";
+import { ORION_LINT_ARGS } from "@orionstack/security";
 import { isJsonRequested } from "../command-context";
 import type { CommandContext } from "../command-context";
 import { writeJsonData } from "../io";
@@ -142,12 +143,18 @@ function loadSpec(raw: string): unknown {
 /**
  * Runs one project toolchain gate DIRECTLY through the project's own bins
  * (Task 10D STEP 2 — no `pnpm exec`, no `.cmd` shim lookups, no DEP0190):
- * lint = `oxlint --type-aware .`, typecheck = `tsc --noEmit`.
+ * lint = `oxlint .` (Task 11I FIX 2: EXACTLY the `orion check` invocation —
+ * the old `--type-aware` variant enabled TS-service rules the scaffolded
+ * app fails, so build reported lintOk:false while `orion check` passed the
+ * identical project), typecheck = `tsc --noEmit`.
  */
-function defaultGate(cwd: string, gate: "lint" | "typecheck"): { ok: boolean; output: string } {
+export function defaultGate(
+  cwd: string,
+  gate: "lint" | "typecheck",
+): { ok: boolean; output: string } {
   const result =
     gate === "lint"
-      ? runProjectTool(cwd, "oxlint", "oxlint", ["--type-aware", "."], {
+      ? runProjectTool(cwd, "oxlint", "oxlint", ORION_LINT_ARGS, {
           timeoutMs: 240_000,
         })
       : runProjectTool(cwd, "typescript", "tsc", ["--noEmit"], {

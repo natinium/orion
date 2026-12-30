@@ -72,6 +72,10 @@ export interface AttributeLoopStepTelemetry {
   readonly lintOk: boolean;
   readonly tscOk: boolean;
   readonly httpOk?: boolean;
+  /** Compact oxlint output tail — present ONLY when `lintOk === false` (11I FIX 2: never an opaque boolean). */
+  readonly lintOutputTail?: string;
+  /** Compact tsc output tail — present ONLY when `tscOk === false`. */
+  readonly tscOutputTail?: string;
   readonly goalComplete?: number;
   readonly goalThreshold: number;
   readonly batcher: DecisionBatcherStats;
@@ -117,6 +121,15 @@ function repeatKey(
     mode: tree.mode,
     gates: { compileOk, lintOk, tscOk, httpOk },
   });
+}
+
+/**
+ * Task 11I FIX 2 — compact diagnostics tail for a failed gate: the last
+ ~800 characters of combined tool output ride `steps[i]` so lint/type
+ mismatches are never opaque booleans.
+ */
+function compactOutputTail(output: string): string {
+  return output.trim().slice(-800);
 }
 
 /** Reads a probability out of a raw answer wrapper (with confidence fallback). */
@@ -254,6 +267,8 @@ export async function runAttributeBuildLoop(
         lintOk,
         tscOk,
         ...(http === undefined ? {} : { httpOk }),
+        ...(lintOk ? {} : { lintOutputTail: compactOutputTail(lint.output) }),
+        ...(tscOk ? {} : { tscOutputTail: compactOutputTail(tsc.output) }),
         goalThreshold: goalThresholdFor(allGatesGreen),
         batcher: batcher.getStats(),
       };
@@ -343,6 +358,8 @@ export async function runAttributeBuildLoop(
       lintOk,
       tscOk,
       ...(http === undefined ? {} : { httpOk }),
+      ...(lintOk ? {} : { lintOutputTail: compactOutputTail(lint.output) }),
+      ...(tscOk ? {} : { tscOutputTail: compactOutputTail(tsc.output) }),
       ...(goalProbability === undefined ? {} : { goalComplete: goalProbability }),
       goalThreshold,
       batcher: batcher.getStats(),

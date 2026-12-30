@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AttributeUiTree } from "@orionstack/ai";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { emitAttributeUiTree } from "../ast/attribute-grammar-emitter";
 import { createVfs } from "../vfs";
 
@@ -21,6 +21,7 @@ import { createVfs } from "../vfs";
 // by oxfmt/oxlint/tsconfig/knip) so vitest transforms them; cleaned per test.
 const generatedRoot = join(__dirname, "..", "..", ".orion-rtl");
 afterEach(() => {
+  cleanup();
   for (const entry of rmRecursions.splice(0)) {
     rmSync(entry, { force: true, recursive: true });
   }
@@ -103,10 +104,12 @@ describe("emitted workspace RTL CRUD (Task 11G BUG 3)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "All" }));
     expect(screen.getByText("Ship Orion")).toBeTruthy();
 
-    // 5. Toggle the ROW checkbox (the last one — the form owns the first).
+    // 5. Toggle the ROW checkbox — Task 11I FIX 4: the creation form no
+    // longer renders a redundant "Completed" checkbox (the row toggle owns
+    // the boolean), so exactly ONE checkbox exists.
     const checkboxes = screen.getAllByRole("checkbox");
-    expect(checkboxes.length).toBe(2);
-    fireEvent.click(checkboxes[1] as HTMLElement);
+    expect(checkboxes.length).toBe(1);
+    fireEvent.click(checkboxes[0] as HTMLElement);
 
     // 6. Completed tab now SHOWS the toggled item.
     fireEvent.click(screen.getByRole("tab", { name: "Completed" }));
@@ -132,5 +135,47 @@ describe("emitted workspace RTL CRUD (Task 11G BUG 3)", () => {
     // TabsTrigger values are the normalized state keys, not raw labels.
     expect(source).toContain('<TabsTrigger value="completed">Completed</TabsTrigger>');
     expect(source).toContain('<TabsTrigger value="active">Active</TabsTrigger>');
+  });
+});
+
+describe("emitted workspace hydration-safe persistence (Task 11I FIX 1)", () => {
+  it("renders EMPTY on the server exactly like the first client render (zero mismatch)", async () => {
+    const modulePath = await emitTodoWorkspaceToDisk(STATUS_TREE);
+    const { TodoWorkspace } = await import(modulePath);
+    const { renderToString } = await import("react-dom/server");
+
+    // The SSR markup NEVER touches localStorage (window does not exist on
+    // the server) and renders the same empty state the first client render
+    // produces — the hydration-badge trigger is structurally gone.
+    const html = renderToString(<TodoWorkspace />);
+    expect(html).toContain("No tasks yet.");
+    expect(html).not.toContain("Ship Orion");
+    // First client render (before any effect commit) carries the same items.
+    expect(html).not.toContain("<li");
+  });
+
+  it("loads persisted items inside useEffect and never wipes them on first mount", async () => {
+    const modulePath = await emitTodoWorkspaceToDisk(STATUS_TREE);
+    const { TodoWorkspace } = await import(modulePath);
+    const { unmount } = render(<TodoWorkspace />);
+    // Build up state through the UI, then read what the save effect wrote.
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Persisted row" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(screen.getByText("Persisted row")).toBeTruthy();
+    await waitFor(() => {
+      expect(window.localStorage.getItem("orion:tasks:todo:items") ?? "").toContain(
+        "Persisted row",
+      );
+    });
+    unmount();
+
+    // A FRESH mount (new app instance on the same port) restores the items.
+    const second = render(<TodoWorkspace />);
+    expect(screen.getByText("Persisted row")).toBeTruthy();
+    second.unmount();
+    // And the key is namespaced per app+entity — no shared global bucket.
+    const source = readFileSync(join(__dirname, modulePath), "utf8");
+    expect(source).toContain('const STORAGE_KEY = "orion:tasks:todo:items";');
+    expect(source).not.toContain("loadInitialItems");
   });
 });
