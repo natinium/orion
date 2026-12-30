@@ -84,8 +84,14 @@ export const SPECIALIST_WORKER_SPECS: readonly WorkerSpec[] = [
       "Should the project directory be scaffolded from scratch because it is not initialized yet?",
     provides: ["scaffolded"],
     run: async (ctx) => {
-      const hasPackageJson = ctx.blackboard.facts["env-preflight"]?.["hasPackageJson"] === true;
+      // Task 11E BUG 1: check the FILESYSTEM directly — the blackboard
+      // snapshot was taken BEFORE env-preflight ran, so the fact was always
+      // undefined and project-scaffold re-ran nextjs-app on an
+      // already-initialized project (the Antigravity CONFIG_INVALID bug).
+      const hasPackageJson = existsSync(join(ctx.options["projectRoot"] as string, "package.json"));
       if (hasPackageJson) {
+        const board = ctx.options["board"] as OrionBlackboard | undefined;
+        board?.logLine("project-scaffold", "package.json exists on disk — skipping scaffold");
         return undefined;
       }
       return {
