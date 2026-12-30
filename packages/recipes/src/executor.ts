@@ -330,7 +330,18 @@ export function deepMergeJson(
       continue;
     }
     if (Array.isArray(value) && Array.isArray(existing)) {
-      out[key] = [...new Set([...existing, ...value])];
+      // Task 11E BUG 2: case-insensitive array union (the Windows dogfood
+      // had duplicate "lib" entries: "DOM" vs "dom" from different patches).
+      const seen = new Set<string>();
+      const merged: unknown[] = [];
+      for (const entry of [...existing, ...value]) {
+        const normalized = typeof entry === "string" ? entry.toLowerCase() : JSON.stringify(entry);
+        if (!seen.has(normalized)) {
+          seen.add(normalized);
+          merged.push(entry);
+        }
+      }
+      out[key] = merged;
       continue;
     }
     out[key] = value;

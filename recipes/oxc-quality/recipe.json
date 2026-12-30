@@ -6,9 +6,15 @@
   "optionsSchema": {
     "type": "object",
     "properties": {
-      "oxlint": { "type": "string" },
-      "oxlintTsgolint": { "type": "string" },
-      "oxfmt": { "type": "string" }
+      "oxlint": {
+        "type": "string"
+      },
+      "oxlintTsgolint": {
+        "type": "string"
+      },
+      "oxfmt": {
+        "type": "string"
+      }
     },
     "required": ["oxlint", "oxlintTsgolint", "oxfmt"]
   },
@@ -21,7 +27,10 @@
     {
       "id": "typescript-project",
       "description": "Any project with a tsconfig.json",
-      "detect": { "kind": "hasFile", "path": "tsconfig.json" },
+      "detect": {
+        "kind": "hasFile",
+        "path": "tsconfig.json"
+      },
       "steps": [
         {
           "kind": "ensure_deps",
@@ -37,14 +46,14 @@
           "id": "oxlint-config",
           "path": ".oxlintrc.json",
           "overwrite": "if_pristine",
-          "content": "{\n  \"$schema\": \"./node_modules/oxlint/configuration_schema.json\",\n  \"categories\": {\n    \"correctness\": \"error\"\n  },\n  \"rules\": {\n    \"no-unused-vars\": \"error\"\n  },\n  \"ignorePatterns\": [\"dist/**\", \".next/**\", \"coverage/**\"]\n}\n"
+          "content": "{\n  \"$schema\": \"./node_modules/oxlint/configuration_schema.json\",\n  \"categories\": {\n    \"correctness\": \"error\"\n  },\n  \"rules\": {\n    \"no-unused-vars\": \"error\"\n  },\n  \"ignorePatterns\": [\n    \"dist/**\",\n    \".next/**\",\n    \"coverage/**\",\n    \".orion/**\"\n  ]\n}\n"
         },
         {
           "kind": "write_file",
           "id": "oxfmt-config",
           "path": ".oxfmtrc.json",
           "overwrite": "if_pristine",
-          "content": "{\n  \"$schema\": \"./node_modules/oxfmt/configuration_schema.json\"\n}\n"
+          "content": "{\n  \"$schema\": \"./node_modules/oxfmt/configuration_schema.json\",\n  \"ignorePatterns\": [\n    \"dist/**\",\n    \".next/**\",\n    \"coverage/**\",\n    \".orion/**\"\n  ]\n}\n"
         },
         {
           "kind": "patch_json",
@@ -61,8 +70,14 @@
         }
       ],
       "verify": [
-        { "kind": "file_exists", "path": ".oxlintrc.json" },
-        { "kind": "file_exists", "path": ".oxfmtrc.json" },
+        {
+          "kind": "file_exists",
+          "path": ".oxlintrc.json"
+        },
+        {
+          "kind": "file_exists",
+          "path": ".oxfmtrc.json"
+        },
         {
           "kind": "json_has_dep",
           "path": "package.json",
