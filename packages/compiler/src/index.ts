@@ -42,7 +42,11 @@ export {
 export { addPluginToConfig, exportSchemaInIndex } from "./ast/config-mutator";
 export { mergeCssTokens, fixSelfReferencingFontVars } from "./ast/css-vars";
 export type { CssTokenSets } from "./ast/css-vars";
-export { applyThemeModeToLayout, applyThemeTokensToGlobals } from "./ast/decided-theme";
+export {
+  applyThemeModeToLayout,
+  applyThemeTokensToGlobals,
+  applyTitleToLayout,
+} from "./ast/decided-theme";
 
 // Task 10B — shadcn registry cache, pure JSX emitter, build compiler
 export {

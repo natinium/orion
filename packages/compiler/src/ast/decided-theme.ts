@@ -26,6 +26,21 @@ export function applyThemeTokensToGlobals(
 }
 
 /**
+ * Task 11I FIX 4 — updates `metadata.title` in `src/app/layout.tsx` from
+ * the create-next-app DEFAULT ("Create Next App") to the decided app title.
+ * ONLY the untouched default is replaced — a user's custom title (or an
+ * already-updated one) is never touched. Returns the updated source
+ * (unchanged when the default is absent).
+ */
+export function applyTitleToLayout(layoutSource: string, appTitle: string): string {
+  const titlePattern = /title:\s*"Create Next App"/;
+  if (!titlePattern.test(layoutSource)) {
+    return layoutSource;
+  }
+  return layoutSource.replace(titlePattern, `title: ${JSON.stringify(appTitle)}`);
+}
+
+/**
  * Upserts or removes the `dark` class on the `<html …>` element of
  * `src/app/layout.tsx`. Handles BOTH className shapes — the plain string
  * (`className="…"`) AND the official `create-next-app@16.5.3` template

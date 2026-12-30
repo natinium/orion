@@ -41,6 +41,10 @@ export const FORM_ENGINES = ["react_state", "tanstack_form"] as const;
 /** Form layout choices. */
 export const FORM_LAYOUTS = ["inline_row", "stacked_col"] as const;
 
+/** Status-state label families for the boolean filter-tab plan (Task 11I FIX 4). */
+const ACTIVE_LABEL_RE = /active|open|todo|pending/i;
+const COMPLETED_LABEL_RE = /completed|done|closed|finished/i;
+
 /** The validated attribute-grammar UI tree (Path A AND Path B). */
 export const AttributeUiTreeSchema = z.object({
   mode: z.enum(["path_a", "path_b"]),
@@ -270,8 +274,44 @@ export async function expandAttributeUiTree(
     hasTabs: has("tabs"),
   });
 
-  const filterLabels = spec.filterLabels ?? [];
-  const hasFilterTabs = containers.hasFilterTabs && has("tabs") && filterLabels.length > 0;
+  const specFilterLabels = spec.filterLabels ?? [];
+  const hasFilterTabs = containers.hasFilterTabs && has("tabs") && specFilterLabels.length > 0;
+
+  // Task 11I FIX 4 — the tree's filterLabels mirror EXACTLY the tabs the
+  // emitter will render (the `decisions` summary rides this field). When a
+  // boolean field pairs with status-state labels, the resolved status trio
+  // is the tab set; otherwise an enum field renders its ACTUAL values with
+  // matched labels (unmatched spec labels would be dead metadata); with
+  // NEITHER, no filter can work — tabs are dropped entirely.
+  const allLabel = specFilterLabels.find((label) => label.trim().toLowerCase() === "all") ?? "All";
+  const hasActiveLabel = specFilterLabels.some(
+    (label) => label.trim().toLowerCase() !== "all" && ACTIVE_LABEL_RE.test(label),
+  );
+  const hasCompletedLabel = specFilterLabels.some(
+    (label) => label.trim().toLowerCase() !== "all" && COMPLETED_LABEL_RE.test(label),
+  );
+  const booleanFieldForTabs = synthesizedFields.find((field) => field.kind === "boolean");
+  const enumFieldForTabs = synthesizedFields.find(
+    (field) => field.kind === "enum" && (field.enumValues?.length ?? 0) > 0,
+  );
+  let filterLabels: string[] = [];
+  if (hasFilterTabs && booleanFieldForTabs !== undefined && hasActiveLabel && hasCompletedLabel) {
+    filterLabels = [
+      allLabel,
+      specFilterLabels.find((label) => ACTIVE_LABEL_RE.test(label)) ?? "Active",
+      specFilterLabels.find((label) => COMPLETED_LABEL_RE.test(label)) ?? "Completed",
+    ];
+  } else if (hasFilterTabs && enumFieldForTabs !== undefined) {
+    filterLabels = [
+      allLabel,
+      ...(enumFieldForTabs.enumValues ?? []).map(
+        (value) =>
+          specFilterLabels.find((label) => label.trim().toLowerCase() === value.toLowerCase()) ??
+          value,
+      ),
+    ];
+  }
+  const hasRenderableFilterTabs = hasFilterTabs && filterLabels.length > 1;
   const requiredNpmDeps = new Set<string>();
   if (containers.formEngine === "tanstack_form") {
     requiredNpmDeps.add("@tanstack/react-form");
@@ -294,13 +334,13 @@ export async function expandAttributeUiTree(
       kind: field.kind,
       ...(field.enumValues === undefined ? {} : { enumValues: [...field.enumValues] }),
     })),
-    filterLabels: [...filterLabels],
+    filterLabels,
     shell: shellValue,
     surface: surfaceValue,
     maxWidth: "lg",
     hasHeader: true,
     hasForm,
-    hasFilterTabs,
+    hasFilterTabs: hasRenderableFilterTabs,
     hasStats: containers.hasStats,
     collectionView: collectionViewValue,
     selectedShadcnComponents,

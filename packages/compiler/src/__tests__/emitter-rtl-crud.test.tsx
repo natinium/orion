@@ -104,10 +104,12 @@ describe("emitted workspace RTL CRUD (Task 11G BUG 3)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "All" }));
     expect(screen.getByText("Ship Orion")).toBeTruthy();
 
-    // 5. Toggle the ROW checkbox (the last one — the form owns the first).
+    // 5. Toggle the ROW checkbox — Task 11I FIX 4: the creation form no
+    // longer renders a redundant "Completed" checkbox (the row toggle owns
+    // the boolean), so exactly ONE checkbox exists.
     const checkboxes = screen.getAllByRole("checkbox");
-    expect(checkboxes.length).toBe(2);
-    fireEvent.click(checkboxes[1] as HTMLElement);
+    expect(checkboxes.length).toBe(1);
+    fireEvent.click(checkboxes[0] as HTMLElement);
 
     // 6. Completed tab now SHOWS the toggled item.
     fireEvent.click(screen.getByRole("tab", { name: "Completed" }));

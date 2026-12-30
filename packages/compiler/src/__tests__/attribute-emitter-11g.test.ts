@@ -117,4 +117,20 @@ describe("attribute emitter — 11G bug contracts", () => {
     expect(source).toContain("<CardContent>");
     expect(source).not.toContain('<div className="rounded-lg border">');
   });
+
+  it("the row toggle owns the boolean: NO redundant in-form checkbox (11I FIX 4)", () => {
+    const source = emitWorkspace(baseTree({}));
+    // The row_list renders the Checkbox per row…
+    expect(source).toContain("<Checkbox");
+    expect(source).toContain("toggleBooleanField(item.id)");
+    // …while the creation form stays clean (no draft-bound checkbox).
+    expect(source).not.toContain('checked={draft["done"] === "true"}');
+    expect(source).toContain('<Tabs className="mt-4"');
+  });
+
+  it("views WITHOUT a row checkbox keep the in-form boolean toggle (11I FIX 4)", () => {
+    const source = emitWorkspace(baseTree({ collectionView: "card_grid" }));
+    // The form checkbox is the ONLY way to set the boolean here.
+    expect(source).toContain('checked={draft["done"] === "true"}');
+  });
 });

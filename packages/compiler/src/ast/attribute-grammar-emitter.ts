@@ -637,6 +637,15 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
         continue;
       }
       if (field.kind === "boolean") {
+        // Task 11I FIX 4: when the ROW already renders the toggle (row_list
+        // + decided Checkbox), the creation form stays CLEAN — a redundant
+        // in-form "Completed" checkbox next to the row toggle is noise, and
+        // new items simply start not-done. Views WITHOUT a row checkbox
+        // (data_table / card_grid) keep the in-form toggle as the only way
+        // to set the field.
+        if (showDisplay && tree.collectionView === "row_list" && has(tree, "checkbox")) {
+          continue;
+        }
         if (tree.formEngine === "tanstack_form") {
           // Task 11G BUG 2: a boolean field has NO text input — the row's
           // Checkbox toggle owns it; the TanStack form just carries the
@@ -698,10 +707,11 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   // Filter tabs — values come from the RESOLVED plan (11G BUG 3): status
   // tabs carry normalized values ("all" | "active" | "completed") with the
   // spec's labels; enum tabs carry the ACTUAL enum values. `showTabs` is
-  // already plan-gated, so a plan always exists here.
+  // already plan-gated, so a plan always exists here. Task 11I FIX 4: the
+  // mt-4 gives the filter bar crisp vertical separation from the Add form.
   if (showTabs) {
     body.push(
-      `        <Tabs value={activeFilter} onValueChange={(value: string) => setActiveFilter(value)}>`,
+      `        <Tabs className="mt-4" value={activeFilter} onValueChange={(value: string) => setActiveFilter(value)}>`,
     );
     body.push(`          <TabsList>`);
     for (const tab of tabPlan.tabs) {

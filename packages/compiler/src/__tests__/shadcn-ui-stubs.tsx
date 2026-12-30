@@ -102,6 +102,7 @@ const TabsContext = createContext<{
 export function Tabs(props: {
   children?: ReactNode;
   value: string;
+  className?: string;
   onValueChange: (value: string) => void;
 }) {
   return (
