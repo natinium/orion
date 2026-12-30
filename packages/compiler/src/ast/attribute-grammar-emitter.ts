@@ -52,6 +52,99 @@ function str(value: string): string {
   return JSON.stringify(value);
 }
 
+/** A resolved filter tab: the STATE value + the display label. */
+interface FilterTab {
+  readonly label: string;
+  readonly value: string;
+}
+
+/**
+ * Task 11G BUG 3 — how the decided filter tabs ACTUALLY filter. The Windows
+ * dogfood rendered All/Active/Completed tabs that compared the LABEL
+ * `"Active"` against a `"low"|"medium"|"high"` enum — every item was always
+ * filtered out ("No tasks yet"). The plan resolves the comparison target
+ * BEFORE emission:
+ * - status-state labels + a boolean field → filter on the boolean
+ *   (All / `!item[bool]` / `Boolean(item[bool])`);
+ * - otherwise an enum field → tabs over the ACTUAL enum values;
+ * - anything else → no tabs at all (never emit a broken filter).
+ */
+type FilterTabPlan =
+  | { readonly kind: "none" }
+  | { readonly kind: "boolean"; readonly boolField: string; readonly tabs: readonly FilterTab[] }
+  | { readonly kind: "enum"; readonly enumField: string; readonly tabs: readonly FilterTab[] };
+
+/** Label families for the status-state tab detection. */
+const ACTIVE_TAB_LABEL_RE = /active|open|todo|pending/i;
+const COMPLETED_TAB_LABEL_RE = /completed|done|closed|finished/i;
+
+/** Resolves the filter-tab plan for one tree. */
+function computeFilterTabPlan(tree: AttributeUiTree): FilterTabPlan {
+  const labels = tree.filterLabels;
+  if (labels.length === 0) {
+    return { kind: "none" };
+  }
+  const allTab: FilterTab = {
+    label: labels.find((label) => label.trim().toLowerCase() === "all") ?? "All",
+    value: "all",
+  };
+  const booleanField = tree.fields.find((field) => field.kind === "boolean");
+  const hasActiveLabel = labels.some(
+    (label) => label.trim().toLowerCase() !== "all" && ACTIVE_TAB_LABEL_RE.test(label),
+  );
+  const hasCompletedLabel = labels.some(
+    (label) => label.trim().toLowerCase() !== "all" && COMPLETED_TAB_LABEL_RE.test(label),
+  );
+  if (booleanField !== undefined && hasActiveLabel && hasCompletedLabel) {
+    return {
+      boolField: booleanField.name,
+      kind: "boolean",
+      tabs: [
+        allTab,
+        {
+          label: labels.find((label) => ACTIVE_TAB_LABEL_RE.test(label)) ?? "Active",
+          value: "active",
+        },
+        {
+          label: labels.find((label) => COMPLETED_TAB_LABEL_RE.test(label)) ?? "Completed",
+          value: "completed",
+        },
+      ],
+    };
+  }
+  const enumField = tree.fields.find(
+    (field) => field.kind === "enum" && (field.enumValues?.length ?? 0) > 0,
+  );
+  if (enumField !== undefined && enumField.enumValues !== undefined) {
+    return {
+      enumField: enumField.name,
+      kind: "enum",
+      tabs: [
+        allTab,
+        ...enumField.enumValues.map((value) => ({
+          label:
+            labels.find((label) => label.trim().toLowerCase() === value.toLowerCase()) ?? value,
+          value,
+        })),
+      ],
+    };
+  }
+  return { kind: "none" };
+}
+
+/** Badge variant for one enum value (11G BUG 2: differentiated severities). */
+function badgeVariantFor(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  if (/high|urgent|critical/.test(normalized)) return "destructive";
+  if (/medium|normal/.test(normalized)) return "default";
+  return "secondary";
+}
+
+/** Module-scope const name for one enum field's badge variant map. */
+function badgeVariantConstName(fieldName: string): string {
+  return `${pascalCase(fieldName)}BadgeVariant`;
+}
+
 /** The has-list of decided components. */
 function has(tree: AttributeUiTree, name: string): boolean {
   return tree.selectedShadcnComponents.includes(name);
@@ -121,7 +214,12 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const showForm = tree.hasForm && stage !== "shell";
   const showDisplay =
     tree.collectionView !== "none" && (stage === "display" || stage === "complete");
-  const showTabs = tree.hasFilterTabs && (stage === "display" || stage === "complete");
+  // Task 11G BUG 3: tabs render ONLY when the filter plan can actually
+  // filter — decided tabs + labels that match NO field never emit a broken
+  // All/Active/Completed row.
+  const tabPlan = computeFilterTabPlan(tree);
+  const showTabs =
+    tree.hasFilterTabs && tabPlan.kind !== "none" && (stage === "display" || stage === "complete");
   const showStats = tree.hasStats && stage === "complete";
   const showFormRegion = showForm;
   const usesClientState = showDisplay || showFormRegion;
@@ -129,6 +227,14 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const usesEffect = usesClientState;
   const usesMemo = showDisplay;
   const usesCallback = showFormRegion || showDisplay;
+  // Task 11G BUG 2: the decided Card IS the workspace container — every
+  // Card JSX/import gate rides ONE flag so a decided-but-unsurfaced Card or
+  // a surfaced-but-undecided one can never desync (11D's Checkbox lesson).
+  // A card surface WITHOUT the decided component demotes to a bordered
+  // panel (the tree expansion enforces this too; the emitter stays safe for
+  // hand-built trees).
+  const usesCard = has(tree, "card") && tree.surface === "card";
+  const surfaceKind = usesCard ? "card" : tree.surface === "card" ? "bordered_panel" : tree.surface;
   const imports: string[] = [];
   const body: string[] = [];
 
@@ -141,7 +247,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   if (hookNames.length > 0) {
     imports.push(`import { ${hookNames.join(", ")} } from "react";`);
   }
-  if (has(tree, "card") && tree.surface === "card") {
+  if (usesCard) {
     imports.push(
       tree.subtitle === undefined
         ? 'import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";'
@@ -164,8 +270,8 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   }
   if (
     has(tree, "checkbox") &&
-    showDisplay &&
-    (tree.collectionView === "row_list" || (showFormRegion && tree.formEngine !== "tanstack_form"))
+    ((showFormRegion && tree.formEngine !== "tanstack_form" && booleanFields.length > 0) ||
+      (showDisplay && tree.collectionView === "row_list"))
   ) {
     imports.push('import { Checkbox } from "@/components/ui/checkbox";');
   }
@@ -280,16 +386,17 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   // ── Derived collections ───────────────────────────────────────────────
   if (showDisplay) {
     body.push(`  const filteredItems = useMemo(() => {`);
-    if (showTabs) {
-      const firstEnum = enumFields[0];
-      if (firstEnum !== undefined) {
-        body.push(
-          `    if (activeFilter === "all") return items;`,
-          `    return items.filter((item) => item.${camelCase(firstEnum.name)} === activeFilter);`,
-        );
-      } else {
-        body.push(`    return items;`);
-      }
+    if (showTabs && tabPlan.kind === "boolean") {
+      body.push(
+        `    if (activeFilter === "all") return items;`,
+        `    if (activeFilter === "active") return items.filter((item) => !item.${camelCase(tabPlan.boolField)});`,
+        `    return items.filter((item) => Boolean(item.${camelCase(tabPlan.boolField)}));`,
+      );
+    } else if (showTabs && tabPlan.kind === "enum") {
+      body.push(
+        `    if (activeFilter === "all") return items;`,
+        `    return items.filter((item) => item.${camelCase(tabPlan.enumField)} === activeFilter);`,
+      );
     } else {
       body.push(`    return items;`);
     }
@@ -382,14 +489,14 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
         ? "flex min-h-screen"
         : "w-full";
   const surfaceOpen =
-    tree.surface === "card"
+    surfaceKind === "card"
       ? "<Card>"
-      : tree.surface === "bordered_panel"
+      : surfaceKind === "bordered_panel"
         ? '<div className="rounded-lg border">'
         : "<div>";
-  const surfaceClose = tree.surface === "card" ? "</Card>" : "</div>";
+  const surfaceClose = surfaceKind === "card" ? "</Card>" : "</div>";
   const surfaceHeader =
-    tree.hasHeader && tree.surface === "card"
+    tree.hasHeader && surfaceKind === "card"
       ? [
           `      <CardHeader>`,
           `        <CardTitle>${escapeJsx(tree.heading)}</CardTitle>`,
@@ -400,15 +507,36 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
         ]
       : [];
 
+  // Task 11G BUG 2: differentiated badge severities — the enum field's
+  // values map to destructive/default/secondary at EMIT time; the generated
+  // component indexes a module-scope const so every value stays typed.
+  const badgeVariantField = enumFields[0];
+  const usesBadgeVariant =
+    showDisplay &&
+    tree.collectionView === "row_list" &&
+    badgeVariantField !== undefined &&
+    has(tree, "badge");
+  if (usesBadgeVariant && badgeVariantField.enumValues !== undefined) {
+    const values = [...new Set(badgeVariantField.enumValues)];
+    const variantName = badgeVariantConstName(badgeVariantField.name);
+    body.push(
+      `const ${variantName}: Record<${values.map((value) => str(value)).join(" | ")}, "default" | "secondary" | "destructive"> = {`,
+    );
+    for (const value of values) {
+      body.push(`  ${str(value)}: ${str(badgeVariantFor(value))},`);
+    }
+    body.push(`};`, "");
+  }
+
   body.push(`  return (`);
   body.push(
     `    <div className="${shellClass} ${MAX_WIDTH_CLASS[tree.maxWidth] ?? "max-w-lg"} p-6">`,
   );
   body.push(`      ${surfaceOpen}`);
-  if (tree.surface !== "card") {
+  if (surfaceKind !== "card") {
     body.push(`        <div className="p-4">`);
   }
-  if (tree.hasHeader && tree.surface !== "card") {
+  if (tree.hasHeader && surfaceKind !== "card") {
     body.push(
       `          <h1 className="text-2xl font-semibold tracking-tight">${escapeJsx(tree.heading)}</h1>`,
     );
@@ -421,7 +549,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   for (const line of surfaceHeader) {
     body.push(line);
   }
-  if (tree.surface === "card") {
+  if (surfaceKind === "card") {
     body.push(`      <CardContent>`);
   }
 
@@ -484,23 +612,28 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
         body.push(`          </div>`);
         continue;
       }
-      if (
-        field.kind === "boolean" &&
-        has(tree, "checkbox") &&
-        tree.formEngine !== "tanstack_form"
-      ) {
-        body.push(`          <div className="flex items-center gap-2">`);
-        body.push(`            <Checkbox`);
-        body.push(`              id=${str(fieldId)}`);
-        body.push(`              checked={draft[${str(field.name)}] === "true"}`);
-        body.push(
-          `              onCheckedChange={(checked: boolean | "indeterminate") => updateDraft(${str(field.name)}, checked === true ? "true" : "false")}`,
-        );
-        body.push(`            />`);
-        body.push(
-          `            <label htmlFor=${str(fieldId)} className="text-sm font-medium">${escapeJsx(field.label)}</label>`,
-        );
-        body.push(`          </div>`);
+      if (field.kind === "boolean") {
+        if (tree.formEngine === "tanstack_form") {
+          // Task 11G BUG 2: a boolean field has NO text input — the row's
+          // Checkbox toggle owns it; the TanStack form just carries the
+          // default value through onSubmit.
+          continue;
+        }
+        if (has(tree, "checkbox")) {
+          body.push(`          <div className="flex items-center gap-2">`);
+          body.push(`            <Checkbox`);
+          body.push(`              id=${str(fieldId)}`);
+          body.push(`              checked={draft[${str(field.name)}] === "true"}`);
+          body.push(
+            `              onCheckedChange={(checked: boolean | "indeterminate") => updateDraft(${str(field.name)}, checked === true ? "true" : "false")}`,
+          );
+          body.push(`            />`);
+          body.push(
+            `            <label htmlFor=${str(fieldId)} className="text-sm font-medium">${escapeJsx(field.label)}</label>`,
+          );
+          body.push(`          </div>`);
+          continue;
+        }
         continue;
       }
       // Text field (Input / Textarea by decided component availability).
@@ -538,21 +671,20 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
     body.push(`        </form>`);
   }
 
-  // Filter tabs (generic labels from the spec).
-  if (showTabs && enumFields.length > 0) {
-    const firstEnum = enumFields[0] as { name: string };
+  // Filter tabs — values come from the RESOLVED plan (11G BUG 3): status
+  // tabs carry normalized values ("all" | "active" | "completed") with the
+  // spec's labels; enum tabs carry the ACTUAL enum values. `showTabs` is
+  // already plan-gated, so a plan always exists here.
+  if (showTabs) {
     body.push(
       `        <Tabs value={activeFilter} onValueChange={(value: string) => setActiveFilter(value)}>`,
     );
     body.push(`          <TabsList>`);
-    body.push(`            <TabsTrigger value="all">All</TabsTrigger>`);
-    for (const label of tree.filterLabels) {
-      if (label.toLowerCase() === "all") {
-        continue;
-      }
-      body.push(`            <TabsTrigger value=${str(label)}>${escapeJsx(label)}</TabsTrigger>`);
+    for (const tab of tabPlan.tabs) {
+      body.push(
+        `            <TabsTrigger value=${str(tab.value)}>${escapeJsx(tab.label)}</TabsTrigger>`,
+      );
     }
-    void firstEnum;
     body.push(`          </TabsList>`);
     body.push(`        </Tabs>`);
   }
@@ -618,16 +750,24 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
         body.push(`              />`);
       }
       body.push(`              <div className="flex flex-1 flex-col">`);
+      const strikeBoolean = booleanFields[0] as { name: string } | undefined;
       for (const field of textFields) {
+        const isPrimary = field === textFields[0];
+        // Task 11G BUG 2: the primary text strikes through when the row's
+        // completion boolean is true (the decided Checkbox drives it).
+        const className =
+          isPrimary && strikeBoolean !== undefined
+            ? `{item.${camelCase(strikeBoolean.name)} ? "text-sm font-medium line-through text-muted-foreground" : "text-sm font-medium"}`
+            : `"text-sm ${isPrimary ? "font-medium" : "text-muted-foreground"}"`;
         body.push(
-          `                <span className="text-sm ${field === textFields[0] ? "font-medium" : "text-muted-foreground"}">{item.${camelCase(field.name)}}</span>`,
+          `                <span className=${className}>{item.${camelCase(field.name)}}</span>`,
         );
       }
       body.push(`              </div>`);
       if (enumFields.length > 0 && has(tree, "badge")) {
         const firstEnum = enumFields[0] as { name: string };
         body.push(
-          `              <Badge variant="secondary">{item.${camelCase(firstEnum.name)}}</Badge>`,
+          `              <Badge variant={${badgeVariantConstName(firstEnum.name)}[item.${camelCase(firstEnum.name)}]}>{item.${camelCase(firstEnum.name)}}</Badge>`,
         );
       }
       if (has(tree, "button")) {
@@ -655,9 +795,9 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
     body.push(`        <div className="flex gap-6 pt-4 text-sm text-muted-foreground">`);
     body.push(`          <span>Total: {items.length}</span>`);
     if (booleanFields.length > 0) {
-      const firstBoolean = booleanFields[0] as { name: string };
+      const firstBoolean = booleanFields[0] as { name: string; label: string };
       body.push(
-        `          <span>${escapeJsx(firstBoolean.name)}: {items.filter((item) => item.${camelCase(firstBoolean.name)}).length}</span>`,
+        `          <span>${escapeJsx(firstBoolean.label)}: {items.filter((item) => item.${camelCase(firstBoolean.name)}).length}</span>`,
       );
     }
     if (showTabs) {
@@ -666,7 +806,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
     body.push(`        </div>`);
   }
 
-  if (tree.surface === "card") {
+  if (surfaceKind === "card") {
     body.push(`      </CardContent>`);
   } else {
     body.push(`        </div>`);

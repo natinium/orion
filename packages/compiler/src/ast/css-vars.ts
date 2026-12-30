@@ -48,6 +48,51 @@ export function mergeCssTokens(globalsCss: string, tokens: CssTokenSets): string
 /** Block kinds we can target. */
 type BlockKind = "dark" | "root" | "theme";
 
+/**
+ * Task 11G BUG 4 — the font self-reference cycle. Upstream templates can
+ * emit `--font-sans: var(--font-sans)` (a declaration resolving against
+ * ITSELF — guaranteed-invalid at computed-value time), which makes the
+ * browser drop the font stack entirely and render SERIF. The Windows
+ * dogfood hit exactly this: after `shadcn init` rewrote globals.css, the
+ * page fell back to the browser serif font.
+ *
+ * {@link fixSelfReferencingFontVars} rewrites the two font cycles to the
+ * create-next-app font variables (wired by the layout's Geist className)
+ * with a safe system fallback chain — deterministic sans/mono even when the
+ * font variable is absent.
+ */
+
+/** Replacement value for a self-referencing `--font-sans`. */
+const FONT_SANS_FIX = "var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif";
+/** Replacement value for a self-referencing `--font-mono`. */
+const FONT_MONO_FIX =
+  "var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+/**
+ * Rewrites every self-referencing font custom property in a `globals.css`
+ * source (`--font-sans: var(--font-sans)` and the mono equivalent) and
+ * returns the updated CSS. All other declarations pass through untouched —
+ * including intentional aliases like `--color-background: var(--background)`
+ * (different property names, not a cycle).
+ */
+export function fixSelfReferencingFontVars(globalsCss: string): string {
+  const root = postcss.parse(globalsCss);
+  let changed = false;
+  root.walkDecls((decl) => {
+    if (decl.prop !== "--font-sans" && decl.prop !== "--font-mono") {
+      return;
+    }
+    const selfReference = new RegExp(`^var\\(\\s*${decl.prop}\\s*\\)$`);
+    const value = decl.value.trim();
+    if (!selfReference.test(value)) {
+      return;
+    }
+    decl.value = decl.prop === "--font-sans" ? FONT_SANS_FIX : FONT_MONO_FIX;
+    changed = true;
+  });
+  return changed ? root.toString() : globalsCss;
+}
+
 /** Selector text for rule-based blocks. */
 const RULE_SELECTORS: Record<Exclude<BlockKind, "theme">, string> = {
   dark: ".dark",
