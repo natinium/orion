@@ -5,6 +5,7 @@ import { EXIT_CODES, OrionError, type WorkerSpec } from "@orionstack/core";
 import { getGoogleKeyStatus } from "@orionstack/ai";
 import { detectPackageManager, runProjectToolAsync, type ToolRunResult } from "@orionstack/exec";
 import { orderRecipes } from "@orionstack/recipes";
+import { ORION_LINT_ARGS } from "@orionstack/security";
 import { probeHealthUrl } from "../../dev-server";
 import type { OrionBlackboard } from "../blackboard";
 
@@ -84,7 +85,11 @@ export async function runParallelVerification(options: {
       ? {}
       : {
           lint: () =>
-            runProjectToolAsync(options.projectRoot, "oxlint", "oxlint", ["--type-aware", "."], {
+            // Task 11I FIX 2: EXACTLY the `orion check` invocation — the
+            // shared ORION_LINT_ARGS. The old `--type-aware` variant enabled
+            // TS-service rules the scaffolded app fails, so the build's
+            // lintOk disagreed with `orion check` on the identical project.
+            runProjectToolAsync(options.projectRoot, "oxlint", "oxlint", ORION_LINT_ARGS, {
               timeoutMs: 120_000,
             }),
         }),

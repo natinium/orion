@@ -35,6 +35,16 @@ export interface CheckCommand {
   readonly args: readonly string[];
 }
 
+/**
+ * Task 11I FIX 2 — the ONE oxlint invocation every lint gate shares:
+ * `oxlint .` exactly as `orion check` runs it. `orion build`'s gate and the
+ * harness verify-gate used to run `oxlint --type-aware .`, enabling
+ * TS-service rules the scaffolded app fails — build reported `lintOk:
+ * false` while `orion check` passed the identical project, pushing the
+ * loop's threshold up until the circuit breaker fired.
+ */
+export const ORION_LINT_ARGS: readonly string[] = ["."];
+
 /** Injectable process runner for deterministic tests. */
 export type CheckExec = (command: CheckCommand & { readonly cwd: string }) => {
   readonly status: number;
@@ -254,7 +264,11 @@ export async function runOrionCheck(options: OrionCheckOptions): Promise<OrionCh
   const toolStageDefs: { id: string; label: string; command: CheckCommand }[] = [];
   if (!options.skipLint) {
     toolStageDefs.push(
-      { id: "lint", label: "oxlint", command: { args: ["."], bin: "oxlint", pkg: "oxlint" } },
+      {
+        id: "lint",
+        label: "oxlint",
+        command: { args: ORION_LINT_ARGS, bin: "oxlint", pkg: "oxlint" },
+      },
       {
         id: "format",
         label: "oxfmt --check",
