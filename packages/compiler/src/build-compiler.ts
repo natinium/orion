@@ -15,6 +15,7 @@ export interface CompileStageTimings {
   readonly pnpmInstallMs: number;
 }
 import { applyThemeModeToLayout, applyThemeTokensToGlobals } from "./ast/decided-theme";
+import { fixSelfReferencingFontVars } from "./ast/css-vars";
 import { formatPathsWithOxfmt } from "./format";
 import { emitAttributeUiTree } from "./ast/attribute-grammar-emitter";
 import { emitPathBSlotSkeleton } from "./ast/path-b-slot-emitter";
@@ -483,10 +484,19 @@ export async function compileAttributeTree(
   }
 
   // 2. Decided theme tokens + light/dark mode (flushed by wave 1 or the
-  //    single atomic flush).
+  //    single atomic flush). Task 11G BUG 4: break --font-sans/--font-mono
+  //    self-reference cycles (the browser drops the font stack and renders
+  //    SERIF) BEFORE any token merge rides on top.
   const globalsCss = readProjectFile(projectRoot, "src/app/globals.css");
-  if (globalsCss !== undefined && Object.keys(tree.themeTokens).length > 0) {
-    vfs.writeFile("src/app/globals.css", applyThemeTokensToGlobals(globalsCss, tree.themeTokens));
+  if (globalsCss !== undefined) {
+    const cycleFixedCss = fixSelfReferencingFontVars(globalsCss);
+    const themedCss =
+      Object.keys(tree.themeTokens).length > 0
+        ? applyThemeTokensToGlobals(cycleFixedCss, tree.themeTokens)
+        : cycleFixedCss;
+    if (themedCss !== globalsCss) {
+      vfs.writeFile("src/app/globals.css", themedCss);
+    }
   }
   const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
   if (layoutSource !== undefined) {

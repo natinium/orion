@@ -40,7 +40,7 @@ export function Input(props: {
       id={props.id}
       value={props.value}
       placeholder={props.placeholder}
-      onChange={props.onChange}
+      onChange={(event) => props.onChange?.({ target: { value: event.target.value } })}
     />
   );
 }
@@ -56,7 +56,7 @@ export function Textarea(props: {
       id={props.id}
       value={props.value}
       placeholder={props.placeholder}
-      onChange={props.onChange}
+      onChange={(event) => props.onChange?.({ target: { value: event.target.value } })}
     />
   );
 }

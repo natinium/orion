@@ -40,7 +40,7 @@ export {
 
 // AST helpers
 export { addPluginToConfig, exportSchemaInIndex } from "./ast/config-mutator";
-export { mergeCssTokens } from "./ast/css-vars";
+export { mergeCssTokens, fixSelfReferencingFontVars } from "./ast/css-vars";
 export type { CssTokenSets } from "./ast/css-vars";
 export { applyThemeModeToLayout, applyThemeTokensToGlobals } from "./ast/decided-theme";
 
