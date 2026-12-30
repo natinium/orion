@@ -110,6 +110,9 @@ export const VerifyAssertionSchema = z.discriminatedUnion("kind", [
       kind: z.literal("file_exists"),
       path: z.string().min(1).optional(),
       anyOf: z.array(z.string().min(1)).min(1).optional(),
+      // Task 11D STEP 2: gate an assertion on a predicate (e.g. only assert
+      // per-component files when the component list is non-empty).
+      when: RecipePredicateSchema.optional(),
     })
     .refine((value) => value.path !== undefined || value.anyOf !== undefined, {
       message: "file_exists requires 'path' or 'anyOf'",

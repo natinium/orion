@@ -112,6 +112,7 @@ export {
 export {
   INIT_RECIPE_CHAIN,
   compileInit,
+  initRecipeOptions,
   resolveBuiltinRecipesDir,
   runInitRecipeChain,
 } from "./compilers/init-compiler";

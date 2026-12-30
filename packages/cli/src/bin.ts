@@ -27,8 +27,21 @@ const binName =
     ? envBinName.trim()
     : basename(process.argv[1] ?? "");
 
+// Task 11D STEP 5: stdout to a PIPE drains asynchronously — on Windows the
+// agent harness saw `orion dev start --open --json` print ZERO bytes because
+// the process exited before the write completed. Await an explicit drain
+// barrier before setting the exit code so every byte reaches the pipe.
 runCli(argv, { binName, io })
-  .then((code) => {
+  .then(async (code) => {
+    await new Promise<void>((resolve) => {
+      if (process.stdout.write("") === true) {
+        resolve();
+        return;
+      }
+      process.stdout.once("drain", () => resolve());
+      // Hard safety: never hang the CLI on a stuck pipe.
+      setTimeout(resolve, 500).unref();
+    });
     process.exitCode = code;
   })
   .catch((error: unknown) => {

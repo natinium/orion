@@ -676,7 +676,32 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   body.push(`  );`);
   body.push(`}`);
 
-  return [`"use client";`, "", ...sortImports(imports), "", ...body].join("\n") + "\n";
+  // Task 11D STEP 3: imports MUST derive from actual usage — prune every
+  // named specifier that the emitted body never references (the Windows
+  // dogfood emitted an unused Checkbox import in a card_grid view shape and
+  // oxlint's no-unused-vars failed `orion check`).
+  const bodyText = body.join("\n");
+  const pruned = imports
+    .map((line) => {
+      const match = /^import \{([^}]+)\} from ("(?:[^"]+)");$/.exec(line);
+      if (match === null) {
+        return line;
+      }
+      const kept = (match[1] ?? "")
+        .split(",")
+        .map((specifier) => specifier.trim())
+        .filter((specifier) => {
+          // "type LegacyColumnDef" → the type name is what appears in the
+          // body (e.g. `useMemo<LegacyColumnDef<T>[]>) — strip the prefix.
+          const raw = specifier.split(" as ")[0]?.trim() ?? specifier;
+          const name = raw.replace(/^type /, "");
+          return name !== "" && new RegExp(`\\b${name.replace(/[$]/g, "\\$")}\\b`).test(bodyText);
+        });
+      return kept.length === 0 ? null : `import { ${kept.join(", ")} } from ${match[2]};`;
+    })
+    .filter((line) => line !== null);
+
+  return [`"use client";`, "", ...sortImports(pruned), "", ...body].join("\n") + "\n";
 }
 
 /** Emits the page Server Component. */

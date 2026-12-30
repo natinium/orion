@@ -10,16 +10,28 @@
         "type": "string",
         "description": "Absolute path of the resolved official shadcn CLI JS entry"
       },
-      "projectRoot": { "type": "string" },
+      "projectRoot": {
+        "type": "string"
+      },
       "style": {
         "type": "string",
         "enum": ["nova", "vega", "maia", "lyra", "mira", "luma", "sera", "rhea"]
       },
-      "base": { "type": "string", "enum": ["radix", "base", "aria", "ui-sdk"] },
-      "components": { "type": "array", "items": { "type": "string" } },
+      "base": {
+        "type": "string",
+        "enum": ["radix", "base", "aria", "ui-sdk"]
+      },
+      "components": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
       "componentUiPaths": {
         "type": "array",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "description": "Resolved per-component file paths (e.g. src/components/ui/<name>.tsx) asserted by the verify gate"
       }
     },
@@ -38,8 +50,14 @@
       "detect": {
         "kind": "all",
         "predicates": [
-          { "kind": "hasDep", "name": "next" },
-          { "kind": "hasAnyFile", "paths": ["src/app/layout.tsx", "app/layout.tsx"] }
+          {
+            "kind": "hasDep",
+            "name": "next"
+          },
+          {
+            "kind": "hasAnyFile",
+            "paths": ["src/app/layout.tsx", "app/layout.tsx"]
+          }
         ]
       },
       "steps": [
@@ -61,7 +79,13 @@
             "--cwd",
             "{{options.projectRoot}}"
           ],
-          "when": { "kind": "not", "predicate": { "kind": "hasFile", "path": "components.json" } },
+          "when": {
+            "kind": "not",
+            "predicate": {
+              "kind": "hasFile",
+              "path": "components.json"
+            }
+          },
           "timeoutMs": 600000
         },
         {
@@ -76,13 +100,22 @@
             "--cwd",
             "{{options.projectRoot}}"
           ],
-          "when": { "kind": "nonEmpty", "path": "options:components" },
+          "when": {
+            "kind": "nonEmpty",
+            "path": "options:components"
+          },
           "timeoutMs": 600000
         }
       ],
       "verify": [
-        { "kind": "file_exists", "path": "components.json" },
-        { "kind": "file_exists", "path": "src/lib/utils.ts" },
+        {
+          "kind": "file_exists",
+          "path": "components.json"
+        },
+        {
+          "kind": "file_exists",
+          "path": "src/lib/utils.ts"
+        },
         {
           "kind": "file_contains",
           "path": "src/app/globals.css",
@@ -100,18 +133,34 @@
           "allOf": ["class-variance-authority", "cn"],
           "anyOf": ["tw-animate-css", "shadcn"]
         },
-        { "kind": "file_exists", "path": "src/components/ui/button.tsx" },
-        { "kind": "file_exists", "anyOf": ["{{...options.componentUiPaths}}"] }
+        {
+          "kind": "file_exists",
+          "path": "src/components/ui/button.tsx"
+        },
+        {
+          "kind": "file_exists",
+          "anyOf": ["{{...options.componentUiPaths}}"],
+          "when": {
+            "kind": "nonEmpty",
+            "path": "options:componentUiPaths"
+          }
+        }
       ]
     },
     {
       "id": "vite-or-start",
-      "description": "Vite or TanStack Start project — canvas initialization with the matching template (expansion target for the multi-framework hierarchy)",
+      "description": "Vite or TanStack Start project \u2014 canvas initialization with the matching template (expansion target for the multi-framework hierarchy)",
       "detect": {
         "kind": "any",
         "predicates": [
-          { "kind": "hasDep", "name": "@tanstack/react-start" },
-          { "kind": "hasDep", "name": "vite" }
+          {
+            "kind": "hasDep",
+            "name": "@tanstack/react-start"
+          },
+          {
+            "kind": "hasDep",
+            "name": "vite"
+          }
         ]
       },
       "steps": [],

@@ -108,7 +108,13 @@ export type RecipeStep =
 
 /** Mandatory postcondition assertion — a failed assertion blocks downstream. */
 export type VerifyAssertion =
-  | { readonly kind: "file_exists"; readonly path?: string; readonly anyOf?: readonly string[] }
+  | {
+      readonly kind: "file_exists";
+      readonly path?: string;
+      readonly anyOf?: readonly string[];
+      /** Gate the assertion on a predicate (skipped cleanly when false). */
+      readonly when?: RecipePredicate;
+    }
   | {
       readonly kind: "file_contains";
       readonly path: string;
