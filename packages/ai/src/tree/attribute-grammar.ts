@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { WorkerDecisionBus } from "@orionstack/core";
-import type { FreeformUiSpec } from "../extract/freeform-extractor";
+import type { FreeformUiField, FreeformUiSpec } from "../extract/freeform-extractor";
 import type { NarrowedCatalogCandidate } from "@orionstack/adapters";
 import { optionBool, optionChoice } from "../decide/answers";
 
@@ -203,21 +203,50 @@ export async function expandAttributeUiTree(
   const mode: "path_a" | "path_b" =
     pathCoveredProbability >= PATH_A_COVERAGE_THRESHOLD ? "path_a" : "path_b";
 
+  // Presentation derives from the DECIDED components (never booleans).
+  const has = (name: string): boolean => selectedShadcnComponents.includes(name);
   const shellValue = clampChoice(shellAnswer, SHELL_LAYOUTS, "centered_container");
-  const surfaceValue = clampChoice(surfaceAnswer, SURFACES, "card");
+  // Task 11G BUG 2: the decided Card IS the workspace container — a catalog
+  // "card" pick forces the card surface (the dogfood rendered a plain
+  // bordered div while Card sat unused). A card surface WITHOUT the decided
+  // component demotes to a bordered panel so the emitter never emits
+  // `<Card>` JSX for an undecided component.
+  const surfaceAnswerValue = clampChoice(surfaceAnswer, SURFACES, "card");
+  const surfaceValue = has("card")
+    ? "card"
+    : surfaceAnswerValue === "card"
+      ? "bordered_panel"
+      : surfaceAnswerValue;
   const collectionViewValue = clampChoice(
     collectionAnswer,
     COLLECTION_VIEWS,
     spec.fields.length > 0 ? "row_list" : "none",
   );
 
-  // Presentation derives from the DECIDED components (never booleans).
-  const has = (name: string): boolean => selectedShadcnComponents.includes(name);
-  const specEnumFields = spec.fields.filter((field) => field.kind === "enum");
-  const specBooleanFields = spec.fields.filter((field) => field.kind === "boolean");
+  // ── Task 11G BUG 2 — field synthesis for the domain-agnostic emitter ────
+  // The Path A emitter renders ONLY from `fields[]` (the retired 10E
+  // hardcoded title/done emission is gone), so a spec that omits them would
+  // emit NO primary input and NO toggle. Two deterministic synth rules:
+  // 1. no text field in a list/form context → synthesize the primary text.
+  // 2. checkbox decided (or completion-status filter labels) but no boolean
+  //    field → synthesize the completion toggle.
+  const isCompletionStatusLabel = (label: string): boolean =>
+    /active|open|todo|pending|completed|done|closed|finished/i.test(label);
+  const wantsItemSurface = spec.fields.length > 0 || collectionViewValue !== "none";
+  const synthesizedFields: FreeformUiField[] = [
+    ...(!wantsItemSurface || spec.fields.some((field) => field.kind === "text")
+      ? []
+      : [{ name: "title", label: "Title", kind: "text" as const }]),
+    ...spec.fields,
+    ...(!wantsItemSurface ||
+    spec.fields.some((field) => field.kind === "boolean") ||
+    !(has("checkbox") || (spec.filterLabels ?? []).some(isCompletionStatusLabel))
+      ? []
+      : [{ name: "done", label: "Completed", kind: "boolean" as const }]),
+  ];
 
   // ── Wave 2: parallel sibling container expansion (Path A only) ────────
-  const hasForm = spec.fields.length > 0 && collectionViewValue !== "none";
+  const hasForm = synthesizedFields.length > 0 && collectionViewValue !== "none";
   const containerContext: InheritedNodeContext = {
     entityName,
     spec,
@@ -259,7 +288,7 @@ export async function expandAttributeUiTree(
     inputPlaceholder: spec.inputPlaceholder,
     submitLabel: spec.submitLabel,
     emptyStateText: spec.emptyStateText,
-    fields: spec.fields.map((field) => ({
+    fields: synthesizedFields.map((field) => ({
       name: field.name,
       label: field.label,
       kind: field.kind,
@@ -290,9 +319,6 @@ export async function expandAttributeUiTree(
       : {}),
     answers: { ...answers, ...containers.answers },
   };
-  // Field-derivation sanity for the boolean-field presentation (spec-driven).
-  void specBooleanFields;
-  void specEnumFields;
   return AttributeUiTreeSchema.parse(tree);
 }
 

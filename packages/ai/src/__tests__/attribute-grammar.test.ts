@@ -208,8 +208,85 @@ describe("expandAttributeUiTree (universal grammar)", () => {
       }),
     });
     expect(tree.shell).toBe("centered_container");
-    expect(tree.surface).toBe("card");
+    // Task 11G BUG 2: the card surface requires the DECIDED card component —
+    // with card undecided the clamped "card" answer demotes to a bordered
+    // panel so the emitter never renders <Card> for an undecided component.
+    expect(tree.surface).toBe("bordered_panel");
     expect(tree.collectionView).toBe("row_list");
+  });
+
+  it("a decided card forces the card surface even against a plain answer (11G BUG 2)", async () => {
+    const tree = await expandAttributeUiTree({
+      prompt: "a todo app",
+      spec: SPEC,
+      catalogCandidates: CANDIDATES,
+      decisionBus: fakeBus({
+        ...UI_CONFIG,
+        grammar__surface: { answer: { choice: "plain", type: "choice" }, confidence: 0.9 },
+      }),
+    });
+    expect(tree.selectedShadcnComponents).toContain("card");
+    expect(tree.surface).toBe("card");
+  });
+
+  it("synthesizes title/done for a spec that omits them (11G BUG 2)", async () => {
+    // The retired 10E emitter hardcoded title/done; the universal emitter
+    // renders ONLY from fields[] — a todo spec that extracted just the
+    // priority enum must still produce the primary text + the toggle.
+    const tree = await expandAttributeUiTree({
+      prompt: "a dark minimal todo app with priority badges",
+      spec: {
+        ...SPEC,
+        fields: [
+          {
+            name: "priority",
+            label: "Priority",
+            kind: "enum",
+            enumValues: ["low", "medium", "high"],
+          },
+        ],
+        filterLabels: ["All", "Active", "Done"],
+      },
+      catalogCandidates: CANDIDATES,
+      decisionBus: fakeBus(UI_CONFIG),
+    });
+    expect(tree.fields.map((field) => field.name)).toEqual(["title", "priority", "done"]);
+    expect(tree.fields[0]).toMatchObject({ name: "title", label: "Title", kind: "text" });
+    expect(tree.fields[2]).toMatchObject({ name: "done", label: "Completed", kind: "boolean" });
+    expect(tree.hasForm).toBe(true);
+  });
+
+  it("synthesizes done from completion filter labels even without a decided checkbox", async () => {
+    const tree = await expandAttributeUiTree({
+      prompt: "a task tracker with completion filters",
+      spec: {
+        ...SPEC,
+        fields: [{ name: "title", label: "Title", kind: "text" }],
+        filterLabels: ["All", "Active", "Completed"],
+      },
+      catalogCandidates: CANDIDATES,
+      decisionBus: fakeBus({
+        ...UI_CONFIG,
+        shadcn_cmp__checkbox: { answer: { probability: 0, type: "boolean" }, confidence: 0 },
+      }),
+    });
+    expect(tree.selectedShadcnComponents).not.toContain("checkbox");
+    expect(tree.fields.map((field) => field.name)).toEqual(["title", "done"]);
+  });
+
+  it("a pure landing spec (no fields, no collection) synthesizes NOTHING", async () => {
+    const tree = await expandAttributeUiTree({
+      prompt: "a minimal landing page",
+      spec: { ...SPEC, fields: [], filterLabels: [] },
+      catalogCandidates: CANDIDATES,
+      decisionBus: fakeBus({
+        ...UI_CONFIG,
+        grammar__collection_view: { answer: { choice: "none", type: "choice" }, confidence: 0.9 },
+      }),
+    });
+    expect(tree.fields).toEqual([]);
+    expect(tree.collectionView).toBe("none");
+    expect(tree.hasForm).toBe(false);
   });
 
   it("the answers record carries every raw decision (telemetry contract)", async () => {
