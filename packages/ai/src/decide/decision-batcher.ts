@@ -48,7 +48,7 @@ export interface DecisionBatcherOptions {
   /** Model id for telemetry. */
   readonly modelId: string;
   /** Shared decision state (prompt, spec JSON, …) for the whole run. */
-  readonly state: string | Readonly<Record<string, unknown>> | readonly unknown[];
+  state: string | Readonly<Record<string, unknown>> | readonly unknown[];
   /** Coalescing window in ms (0 = flush on the microtask queue). */
   readonly windowMs?: number;
   /** Maximum questions per single decision call (shard size). */
@@ -206,6 +206,15 @@ export class DecisionBatcher {
         }
       }
     });
+  }
+
+  /**
+   * Updates the shared decision state (Task 11F BUG 2). Subsequent
+   * `ask()` calls in later windows carry the enriched evidence so the
+   * completion judge sees the tree's structural decisions.
+   */
+  updateState(state: string | Readonly<Record<string, unknown>> | readonly unknown[]): void {
+    this.options.state = state;
   }
 
   /** Aggregate statistics for the current run. */

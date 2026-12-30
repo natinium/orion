@@ -17,14 +17,21 @@ import type { OrionBlackboard } from "../blackboard";
 
 /** Records whether a TCP bind succeeds on a port (free-port probe). */
 async function isPortFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.once("error", () => resolve(false));
-    server.once("listening", () => {
-      server.close(() => resolve(true));
+  // Task 11F BUG 1b: dual-stack probe matching dev-server's resolveDevPort —
+  // a port bound on :: (IPv6) or 0.0.0.0 is BUSY even if 127.0.0.1 is free.
+  const tryBind = (host: string): Promise<boolean> =>
+    new Promise((resolve) => {
+      const server = createServer();
+      server.once("error", () => resolve(false));
+      server.once("listening", () => {
+        server.close(() => resolve(true));
+      });
+      server.listen(port, host);
     });
-    server.listen(port, "127.0.0.1");
-  });
+  const boundOnV4 = await tryBind("0.0.0.0");
+  if (!boundOnV4) return false;
+  const boundOnV6 = await tryBind("::");
+  return boundOnV6;
 }
 
 /** One parallel verification check outcome. */

@@ -734,9 +734,29 @@ export async function compileAttributeTree(
     totalMs: performance.now() - compileStartedAt,
   };
 
+  // Task 11F BUG 2: the files list must include EVERY file the build
+  // touches or produces — shadcn components, the workspace, page, layout,
+  // globals.css, and the test — not just what the flush wrote this run.
+  // Derived from the tree's decided components + the known emission set.
+  const derivedFiles = new Set<string>(files);
+  for (const component of tree.selectedShadcnComponents) {
+    derivedFiles.add(`src/components/ui/${component}.tsx`);
+  }
+  derivedFiles.add(`src/components/${tree.entityName}-workspace.tsx`);
+  derivedFiles.add("src/app/page.tsx");
+  derivedFiles.add("src/app/layout.tsx");
+  derivedFiles.add("src/app/globals.css");
+  derivedFiles.add(`src/__tests__/${tree.entityName}-workspace.test.tsx`);
+  derivedFiles.add("src/lib/utils.ts");
+  derivedFiles.add("components.json");
+  for (const dep of tree.requiredNpmDeps) {
+    derivedFiles.add(join("node_modules", dep, "package.json"));
+  }
+  const allFiles = [...derivedFiles].sort();
+
   return {
     ok: flush.conflicts.length === 0 || options.overwrite === true,
-    files,
+    files: allFiles,
     mergedDependencies,
     installRan,
     flush,
