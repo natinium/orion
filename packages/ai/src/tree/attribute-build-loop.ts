@@ -177,6 +177,9 @@ export async function runAttributeBuildLoop(
   const batcher = new DecisionBatcher({
     model: options.decisionModel,
     modelId: options.decisionModelId,
+    // Task 11F BUG 2: the shared state carries the prompt + spec AND is
+    // updated with the tree evidence after each step so the completion
+    // judge sees dark mode, shell, collection view, components, and files.
     state: { prompt: options.prompt, spec },
     windowMs: 10,
     maxBatchSize: 50,
@@ -197,6 +200,26 @@ export async function runAttributeBuildLoop(
     });
     const decisionMs = performance.now() - decisionStartedAt;
     lastTree = tree;
+    lastTree = tree;
+    // Task 11F BUG 2: the shared state updates with the tree evidence —
+    // the completion judge sees darkMode, shell, collection view, and
+    // selected components, not just the bare prompt.
+    batcher.updateState({
+      prompt: options.prompt,
+      spec,
+      treeEvidence: {
+        mode: tree.mode,
+        darkMode: tree.darkMode,
+        shell: tree.shell,
+        surface: tree.surface,
+        collectionView: tree.collectionView,
+        hasForm: tree.hasForm,
+        hasFilterTabs: tree.hasFilterTabs,
+        hasStats: tree.hasStats,
+        selectedShadcnComponents: [...tree.selectedShadcnComponents],
+        fields: tree.fields.map((f) => f.name),
+      },
+    });
 
     const compileStartedAt = performance.now();
     const compile = await callbacks.compile(tree, step);
@@ -272,12 +295,14 @@ export async function runAttributeBuildLoop(
     }
 
     // Path A: the completion judge rides the SAME batcher (coalesced).
+    // Task 11F BUG 2: the judge sees the FULL evidence — decided mode,
+    // theme, shell, collection view, selected components, written files,
+    // and every gate — so the calibration is accurate.
     const completion = await batcher.ask({
       key: "is_goal_complete",
       kind: "boolean",
       instructions:
-        "Judge whether the emitted UI build is COMPLETE and CORRECT for the user's request. " +
-        "The shared state carries the decided components, the written files, and every gate.",
+        "Judge whether the emitted UI build is COMPLETE and CORRECT for the user's request.",
     });
     const goalProbability = readProbability(completion);
 

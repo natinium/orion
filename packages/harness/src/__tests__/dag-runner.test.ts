@@ -36,10 +36,15 @@ function fakeDecisionModel(
       const confidence: Record<string, number> = {};
       for (const [key, question] of Object.entries(questions)) {
         const configured = config[key] ?? {
-          answer:
-            question.type === "choice"
-              ? { choice: "nova", type: "choice" }
-              : { probability: 0, type: "boolean" },
+          answer: (() => {
+            if (question.type !== "choice") return { probability: 0, type: "boolean" };
+            const criteria = (question as { criteria?: Record<string, string> }).criteria;
+            const firstOption =
+              criteria !== undefined && typeof criteria === "object"
+                ? (Object.keys(criteria)[0] ?? "other")
+                : "other";
+            return { choice: firstOption, type: "choice" };
+          })(),
           confidence: 0,
         };
         answers[key] = configured.answer;
@@ -74,6 +79,7 @@ const UI_CONFIG: BusConfig = {
 };
 
 const BACKEND_CONFIG: BusConfig = {
+  tailwind__mode: { answer: { choice: "light", type: "choice" }, confidence: 0.8 },
   "worker_style-theme": { answer: { probability: 0.03, type: "boolean" }, confidence: 0.03 },
   "worker_ui-tree": { answer: { probability: 0.05, type: "boolean" }, confidence: 0.05 },
   "worker_config-tuning": { answer: { probability: 0.93, type: "boolean" }, confidence: 0.93 },

@@ -276,7 +276,7 @@ export async function expandAttributeUiTree(
     collectionView: collectionViewValue,
     selectedShadcnComponents,
     requiredNpmDeps: [...requiredNpmDeps],
-    darkMode: options.darkMode ?? "dark",
+    darkMode: options.darkMode ?? readTailwindMode(answers, options),
     themeTokens: { ...(options.themeTokens ?? {}) },
     ...(containers.formEngine === undefined ? {} : { formEngine: containers.formEngine }),
     ...(containers.formLayout === undefined ? {} : { formLayout: containers.formLayout }),
@@ -305,6 +305,24 @@ function readProbability(answer: { answer: unknown; confidence: number }): numbe
     }
   }
   return answer.confidence;
+}
+
+/**
+ * Reads the decided `tailwind__mode` from the raw answers map — the
+ * style-theme worker asks it through the coalesced bus (Task 11F BUG 2).
+ */
+function readTailwindMode(
+  answers: Readonly<Record<string, unknown>>,
+  options: ExpandAttributeUiTreeOptions,
+): "dark" | "light" {
+  const raw = answers["tailwind__mode"];
+  if (typeof raw === "object" && raw !== null && "choice" in (raw as Record<string, unknown>)) {
+    const choice = (raw as Record<string, unknown>)["choice"];
+    if (choice === "light") return "light";
+  }
+  if (raw === "light") return "light";
+  // The caller-supplied darkMode option is the fallback.
+  return options.darkMode ?? "dark";
 }
 
 /** Clamps a choice answer into the legal value list (wrapper-aware). */

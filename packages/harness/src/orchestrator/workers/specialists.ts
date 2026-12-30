@@ -126,7 +126,7 @@ export const SPECIALIST_WORKER_SPECS: readonly WorkerSpec[] = [
       // The decided axes fire through the COALESCED bus (one batched call
       // with every other worker's questions) and subjective axes pass the
       // confidence gate (< 0.35 → curated defaults).
-      const [style, base, theme, font] = await Promise.all([
+      const [style, base, theme, font, mode] = await Promise.all([
         ctx.decisionBus.ask({
           key: "shadcn__style",
           kind: "choice",
@@ -151,12 +151,21 @@ export const SPECIALIST_WORKER_SPECS: readonly WorkerSpec[] = [
           instructions: "Which font best matches the request's brand mood?",
           options: [...SHADCN_FONTS],
         }),
+        ctx.decisionBus.ask({
+          key: "tailwind__mode",
+          kind: "choice",
+          instructions: "Should the UI render in dark or light mode?",
+          options: ["dark", "light"],
+        }),
       ]);
+      const SHADCN_MODES = ["dark", "light"] as const;
+      const modeChoice = gatedChoice(mode, "dark", SHADCN_MODES);
       const styleAxes = {
         style: gatedChoice(style, "nova", SHADCN_STYLES),
         base: gatedChoice(base, "radix", SHADCN_BASES),
         theme: gatedChoice(theme, "neutral", SHADCN_THEMES),
         font: gatedChoice(font, "geist", SHADCN_FONTS),
+        tailwindMode: modeChoice,
       };
       const board = ctx.options["board"] as OrionBlackboard | undefined;
       board?.recordFacts("style-theme", { decidedStyleAxes: styleAxes });
@@ -164,7 +173,8 @@ export const SPECIALIST_WORKER_SPECS: readonly WorkerSpec[] = [
         "style-theme",
         `style=${styleAxes.style.value}${styleAxes.style.defaulted ? " (defaulted)" : ""} ` +
           `base=${styleAxes.base.value} theme=${styleAxes.theme.value}${styleAxes.theme.defaulted ? " (defaulted)" : ""} ` +
-          `font=${styleAxes.font.value}${styleAxes.font.defaulted ? " (defaulted)" : ""}`,
+          `font=${styleAxes.font.value}${styleAxes.font.defaulted ? " (defaulted)" : ""} ` +
+          `mode=${styleAxes.tailwindMode.value}${styleAxes.tailwindMode.defaulted ? " (defaulted)" : ""}`,
       );
       const facts = canvasFacts(ctx.options["projectRoot"] as string);
       return {
