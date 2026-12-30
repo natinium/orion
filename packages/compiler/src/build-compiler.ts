@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { OrionError, PINNED_VERSIONS } from "@orionstack/core";
 import { detectPackageManager, runPackageManager } from "@orionstack/exec";
@@ -442,6 +442,35 @@ export async function compileAttributeTree(
   }
   const shadcnResult = shadcn as InstallShadcnComponentsResult;
   const shadcnMs = performance.now() - shadcnStartedAt;
+
+  // Task 11D STEP 4: the official `shadcn add` emits PRETTIER-formatted
+  // files — `orion check`'s oxfmt --check stage failed across 17 files on a
+  // fresh Windows build. Re-format every shadcn-written surface (components,
+  // utils, tsconfig) immediately so the canvas is oxfmt-clean BEFORE the
+  // verify gates run. Best-effort: the loop's lint gate owns hard failures.
+  if (options.dryRun !== true && options.diff !== true) {
+    const shadcnWritten: string[] = [];
+    const uiDir = join(projectRoot, "src", "components", "ui");
+    if (existsSync(uiDir)) {
+      for (const entry of readdirSync(uiDir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith(".tsx")) {
+          shadcnWritten.push(join("src", "components", "ui", entry.name));
+        }
+      }
+    }
+    for (const rel of ["src/lib/utils.ts", "tsconfig.json"]) {
+      if (existsSync(join(projectRoot, rel))) {
+        shadcnWritten.push(rel);
+      }
+    }
+    if (shadcnWritten.length > 0) {
+      try {
+        formatPathsWithOxfmt(projectRoot, shadcnWritten);
+      } catch {
+        // oxfmt failures never fail the compile — the loop's lint gate owns them.
+      }
+    }
+  }
 
   // 2. Decided theme tokens + light/dark mode (flushed by wave 1 or the
   //    single atomic flush).

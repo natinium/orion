@@ -8,6 +8,7 @@ import {
   deepMergeJson,
   executeRecipe,
   interpolateArgs,
+  interpolateValue,
   type RecipeExecRunner,
 } from "../executor";
 
@@ -92,10 +93,23 @@ function seedProject(): string {
 describe("interpolateArgs", () => {
   it("substitutes single values and spreads arrays", () => {
     const out = interpolateArgs(
-      ["--name", "{{options.name}}", "{{...options.components}}", "--flag", "{{options.missing}}"],
+      ["--name", "{{options.name}}", "{{...options.components}}", "--flag"],
       { name: "app", components: ["button", "card"] },
     );
     expect(out).toEqual(["--name", "app", "button", "card", "--flag"]);
+  });
+
+  it("throws CONFIG_INVALID when an interpolated option is missing (Task 11D STEP 1)", () => {
+    expect(() =>
+      interpolateArgs(["--config", "{{options.tsCompilerOptions}}"], { name: "app" }),
+    ).toThrowError(/has no matching option/);
+    expect(() => interpolateValue("{{options.missing}}", {})).toThrowError(
+      /has no matching option/,
+    );
+    // Inline form throws too.
+    expect(() => interpolateValue("prefix-{{options.missing}}", {})).toThrowError(
+      /has no matching option/,
+    );
   });
 
   it("interpolates inside longer arg strings", () => {
@@ -206,6 +220,7 @@ describe("executeRecipe", () => {
     try {
       await executeRecipe(strictVerify, {
         projectRoot: root,
+        options: { name: "demo", tags: [] },
         execRunner: () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }),
       });
       expect.unreachable("verify failure must throw");

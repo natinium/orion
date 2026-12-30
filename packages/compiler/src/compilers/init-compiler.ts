@@ -237,7 +237,11 @@ function fileUrlToDirname(): string {
 }
 
 /** Options per recipe id (pipeline pins live here, tool names stay in recipes). */
-function initRecipeOptions(recipeId: string, projectName: string): Record<string, unknown> {
+export function initRecipeOptions(
+  recipeId: string,
+  projectName: string,
+  _decisions?: ScaffoldDecisions,
+): Record<string, unknown> {
   switch (recipeId) {
     case "nextjs-app":
       return {

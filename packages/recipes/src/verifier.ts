@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { minimatch } from "minimatch";
 import type { OrionRecipe, RecipeTarget, VerifyAssertion } from "@orionstack/core";
+import { evaluatePredicate } from "./predicate";
 import { assertExecAllowed } from "./sandbox";
 import { interpolateValue, type RecipeExecRunner } from "./executor";
 
@@ -328,6 +329,30 @@ export async function verifyTargetAssertions(
 ): Promise<readonly VerifyOutcome[]> {
   const outcomes: VerifyOutcome[] = [];
   for (const assertion of target.verify) {
+    // Task 11D STEP 2: a when-gated assertion SKIPS cleanly when its
+    // predicate is false (e.g. per-component file checks when the decided
+    // component list is empty) — never a cryptic "none of [] exist".
+    const whenValue = (assertion as { when?: unknown }).when;
+    if (process.env["ORION_VERIFY_TRACE"] === "1") {
+      console.error(
+        `[verify] assertion ${assertion.kind} when=${JSON.stringify(whenValue ?? null)} nonEmpty=${JSON.stringify(
+          (() => {
+            try {
+              return evaluatePredicate(projectRoot, whenValue as never, options);
+            } catch (error) {
+              return `THROWS: ${error instanceof Error ? error.message : String(error)}`;
+            }
+          })(),
+        )} options-keys=${Object.keys(options).join(",")}`,
+      );
+    }
+    if (
+      whenValue !== undefined &&
+      typeof whenValue === "object" &&
+      !evaluatePredicate(projectRoot, whenValue as never, options)
+    ) {
+      continue;
+    }
     // Verify-stage commands obey the SAME exec sandbox as steps.
     if (assertion.kind === "command_exit_0") {
       assertExecAllowed(recipe, assertion.command);

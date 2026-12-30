@@ -187,17 +187,24 @@ export function interpolateArgs(
     }
     const single = /\{\{options\.([A-Za-z0-9_]+)\}\}/g;
     let replaced = arg;
-    let matched = false;
     replaced = replaced.replaceAll(single, (_full, key: string) => {
-      matched = true;
       const value = options[key];
-      return value === undefined ? "" : stringifyScalar(value);
+      // Task 11D STEP 1: an unresolved option is a RECIPE BUG, never a
+      // silent "" — the Antigravity dogfood wrote `"compilerOptions": ""`
+      // into tsconfig.json because the runner omitted the option.
+      if (value === undefined) {
+        throw new OrionError(
+          `Interpolation token "{{options.${key}}}" has no matching option — the runner must declare every option the recipe interpolates.`,
+          {
+            code: "CONFIG_INVALID",
+            exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+            details: { token: `options.${key}`, availableKeys: Object.keys(options) },
+            fixCommand: "Pass the missing option to the recipe runner (or fix the recipe).",
+          },
+        );
+      }
+      return stringifyScalar(value);
     });
-    // Args that were PURELY an unresolved interpolation vanish; plain args
-    // pass through untouched.
-    if (matched && replaced.trim() === "") {
-      continue;
-    }
     out.push(replaced);
   }
   return out;
@@ -232,11 +239,38 @@ export function interpolateValue(
     const full = /^\{\{options\.([A-Za-z0-9_]+)\}\}$/.exec(value);
     if (full !== null) {
       const resolved = options[full[1] as string];
-      return resolved === undefined ? "" : resolved;
+      // Task 11D STEP 1: silent "" corrupted tsconfig.json's compilerOptions
+      // on Windows (the runner omitted the option) — hard-fail instead.
+      if (resolved === undefined) {
+        throw new OrionError(
+          `Interpolation token "{{options.${full[1]}}}" has no matching option — refusing to write an empty value.`,
+          {
+            code: "CONFIG_INVALID",
+            exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+            details: {
+              token: `options.${full[1]}`,
+              availableKeys: Object.keys(options),
+              target: JSON.stringify(value).slice(0, 120),
+            },
+            fixCommand: "Pass the missing option to the recipe runner (or fix the recipe).",
+          },
+        );
+      }
+      return resolved;
     }
     return value.replaceAll(/\{\{options\.([A-Za-z0-9_]+)\}\}/g, (_full, key: string) => {
       const resolved = options[key];
-      return resolved === undefined ? "" : stringifyScalar(resolved);
+      if (resolved === undefined) {
+        throw new OrionError(
+          `Interpolation token "{{options.${key}}}" has no matching option — refusing to write an empty value.`,
+          {
+            code: "CONFIG_INVALID",
+            exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+            details: { token: `options.${key}` },
+          },
+        );
+      }
+      return stringifyScalar(resolved);
     });
   }
   if (Array.isArray(value)) {

@@ -286,6 +286,7 @@ export async function startDevServer(options: DevServerOptions): Promise<DevServ
     cwd: options.projectRoot,
     shell: false,
     detached: process.platform !== "win32",
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, NEXT_DEV_PORT: String(port) },
   });
@@ -841,6 +842,7 @@ export async function startDetachedDevServer(
       cwd: projectRoot,
       shell: false,
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", logFd, logFd],
       env: { ...process.env, NEXT_DEV_PORT: String(port), NEXT_TURBOPACK: "1" },
     },
