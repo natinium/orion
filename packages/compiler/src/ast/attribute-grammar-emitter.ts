@@ -52,6 +52,16 @@ function str(value: string): string {
   return JSON.stringify(value);
 }
 
+/** kebab-slug for the namespaced localStorage key (Task 11I FIX 1). */
+function slugify(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "app"
+  );
+}
+
 /** A resolved filter tab: the STATE value + the display label. */
 interface FilterTab {
   readonly label: string;
@@ -225,6 +235,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const usesClientState = showDisplay || showFormRegion;
   const usesState = usesClientState;
   const usesEffect = usesClientState;
+  const usesRef = usesClientState;
   const usesMemo = showDisplay;
   const usesCallback = showFormRegion || showDisplay;
   // Task 11G BUG 2: the decided Card IS the workspace container — every
@@ -242,6 +253,7 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   const hookNames: string[] = [];
   if (usesState) hookNames.push("useState");
   if (usesEffect) hookNames.push("useEffect");
+  if (usesRef) hookNames.push("useRef");
   if (usesMemo) hookNames.push("useMemo");
   if (usesCallback) hookNames.push("useCallback");
   if (hookNames.length > 0) {
@@ -319,37 +331,49 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
 
   const itemStateType = `readonly ${Item}[]`;
   if (usesClientState) {
-    body.push(
-      `const STORAGE_KEY = ${str(`orion-${entity}-items`)};`,
-      "",
-      `function loadInitialItems(): ${itemStateType} {`,
-      `  if (typeof window === "undefined") return [];`,
-      `  try {`,
-      `    const raw = window.localStorage.getItem(STORAGE_KEY);`,
-      `    return raw === null ? [] : (JSON.parse(raw) as ${itemStateType});`,
-      `  } catch {`,
-      `    return [];`,
-      `  }`,
-      `}`,
-      "",
-    );
+    // Task 11I FIX 1: the storage key is NAMESPACED per app + entity —
+    // two apps reusing the same dev port (3003) must never leak each
+    // other's items through one shared `orion-<entity>-items` bucket.
+    body.push(`const STORAGE_KEY = ${str(`orion:${slugify(tree.heading)}:${entity}:items`)};`, "");
   }
 
   // ── Component shell ───────────────────────────────────────────────────
   body.push(`export function ${workspaceComponent}() {`);
   if (usesClientState) {
-    body.push(`  const [items, setItems] = useState<${itemStateType}>(loadInitialItems);`);
+    // Task 11I FIX 1 — hydration-safe persistence: BOTH the server render
+    // AND the first client render produce `[]` (identical markup, zero
+    // hydration mismatch), the stored items load INSIDE an effect, and a
+    // hasHydrated ref flips only AFTER the save effect is declared so the
+    // first mount can never wipe the stored items with the initial `[]`.
+    body.push(`  const [items, setItems] = useState<${itemStateType}>([]);`);
     body.push(`  const [draft, setDraft] = useState<Record<string, string>>({});`);
     if (showTabs) {
       body.push(`  const [activeFilter, setActiveFilter] = useState<string>("all");`);
     }
+    body.push(`  const hasHydrated = useRef(false);`);
 
     body.push("");
     body.push(
       `  useEffect(() => {`,
-      `    if (typeof window === "undefined") return;`,
+      `    try {`,
+      `      const raw = window.localStorage.getItem(STORAGE_KEY);`,
+      `      if (raw !== null) {`,
+      `        const parsed = JSON.parse(raw) as ${itemStateType};`,
+      `        if (Array.isArray(parsed)) setItems(parsed);`,
+      `      }`,
+      `    } catch {`,
+      `      // Corrupted storage starts fresh — never blocks the boot.`,
+      `    }`,
+      `  }, []);`,
+      "",
+      `  useEffect(() => {`,
+      `    if (!hasHydrated.current) return;`,
       `    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));`,
       `  }, [items]);`,
+      "",
+      `  useEffect(() => {`,
+      `    hasHydrated.current = true;`,
+      `  }, []);`,
       "",
     );
   }

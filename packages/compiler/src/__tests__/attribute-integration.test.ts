@@ -150,6 +150,7 @@ declare module "react" {
   export type TdHTMLAttributes<T> = HTMLAttributes<T>;
   export function useState<T>(initial: T | (() => T)): [T, (value: T | ((current: T) => T)) => void];
   export function useEffect(effect: () => void | (() => void), deps: readonly unknown[]): void;
+  export function useRef<T>(initial: T): { current: T };
   export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T;
   export function useCallback<T extends (...args: never[]) => unknown>(
     callback: T,
