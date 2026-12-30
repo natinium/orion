@@ -412,6 +412,12 @@ describe("runAttributeBuildLoop (bounded verification)", () => {
     });
     expect(result.done).toBe(false);
     expect(result.reason).toContain("oxlint failed");
+    // Task 11I FIX 2: a failed gate is never an opaque boolean — the step
+    // telemetry carries a compact output tail.
+    const lastStep = result.steps.at(-1);
+    expect(lastStep?.lintOk).toBe(false);
+    expect(lastStep?.lintOutputTail).toBe("oxlint exploded");
+    expect(lastStep?.tscOutputTail).toBeUndefined();
   });
 
   it("the stale-tree circuit breaker breaks after repeating an identical failing step", async () => {
