@@ -465,19 +465,39 @@ describe("port selection edge coverage (Task 10H STEP 1)", () => {
     rmSync(projectRoot, { force: true, recursive: true });
     mkdirSync(projectRoot, { recursive: true });
     installFakeNext(projectRoot, "serve");
-    const port = 45910 + (process.pid % 400);
-    const start = await startDetachedDevServer(
-      { projectRoot, port, strictPort: true, bootTimeoutMs: 20_000 },
-      { env: { CI: "true" } },
-    );
+    // Shared CI runners can steal a pid-derived ephemeral port between the
+    // free-probe and the boot (main CI flaked exactly here on Node 24).
+    // PORT_IN_USE at port_select means NOTHING was spawned — retry the whole
+    // scenario with a fresh candidate. Strict refusal under an OCCUPIED port
+    // stays covered by the dedicated negative test, which holds the bind.
+    let start: Awaited<ReturnType<typeof startDetachedDevServer>> | undefined;
+    let usedPort = -1;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const port = 45910 + ((process.pid + attempt * 17) % 400);
+      usedPort = port;
+      try {
+        start = await startDetachedDevServer(
+          { projectRoot, port, strictPort: true, bootTimeoutMs: 20_000 },
+          { env: { CI: "true" } },
+        );
+        break;
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code !== "PORT_IN_USE" || attempt === 4) {
+          rmSync(projectRoot, { force: true, recursive: true });
+          throw error;
+        }
+      }
+    }
     try {
-      expect(start.port).toBe(port);
-      expect(start.skippedBusyPorts).toEqual([]);
+      // strict-port ALWAYS boots exactly on the port it accepted.
+      expect(start?.port).toBe(usedPort);
+      expect(start?.skippedBusyPorts).toEqual([]);
     } finally {
       await stopDetachedDevServer(projectRoot);
       rmSync(projectRoot, { force: true, recursive: true });
     }
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("detached failure diagnostics coverage (Task 10H STEP 1)", () => {
