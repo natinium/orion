@@ -24,21 +24,41 @@ export interface RecipeCommandOptions {
 
 /** The resolved recipe option payloads per recipe id (host-owned tool resolution). */
 async function recipeOptions(recipeId: string, cwd: string): Promise<Record<string, unknown>> {
+  const compiler = await import("@orionstack/compiler");
+  // Task 11D STEP 1: the recipe-run path MUST pass the SAME full option set
+  // as `orion init`'s chain — the Antigravity dogfood wrote
+  // `"compilerOptions": ""` into tsconfig.json because the runner omitted
+  // tsCompilerOptions/nodeEngine/pins and the interpolation silently
+  // resolved to empty strings (now a hard error too).
+  const base = compiler.initRecipeOptions(recipeId, "", {
+    packageManager: "pnpm",
+    reactCompiler: false,
+    git: true,
+    source: "defaults",
+  });
   if (recipeId === "nextjs-app") {
-    const { resolveCreateNextAppBin, officialCnaFlags } = await import("@orionstack/compiler");
-    const { DEFAULT_SCAFFOLD_DECISIONS } = await import("@orionstack/ai");
     return {
-      cnaBin: resolveCreateNextAppBin(),
+      ...base,
+      cnaBin: compiler.resolveCreateNextAppBin(),
       projectRoot: cwd,
-      projectName: "",
-      flags: officialCnaFlags(DEFAULT_SCAFFOLD_DECISIONS),
+      flags: compiler.officialCnaFlags({
+        packageManager: "pnpm",
+        reactCompiler: false,
+        git: true,
+        source: "defaults",
+      }),
     };
   }
   if (recipeId === "shadcn") {
-    const { resolveShadcnBin } = await import("@orionstack/compiler");
-    return { shadcnBin: resolveShadcnBin(), projectRoot: cwd, style: "nova", base: "radix" };
+    return {
+      ...base,
+      shadcnBin: compiler.resolveShadcnBin(),
+      projectRoot: cwd,
+      style: "nova",
+      base: "radix",
+    };
   }
-  return {};
+  return base;
 }
 
 /** Loads the recipe library once for all subcommands. */

@@ -134,6 +134,67 @@ describe("universal emitter branch matrix", () => {
     assertImportsUsed(vfs, "src/components/todo-workspace.tsx");
   });
 
+  it("Task 11D STEP 3: checkbox in selectedShadcnComponents never emits an unused import", () => {
+    // The Windows dogfood shape: todo-phase2 with checkbox in the decided
+    // set but a view/form shape that never renders <Checkbox>.
+    const shapes: readonly { readonly label: string; readonly tree: Partial<AttributeUiTree> }[] = [
+      {
+        label: "row_list + no boolean fields",
+        tree: {
+          fields: [{ name: "title", label: "Title", kind: "text" }],
+          collectionView: "row_list",
+          selectedShadcnComponents: ["card", "button", "input", "checkbox"],
+        },
+      },
+      {
+        label: "card_grid + tanstack form",
+        tree: {
+          collectionView: "card_grid",
+          formEngine: "tanstack_form",
+          formLayout: "stacked_col",
+          selectedShadcnComponents: ["card", "button", "input", "checkbox", "select"],
+        },
+      },
+      {
+        label: "data_table",
+        tree: {
+          collectionView: "data_table",
+          selectedShadcnComponents: ["card", "button", "input", "checkbox", "table"],
+        },
+      },
+      {
+        label: "none view",
+        tree: {
+          collectionView: "none",
+          hasFilterTabs: false,
+          hasStats: false,
+          hasForm: false,
+          selectedShadcnComponents: ["card", "checkbox"],
+        },
+      },
+    ];
+    for (const shape of shapes) {
+      const vfs = createVfs();
+      emitAttributeUiTree(
+        baseTree({ ...shape.tree, hasForm: shape.tree.formEngine !== undefined }),
+        vfs,
+        { projectRoot: "/tmp" },
+      );
+      const source = vfs.readFile("src/components/todo-workspace.tsx");
+      if (source.includes("Checkbox")) {
+        // If Checkbox is imported, it MUST be rendered as <Checkbox.
+        expect(source).toContain("<Checkbox");
+      }
+      // The import count matches the usage count (0 unused).
+      const importCount = (source.match(/from "@\/components\/ui\/checkbox"/g) ?? []).length;
+      const usageCount = (source.match(/<Checkbox/g) ?? []).length;
+      if (importCount > 0) {
+        expect(`${shape.label}: usage`).toBe(`${shape.label}: usage>=1 (${usageCount})`);
+        expect(usageCount).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("emits subtitle only when present (card header shape follows)", () => {
     const withSubtitle = createVfs();
     emitAttributeUiTree(baseTree({ subtitle: "Track your day" }), withSubtitle, {
