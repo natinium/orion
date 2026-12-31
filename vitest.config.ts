@@ -9,7 +9,7 @@ import { defineConfig } from "vitest/config";
  * and jsdom component tests through one fast root runner.
  *
  * Coverage is enforced only where Orion demands bulletproof guarantees:
- * `@orionstack/core`, `@orionstack/next`, `@orionstack/adapters`,
+ * `@orionstack/core`, `@orionstack/next`, `@orionstack/adapters`, `@orionstack/graph`,
  * `@orionstack/compiler`, `@orionstack/cli`, and `@orionstack/harness` must
  * hold >= 85% on every
  * metric. The CLI's process-level `bin.ts` entry is excluded here — it is
@@ -29,6 +29,7 @@ export default defineConfig({
       "packages/testing/vitest.config.ts",
       "packages/security/vitest.config.ts",
       "packages/ai/vitest.config.ts",
+      "packages/graph/vitest.config.ts",
       "packages/harness/vitest.config.ts",
       "templates/*/vitest.config.ts",
     ],
@@ -45,6 +46,7 @@ export default defineConfig({
         "packages/testing/src/**",
         "packages/security/src/**",
         "packages/ai/src/**",
+        "packages/graph/src/**",
         "packages/harness/src/**",
       ],
       exclude: [

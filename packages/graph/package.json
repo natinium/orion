@@ -1,0 +1,50 @@
+{
+  "name": "@orionstack/graph",
+  "version": "0.1.0",
+  "description": "Orion fast embedded indexer: oxc-parser + unrs-resolver + graphology codebase graph (<100ms incremental, zero node-gyp).",
+  "homepage": "https://github.com/natinium/orion#readme",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/natinium/orion.git",
+    "directory": "packages/graph"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@orionstack/exec": "workspace:*",
+    "graphology": "0.26.0",
+    "graphology-metrics": "2.4.2",
+    "graphology-types": "0.24.8",
+    "oxc-parser": "0.165.1",
+    "unrs-resolver": "1.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "tsdown": "0.23.11",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  }
+}
