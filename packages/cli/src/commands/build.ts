@@ -13,6 +13,9 @@ import {
   type AttributeCompileResult,
 } from "@orionstack/ai";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { sha256Hex } from "@orionstack/compiler";
+import { buildProjectGraph } from "@orionstack/graph";
 import { runProjectTool } from "@orionstack/exec";
 import { ORION_LINT_ARGS } from "@orionstack/security";
 import { isJsonRequested } from "../command-context";
@@ -53,6 +56,16 @@ export interface BuildCommandOptions {
    */
   readonly progressive?: boolean;
   readonly spec?: string;
+  /** Task 12A STEP 4 — full probabilities/logs in --json (default: compact). */
+  readonly verbose?: boolean;
+  /**
+   * Task 12A STEP 3 — the multi-page route slice (`/orders` →
+   * `<appDir>/orders/page.tsx` + shared nav). Omitted = the homepage slice
+   * (guarded by EXISTING_HOMEPAGE_PROTECTED on brownfield repos).
+   */
+  readonly route?: string;
+  /** Task 12A STEP 2 — restyle an EXISTING shadcn theme (default: respect it). */
+  readonly restyle?: boolean;
   /** Task 11B STEP 4: explicit specialist-worker override (comma list). */
   readonly workers?: string;
   readonly watch?: boolean;
@@ -250,6 +263,43 @@ export async function runBuild(
   const { io } = command;
   const projectRoot = command.cwd;
   const promptText = (prompt ?? "").trim();
+
+  // Task 12A STEP 3 — brownfield perception + the HOMEPAGE GUARD.
+  const conventions = buildProjectGraph(projectRoot, { save: true }).conventions;
+  if (options.route === undefined) {
+    const homepage = `${conventions.appDir ?? "src/app"}/page.tsx`;
+    if (existsSync(join(projectRoot, homepage))) {
+      // Pristine = untouched post-init content (the greenfield canvas) —
+      // anything else is a REAL user app and Orion must not overwrite it.
+      const scaffoldPath = join(projectRoot, ".orion", "scaffold.json");
+      let isPristine = false;
+      if (existsSync(scaffoldPath)) {
+        try {
+          const record = JSON.parse(readFileSync(scaffoldPath, "utf8")) as {
+            pristineHashes?: Record<string, string>;
+          };
+          const recorded = record.pristineHashes?.[homepage];
+          isPristine =
+            recorded !== undefined &&
+            recorded === sha256Hex(readFileSync(join(projectRoot, homepage), "utf8"));
+        } catch {
+          isPristine = false;
+        }
+      }
+      if (!isPristine) {
+        throw new OrionError(
+          `This project already has a custom ${homepage}. Orion protects existing homepages — build a route slice instead.`,
+          {
+            code: "EXISTING_HOMEPAGE_PROTECTED",
+            exitCode: EXIT_CODES.VALIDATION_OR_MISSING_FLAGS,
+            details: { homepage, protectedBy: "brownfield homepage guard (Task 12A)" },
+            fixCommand:
+              'orion build "<prompt>" --route /<feature> (or --route / --overwrite to replace the homepage)',
+          },
+        );
+      }
+    }
+  }
 
   if (promptText === "" && options.spec === undefined) {
     throw new OrionError("No build prompt provided.", {
@@ -584,8 +634,10 @@ export async function runBuild(
     })();
 
     if (isJsonRequested(options)) {
-      // Compact decision record for harness/bench consumers: the exact
-      // structural choices + every raw reflected-option answer by key.
+      // Task 12A STEP 4 — COMPACT by default: the raw probability maps and
+      // orchestrator logs waste ~2,200 tokens inside agent contexts on
+      // every turn. `--verbose` restores the full telemetry.
+      const verbose = options.verbose === true;
       const decisions = result.tree
         ? {
             mode: result.tree.mode,
@@ -600,7 +652,7 @@ export async function runBuild(
             themeTokens: result.tree.themeTokens,
             selectedShadcnComponents: result.tree.selectedShadcnComponents,
             requiredNpmDeps: result.tree.requiredNpmDeps,
-            answers: result.tree.answers,
+            ...(verbose ? { answers: result.tree.answers } : {}),
           }
         : undefined;
       writeJsonData(
@@ -612,13 +664,34 @@ export async function runBuild(
           ok: result.done,
           reason: result.reason,
           circuitBroken: result.circuitBroken === true,
-          steps: result.steps,
+          steps: verbose
+            ? result.steps
+            : result.steps.map((step) => ({
+                step: step.step,
+                mode: step.mode,
+                compileOk: step.compileOk,
+                lintOk: step.lintOk,
+                tscOk: step.tscOk,
+                ...(step.lintOutputTail === undefined
+                  ? {}
+                  : { lintOutputTail: step.lintOutputTail }),
+                ...(step.tscOutputTail === undefined ? {} : { tscOutputTail: step.tscOutputTail }),
+                ...(step.httpOk === undefined ? {} : { httpOk: step.httpOk }),
+                goalComplete: step.goalComplete,
+                goalThreshold: step.goalThreshold,
+                // Task 11C consumers (bench/run-poc-ab) read the batcher
+                // stats per step — compact keeps them, drops only the raw
+                // probability ANSWER maps and orchestrator logs.
+                batcher: step.batcher,
+              })),
           timings: result.timings,
           goalThreshold: result.steps.at(-1)?.goalThreshold ?? goalThresholdFor(true),
           // Task 11B STEP 4: worker selection + batcher coalescing telemetry.
-          workers: orchestrated.workers,
+          ...(verbose
+            ? { workers: orchestrated.workers }
+            : { workerSummary: orchestrated.workers.selected }),
           batcher: orchestrated.batcher,
-          orchestratorLog: orchestrated.log,
+          ...(verbose ? { orchestratorLog: orchestrated.log } : {}),
           ...(result.extractTelemetry === undefined
             ? {}
             : { extractTelemetry: result.extractTelemetry }),

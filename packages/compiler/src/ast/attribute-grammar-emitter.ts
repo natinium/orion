@@ -176,6 +176,30 @@ export interface EmitAttributeTreeOptions {
    * atomic emission).
    */
   readonly waveMarker?: number;
+  /**
+   * Task 12A STEP 3 — brownfield emit paths from ProjectConventions.
+   * Defaults keep the greenfield `src/app` + `src/components` + `@/*`
+   * layout byte-identical; an existing `app/` + `~/` repo gets its OWN
+   * dirs and alias everywhere (page, workspace, ui imports, test).
+   */
+  readonly paths?: EmitPaths;
+  /**
+   * Task 12A STEP 3 — the exact page file this slice renders
+   * (`<appDir>/page.tsx` for `/`, `<appDir>/orders/page.tsx` for `/orders`).
+   */
+  readonly pageFile?: string;
+}
+
+/** Brownfield-aware emit paths (Task 12A STEP 3). */
+export interface EmitPaths {
+  /** App Router base dir (`src/app` default). */
+  readonly appDir?: string;
+  /** Components dir (`src/components` default). */
+  readonly componentsDir?: string;
+  /** Import alias base (`@` default). */
+  readonly alias?: string;
+  /** Shared lib dir (`src/lib` default). */
+  readonly libDir?: string;
 }
 
 /** Emission outcome: the files written into the VFS. */
@@ -194,26 +218,34 @@ export function emitAttributeUiTree(
   vfs: VirtualFileSystem,
   options: EmitAttributeTreeOptions,
 ): readonly string[] {
-  const workspacePath = `src/components/${tree.entityName}-workspace.tsx`;
+  const paths = options.paths ?? {};
+  const appDir = paths.appDir ?? "src/app";
+  const componentsDir = paths.componentsDir ?? "src/components";
+  const alias = paths.alias ?? "@";
+  const workspacePath = `${componentsDir}/${tree.entityName}-workspace.tsx`;
   const stage = options.waveStage ?? "complete";
 
   const workspaceComponent = `${pascalCase(tree.entityName)}Workspace`;
   vfs.writeFile(workspacePath, emitWorkspaceComponent(tree, stage, options.waveMarker));
   if (stage === "shell" || stage === "complete") {
-    vfs.writeFile("src/app/page.tsx", emitPageComponent(tree, workspaceComponent));
+    vfs.writeFile(
+      options.pageFile ?? `${appDir}/page.tsx`,
+      emitPageComponent(tree, workspaceComponent, componentsDir, alias),
+    );
   }
   if (stage === "complete") {
     vfs.writeFile(
-      `src/__tests__/${tree.entityName}-workspace.test.tsx`,
-      emitWorkspaceTest(tree, workspaceComponent),
+      `${appDir.replace(/\bapp$/, "__tests__")}/${tree.entityName}-workspace.test.tsx`,
+      emitWorkspaceTest(tree, workspaceComponent, componentsDir),
     );
   }
+  const testDir = appDir.replace(/\bapp$/, "__tests__");
   const files = [workspacePath];
   if (stage === "shell" || stage === "complete") {
-    files.push("src/app/page.tsx");
+    files.push(options.pageFile ?? `${appDir}/page.tsx`);
   }
   if (stage === "complete") {
-    files.push(`src/__tests__/${tree.entityName}-workspace.test.tsx`);
+    files.push(`${testDir}/${tree.entityName}-workspace.test.tsx`);
   }
   return files;
 }
@@ -892,9 +924,15 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string, waveMarker
 }
 
 /** Emits the page Server Component. */
-function emitPageComponent(tree: AttributeUiTree, workspaceComponent: string): string {
+function emitPageComponent(
+  tree: AttributeUiTree,
+  workspaceComponent: string,
+  componentsDir = "src/components",
+  alias = "@",
+): string {
+  const importPath = `${alias}/${componentsDir.replace(/^(src\/)?/, "")}/${tree.entityName}-workspace`;
   return [
-    `import { ${workspaceComponent} } from "@/components/${tree.entityName}-workspace";`,
+    `import { ${workspaceComponent} } from ${JSON.stringify(importPath)};`,
     "",
     `export default function Home() {`,
     `  return (`,
@@ -908,13 +946,18 @@ function emitPageComponent(tree: AttributeUiTree, workspaceComponent: string): s
 }
 
 /** Emits the workspace smoke test. */
-function emitWorkspaceTest(tree: AttributeUiTree, workspaceComponent: string): string {
+function emitWorkspaceTest(
+  tree: AttributeUiTree,
+  workspaceComponent: string,
+  componentsDir = "src/components",
+): string {
+  const importPath = `../${componentsDir.replace(/^(src\/)?/, "")}/${tree.entityName}-workspace`;
   return [
     `// Machine-managed by \`orion build\` — regenerated for the compiled`,
     `// workspace. Remove this marker line to own the file by hand.`,
     `import { render } from "@testing-library/react";`,
     `import { describe, expect, it } from "vitest";`,
-    `import { ${workspaceComponent} } from "../components/${tree.entityName}-workspace";`,
+    `import { ${workspaceComponent} } from ${JSON.stringify(importPath)};`,
     "",
     `describe("${tree.entityName} workspace smoke", () => {`,
     `  it("renders the generated workspace without runtime errors", () => {`,

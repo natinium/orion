@@ -29,6 +29,7 @@ const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGES = [
   "recipes",
   "core",
+  "graph",
   "exec",
   "next",
   "adapters",
@@ -342,7 +343,7 @@ async function main() {
 
   rmSync(auditDir, { force: true, recursive: true });
   console.log(
-    "\n✓ RELEASE AUDIT PASS — all 9 tarballs publish-ready (provenance on, zero leaks, packed binaries verified).",
+    `\n✓ RELEASE AUDIT PASS — all ${PACKAGES.length} tarballs publish-ready (provenance on, zero leaks, packed binaries verified).`,
   );
 }
 

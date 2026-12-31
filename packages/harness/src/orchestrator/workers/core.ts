@@ -3,9 +3,15 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { EXIT_CODES, OrionError, type WorkerSpec } from "@orionstack/core";
 import { getGoogleKeyStatus } from "@orionstack/ai";
-import { detectPackageManager, runProjectToolAsync, type ToolRunResult } from "@orionstack/exec";
+import {
+  detectPackageManager,
+  runPathToolAsync,
+  runProjectToolAsync,
+  type ToolRunResult,
+} from "@orionstack/exec";
 import { orderRecipes } from "@orionstack/recipes";
 import { ORION_LINT_ARGS } from "@orionstack/security";
+import { buildProjectGraph } from "@orionstack/graph";
 import { probeHealthUrl } from "../../dev-server";
 import type { OrionBlackboard } from "../blackboard";
 
@@ -84,14 +90,43 @@ export async function runParallelVerification(options: {
     ...(options.lint === false
       ? {}
       : {
-          lint: () =>
-            // Task 11I FIX 2: EXACTLY the `orion check` invocation — the
-            // shared ORION_LINT_ARGS. The old `--type-aware` variant enabled
-            // TS-service rules the scaffolded app fails, so the build's
-            // lintOk disagreed with `orion check` on the identical project.
-            runProjectToolAsync(options.projectRoot, "oxlint", "oxlint", ORION_LINT_ARGS, {
-              timeoutMs: 120_000,
-            }),
+          lint: () => {
+            // Task 12A STEP 2 — brownfield linter respect: Orion runs the
+            // REPO'S own linter. With an .oxlintrc.json (or oxlint dep) the
+            // shared `oxlint .` gate runs; otherwise the repo's own
+            // `scripts.lint` (eslint/biome/…) runs through the detected
+            // package manager. No linter at all → a clean pass, never a
+            // false failure.
+            const manifest = existsSync(join(options.projectRoot, "package.json"))
+              ? (JSON.parse(readFileSync(join(options.projectRoot, "package.json"), "utf8")) as {
+                  scripts?: Record<string, string>;
+                  devDependencies?: Record<string, string>;
+                })
+              : {};
+            const hasOxlint =
+              existsSync(join(options.projectRoot, ".oxlintrc.json")) ||
+              manifest.devDependencies?.["oxlint"] !== undefined;
+            if (hasOxlint) {
+              return runProjectToolAsync(options.projectRoot, "oxlint", "oxlint", ORION_LINT_ARGS, {
+                timeoutMs: 120_000,
+              });
+            }
+            const lintScript = manifest.scripts?.["lint"];
+            if (typeof lintScript === "string" && lintScript.trim() !== "") {
+              // Package managers are GLOBAL executables (runPathToolAsync
+              // resolves from PATH — never the project's node_modules).
+              const pm = detectPackageManager(options.projectRoot) ?? "npm";
+              return runPathToolAsync(pm, ["run", "lint"], {
+                timeoutMs: 180_000,
+                cwd: options.projectRoot,
+              });
+            }
+            return Promise.resolve({
+              status: 0,
+              stdout: "no linter configured (oxlint/eslint/biome) — skipped",
+              stderr: "",
+            });
+          },
         }),
     ...(options.typecheck === false
       ? {}
@@ -174,6 +209,11 @@ export async function runEnvPreflight(options: {
   const keyStatus = await getGoogleKeyStatus();
   const port3000Free = await isPortFree(3000);
 
+  // Task 12A STEP 2: the ZERO-AI perception pass rides env-preflight —
+  // every later worker reads the repo's REAL conventions from the
+  // blackboard (package manager, router/appDir, alias, tailwind major,
+  // existing shadcn primitives, routes, insertion slots).
+  const perception = buildProjectGraph(projectRoot, { save: false });
   board.recordFacts("env-preflight", {
     nodeVersion: process.versions.node,
     nodeOk,
@@ -185,6 +225,10 @@ export async function runEnvPreflight(options: {
     keyConfigured: keyStatus.configured,
     port3000Free,
     platform: `${process.platform}/${process.arch}`,
+    conventions: perception.conventions,
+    routes: perception.routes,
+    existingComponents: perception.components.map((component) => component.name),
+    insertionSlots: perception.insertionSlots,
   });
   board.logLine(
     "env-preflight",

@@ -32,6 +32,7 @@ export type OrionErrorCode =
   | "RECIPE_CAPABILITY_DENIED"
   | "RECIPE_NO_MATCHING_TARGET"
   | "RECIPE_VERIFY_FAILED"
+  | "EXISTING_HOMEPAGE_PROTECTED"
   | "RECIPE_CYCLE_DETECTED"
   // Task 10H STEP 1 — dev-server lifecycle failure surface.
   | "PORT_IN_USE"
