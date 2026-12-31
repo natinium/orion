@@ -298,9 +298,14 @@ export async function runOrchestratedBuild(
     })),
     totalMs: verification.totalMs,
   });
+  // Task 11J STEP 4: an EMPTY gate set (build.ts disables lint/tsc/format
+  // when the loop owns them and no dev server probes) must say so —
+  // 'PASSED in 0ms' was the wrong honest message.
   board.logLine(
     "verify-gate",
-    `parallel verify ${verification.ok ? "PASSED" : "FAILED"} in ${Math.round(verification.totalMs)}ms`,
+    verification.checks.length === 0
+      ? "parallel verify skipped (no gates requested — the loop's own gates cover lint/tsc)"
+      : `parallel verify ${verification.ok ? "PASSED" : "FAILED"} in ${Math.round(verification.totalMs)}ms`,
   );
 
   const stats = batcher.getStats();

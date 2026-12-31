@@ -220,4 +220,57 @@ describe("compileAttributeTree — shadcn-owned globals.css (Task 11H FIX 1)", (
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it("Path A trims componentsToInstall to what the emitter imports (11J STEP 4)", async () => {
+    const root = initCanvas();
+    try {
+      const captured: { components?: string[] }[] = [];
+      executeRecipeMock.mockImplementation(async (_recipe, options) => {
+        captured.push({ components: [...(options.options?.components ?? [])] });
+        return {
+          ok: true,
+          recipeId: "shadcn",
+          targetId: "next-app-router",
+          plan: [],
+          touchedPaths: [],
+          verifyOutcomes: [],
+          output: "simulated",
+          dryRun: false,
+        };
+      });
+      // "calendar" is catalog-DECIDED but the Path A emitter never imports
+      // it (no render branch) — the recipe must not waste an upstream fetch.
+      const treeWithStray: AttributeUiTree = {
+        ...tree,
+        selectedShadcnComponents: ["card", "input", "button", "badge", "calendar"],
+      };
+      const result = await compileAttributeTree({
+        projectRoot: root,
+        tree: treeWithStray,
+      });
+      expect(result.ok).toBe(true);
+      const installed = captured[0]?.components ?? [];
+      expect(installed).toContain("card");
+      expect(installed).toContain("input");
+      expect(installed).toContain("button");
+      // Decided-but-unimported picks cost ZERO upstream fetches: the tree
+      // has no enum field (no Badge render branch) and no calendar branch.
+      expect(installed).not.toContain("badge");
+      expect(installed).not.toContain("calendar");
+      // Path B keeps EVERY decided component installed.
+      const pathBRoot = initCanvas();
+      try {
+        captured.length = 0;
+        await compileAttributeTree({
+          projectRoot: pathBRoot,
+          tree: { ...treeWithStray, mode: "path_b", collectionView: "none", hasForm: false },
+        });
+        expect(captured[0]?.components).toContain("calendar");
+      } finally {
+        rmSync(pathBRoot, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

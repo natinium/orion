@@ -21,7 +21,19 @@ export function mergeRequiredDependencies(
   const dependencies = {
     ...((manifest["dependencies"] ?? {}) as Record<string, string>),
   };
-  const missing = requiredDeps.filter((name) => dependencies[name] === undefined);
+  const devDependencies = {
+    ...((manifest["devDependencies"] ?? {}) as Record<string, string>),
+  };
+  // Task 11J STEP 4: a required package ALREADY carried by devDependencies
+  // is provided — never duplicated into dependencies (the official
+  // create-next-app canvas ships `tailwindcss` in devDependencies; the
+  // shadcn payload merge used to add the PINNED version to dependencies,
+  // producing the 4.3.5-in-deps vs 4.3.3-in-devDeps SPLIT kanban-phase2
+  // saw). A package sitting in BOTH blocks is healed by dropping the
+  // duplicate from dependencies.
+  const missing = requiredDeps.filter(
+    (name) => dependencies[name] === undefined && devDependencies[name] === undefined,
+  );
   for (const name of missing) {
     const version = pinnedVersions[name];
     if (version === undefined) {
@@ -33,10 +45,13 @@ export function mergeRequiredDependencies(
     }
     dependencies[name] = version;
   }
+  const dedupedDependencies = Object.fromEntries(
+    Object.entries(dependencies).filter(([name]) => devDependencies[name] === undefined),
+  );
   const sorted = Object.fromEntries(
-    Object.keys(dependencies)
+    Object.keys(dedupedDependencies)
       .sort()
-      .map((name) => [name, dependencies[name] as string]),
+      .map((name) => [name, dedupedDependencies[name] as string]),
   );
   return `${JSON.stringify({ ...manifest, dependencies: sorted }, null, 2)}\n`;
 }

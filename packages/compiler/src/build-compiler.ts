@@ -411,6 +411,7 @@ async function runOfficialShadcnRecipe(
   projectRoot: string,
   tree: AttributeUiTree,
   ownedPaths: ReadonlySet<string>,
+  componentsToInstall: readonly string[],
 ): Promise<ExecuteRecipeResult> {
   const shadcnBin = resolveShadcnBin();
   const loaded = await discoverRecipes(projectRoot, resolveBuiltinRecipesDir());
@@ -441,10 +442,8 @@ async function runOfficialShadcnRecipe(
     projectRoot,
     style,
     base,
-    components: [...tree.selectedShadcnComponents],
-    componentUiPaths: tree.selectedShadcnComponents.map(
-      (component) => `src/components/ui/${component}.tsx`,
-    ),
+    components: [...componentsToInstall],
+    componentUiPaths: componentsToInstall.map((component) => `src/components/ui/${component}.tsx`),
   };
   return executeRecipe(entry.recipe, {
     projectRoot,
@@ -489,6 +488,28 @@ export async function compileAttributeTree(
     }
   };
 
+  // Task 11J STEP 4 — Path A component trim: install ONLY the components
+  // the emitted workspace actually imports (a scratch emit into a throwaway
+  // VFS derives the import list deterministically BEFORE any fetch), so the
+  // catalog's unimported picks (`field`/`item`/`empty`) cost zero upstream
+  // fetches. Path B keeps EVERY decided component — the Master Agent may
+  // import any of them inside the slot.
+  const scratchVfs: VirtualFileSystem = createVfs();
+  if (tree.mode === "path_a") {
+    emitAttributeUiTree(tree, scratchVfs, { projectRoot });
+  } else {
+    emitPathBSlotSkeleton(tree, scratchVfs, projectRoot);
+  }
+  const emittedImports = [
+    ...scratchVfs
+      .readFile(`src/components/${tree.entityName}-workspace.tsx`)
+      .matchAll(/@\/components\/ui\/([a-z0-9-]+)/g),
+  ].map((match) => match[1] ?? "");
+  const componentsToInstall =
+    tree.mode === "path_a"
+      ? tree.selectedShadcnComponents.filter((name) => emittedImports.includes(name))
+      : [...tree.selectedShadcnComponents];
+
   // 1. shadcn components — Task 11A STEP 4: REAL builds drive the official
   //    `shadcn` recipe (init --preset with the decided style/base when the
   //    canvas is missing, then `add` for every required component — genuine
@@ -504,7 +525,12 @@ export async function compileAttributeTree(
   let shadcnNote = "";
   if (options.dryRun !== true && options.diff !== true) {
     try {
-      const recipeResult = await runOfficialShadcnRecipe(projectRoot, tree, ownedPaths);
+      const recipeResult = await runOfficialShadcnRecipe(
+        projectRoot,
+        tree,
+        ownedPaths,
+        componentsToInstall,
+      );
       shadcnViaOfficialRecipe = true;
       shadcn = {
         cacheHits: 0,
@@ -527,7 +553,7 @@ export async function compileAttributeTree(
   if (!shadcnViaOfficialRecipe) {
     shadcn = await installShadcnComponents({
       projectRoot,
-      components: tree.selectedShadcnComponents,
+      components: componentsToInstall,
       vfs,
       ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
       ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
@@ -610,11 +636,13 @@ export async function compileAttributeTree(
   }
   const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
   if (layoutSource !== undefined) {
-    // Task 11I FIX 4: the app title replaces the create-next-app DEFAULT
-    // metadata.title (a user's custom title is never touched).
+    // Task 11I FIX 4 + 11J STEP 4: the app title replaces the
+    // create-next-app DEFAULT metadata.title, and the DEFAULT description
+    // gets the spec's subtitle (custom metadata is never touched).
     const updatedLayout = applyTitleToLayout(
       applyThemeModeToLayout(layoutSource, tree.darkMode),
       tree.heading,
+      tree.subtitle,
     );
     if (updatedLayout !== layoutSource) {
       vfs.writeFile("src/app/layout.tsx", updatedLayout);
@@ -895,7 +923,7 @@ export async function compileAttributeTree(
   // globals.css, and the test — not just what the flush wrote this run.
   // Derived from the tree's decided components + the known emission set.
   const derivedFiles = new Set<string>(files);
-  for (const component of tree.selectedShadcnComponents) {
+  for (const component of componentsToInstall) {
     derivedFiles.add(`src/components/ui/${component}.tsx`);
   }
   derivedFiles.add(`src/components/${tree.entityName}-workspace.tsx`);

@@ -109,6 +109,7 @@ export function emitPathBSlotSkeleton(
   }
   importLines.push('import { cn } from "@/lib/utils";');
 
+  const slotAttr = `${JSON.stringify(tree.entityName)}${waveMarker === undefined ? "" : ` data-orion-wave="${waveMarker}"`}`;
   const usages = renderable.map(
     (name) =>
       `          {/* ${name} — installed and ready for the slot */}\n          ${PLACEHOLDER_USAGE[name]}`,
@@ -118,7 +119,7 @@ export function emitPathBSlotSkeleton(
     `"use client";`,
     ``,
     `/**`,
-    ` * ORION_SLOT — Typed Slot Skeleton (Path B).`,
+    ` * ORION_SLOT — Typed Slot Skeleton (Path B, dual-slot).`,
     ` *`,
     ` * The generic attribute grammar did NOT fully cover this request`,
     ` * (${tree.pathBReason ?? "coverage below threshold"}), so Orion prepared`,
@@ -128,10 +129,15 @@ export function emitPathBSlotSkeleton(
     ` * 2. Theme tokens + dark/light mode are applied in globals.css / layout.tsx.`,
     ` * 3. Dependencies (${tree.requiredNpmDeps.join(", ") || "none beyond the canvas"}) are merged.`,
     ` *`,
-    ` * Replace the content inside the ORION_SLOT region with the bespoke UI.`,
+    ` * TWO clearly-marked slots await your fill:`,
+    ` * - ORION_STATE_SLOT (above the return) — custom state, types, drag/drop`,
+    ` *   handlers, derived data; the react hooks you need are ALREADY imported.`,
+    ` * - ORION_JSX_SLOT (inside the return) — the bespoke visual composition.`,
     ` * The file MUST keep compiling: every import below is used by the`,
     ` * placeholder shell, so you can move (not delete) usages as you build.`,
     ` */`,
+    ``,
+    `import { useEffect, useRef, useState } from "react";`,
     ``,
     ...importLines,
     ``,
@@ -140,17 +146,26 @@ export function emitPathBSlotSkeleton(
     `}`,
     ``,
     `export function ${W}Workspace({ className }: ${W}WorkspaceProps) {`,
+    `  /* ORION_STATE_SLOT_START — custom state, types, drag/drop handlers */`,
+    `  const [slotReady, setSlotReady] = useState(false);`,
+    `  const shellRef = useRef<HTMLDivElement | null>(null);`,
+    `  useEffect(() => {`,
+    `    setSlotReady(true);`,
+    `  }, []);`,
+    `  /* ORION_STATE_SLOT_END */`,
     `  return (`,
-    `    <div className={cn("p-6", className)} data-orion-slot=${JSON.stringify(tree.entityName)}${
-      waveMarker === undefined ? "" : ` data-orion-wave="${waveMarker}"`
-    }>`,
+    `    <div`,
+    `      ref={shellRef}`,
+    `      data-slot-ready={slotReady ? "true" : "false"}`,
+    `      className={cn("p-6", className)}`,
+    `      data-orion-slot=${slotAttr}>`,
     `      <h1 className="text-2xl font-semibold tracking-tight">${escapeJsx(tree.heading)}</h1>`,
     ...(tree.subtitle === undefined
       ? []
       : [`      <p className="text-sm text-muted-foreground">${escapeJsx(tree.subtitle)}</p>`]),
-    `      {/* ORION_SLOT_START — write the bespoke UI here */}`,
+    `      {/* ORION_JSX_SLOT_START — write the bespoke visual composition here */}`,
     ...usages,
-    `      {/* ORION_SLOT_END */}`,
+    `      {/* ORION_JSX_SLOT_END */}`,
     `    </div>`,
     `  );`,
     `}`,
