@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { UnifiedOption } from "@orionstack/adapters";
 import { HarnessKernel, type KernelEvent } from "../kernel";
+import { runParallelVerification } from "../orchestrator/workers/core";
 import { EXIT_GOODBYE } from "../kernel";
 
 /**
@@ -90,4 +91,55 @@ describe("injected option edge", () => {
     };
     expect(payload.narrowed.options.length).toBe(35);
   });
+});
+
+describe("brownfield linter respect (Task 12A STEP 2)", () => {
+  it("runs the repo's own scripts.lint through the detected PM when oxlint is absent", async () => {
+    const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = join(tmpdir(), `orion-lint-respect-${process.pid}`);
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "brownfield",
+        scripts: { lint: 'node -e "process.exit(0)"' },
+      }),
+    );
+    writeFileSync(join(root, "src", "app.ts"), "export const x = 1;\n");
+    try {
+      const result = await runParallelVerification({
+        projectRoot: root,
+        typecheck: false,
+        formatCheck: false,
+      });
+      const lint = result.checks.find((check) => check.id === "lint");
+      expect(lint?.ok).toBe(true);
+      expect(lint?.outputTail).not.toContain("skipped");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  }, 60_000);
+
+  it("passes cleanly when NO linter exists at all (never a false failure)", async () => {
+    const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const root = join(tmpdir(), `orion-no-linter-${process.pid}`);
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "bare" }));
+    try {
+      const result = await runParallelVerification({
+        projectRoot: root,
+        typecheck: false,
+        formatCheck: false,
+      });
+      const lint = result.checks.find((check) => check.id === "lint");
+      expect(lint?.ok).toBe(true);
+      expect(lint?.outputTail).toContain("skipped");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  }, 60_000);
 });

@@ -35,6 +35,7 @@
     "@orionstack/ai": "workspace:*",
     "@orionstack/core": "workspace:*",
     "@orionstack/exec": "workspace:*",
+    "@orionstack/graph": "workspace:*",
     "@orionstack/recipes": "workspace:*",
     "@orionstack/security": "workspace:*"
   },
