@@ -5,7 +5,7 @@ import { EXIT_CODES, OrionError, type WorkerSpec } from "@orionstack/core";
 import { getGoogleKeyStatus } from "@orionstack/ai";
 import {
   detectPackageManager,
-  runPackageManagerAsync,
+  runPathToolAsync,
   runProjectToolAsync,
   type ToolRunResult,
 } from "@orionstack/exec";
@@ -113,9 +113,12 @@ export async function runParallelVerification(options: {
             }
             const lintScript = manifest.scripts?.["lint"];
             if (typeof lintScript === "string" && lintScript.trim() !== "") {
+              // Package managers are GLOBAL executables (runPathToolAsync
+              // resolves from PATH — never the project's node_modules).
               const pm = detectPackageManager(options.projectRoot) ?? "npm";
-              return runPackageManagerAsync(options.projectRoot, pm, ["run", "lint"], {
+              return runPathToolAsync(pm, ["run", "lint"], {
                 timeoutMs: 180_000,
+                cwd: options.projectRoot,
               });
             }
             return Promise.resolve({

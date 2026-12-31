@@ -36,6 +36,8 @@ export interface ToolRunResult {
 export interface RunToolOptions {
   /** Kill the child after this many ms (default: none). */
   readonly timeoutMs?: number;
+  /** Working directory override (runPathToolAsync). */
+  readonly cwd?: string;
   /** Max stdout/stderr bytes captured (default 64 MiB). */
   readonly maxBufferBytes?: number;
   /** Platform override (tests). Defaults to `process.platform`. */
