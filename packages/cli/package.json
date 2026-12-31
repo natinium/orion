@@ -42,6 +42,7 @@
     "@orionstack/compiler": "workspace:*",
     "@orionstack/core": "workspace:*",
     "@orionstack/exec": "workspace:*",
+    "@orionstack/graph": "workspace:*",
     "@orionstack/harness": "workspace:*",
     "@orionstack/recipes": "workspace:*",
     "@orionstack/security": "workspace:*",

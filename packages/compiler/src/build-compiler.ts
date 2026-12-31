@@ -21,7 +21,13 @@ import {
 } from "./ast/decided-theme";
 import { fixSelfReferencingFontVars } from "./ast/css-vars";
 import { formatPathsWithOxfmt } from "./format";
-import { emitAttributeUiTree } from "./ast/attribute-grammar-emitter";
+import { emitAttributeUiTree, type EmitPaths } from "./ast/attribute-grammar-emitter";
+import {
+  pageFileForRoute,
+  upsertRoutesRegistry,
+  emitAppNav,
+  wireAppNavIntoLayout,
+} from "./ast/nav-registry";
 import { emitPathBSlotSkeleton } from "./ast/path-b-slot-emitter";
 import { mergeRequiredDependencies } from "./deps-merge";
 import { installShadcnComponents, type InstallShadcnComponentsResult } from "./shadcn-cache";
@@ -131,6 +137,14 @@ export interface CompileAttributeTreeOptions {
    * overlay.
    */
   readonly liveDevUrl?: string;
+  /**
+   * Task 12A STEP 3 — the multi-page route slice (`/orders` →
+   * `<appDir>/orders/page.tsx`); omitted = the homepage slice (protected
+   * by the brownfield guard in the CLI).
+   */
+  readonly route?: string;
+  /** Brownfield emit paths from the graph's ProjectConventions. */
+  readonly paths?: EmitPaths;
 }
 
 /** One progressive wave's guarded flush, reported to `onWaveFlush` (10G STEP 4). */
@@ -475,6 +489,17 @@ export async function compileAttributeTree(
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   })();
   const sleep = options.sleep ?? defaultSleep;
+  // Task 12A STEP 3 — brownfield emit paths + the route slice.
+  const emitPaths: Required<EmitPaths> = {
+    appDir: options.paths?.appDir ?? "src/app",
+    componentsDir: options.paths?.componentsDir ?? "src/components",
+    alias: options.paths?.alias ?? "@",
+    libDir:
+      options.paths?.libDir ?? (options.paths?.appDir?.startsWith("src/") ? "src/lib" : "lib"),
+  };
+  const route = options.route ?? "/";
+  const pageFile =
+    route === "/" ? `${emitPaths.appDir}/page.tsx` : pageFileForRoute(route, emitPaths.appDir);
 
   const vfs: VirtualFileSystem = createVfs();
   const ownedPaths = new Set<string>(
@@ -634,7 +659,7 @@ export async function compileAttributeTree(
       vfs.writeFile("src/app/globals.css", themedCss);
     }
   }
-  const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
+  const layoutSource = readProjectFile(projectRoot, `${emitPaths.appDir}/layout.tsx`);
   if (layoutSource !== undefined) {
     // Task 11I FIX 4 + 11J STEP 4: the app title replaces the
     // create-next-app DEFAULT metadata.title, and the DEFAULT description
@@ -744,7 +769,7 @@ export async function compileAttributeTree(
       // the valid placeholder shell).
       emitted.push(...emitPathBSlotSkeleton(tree, vfs, projectRoot));
     } else {
-      emitted.push(...emitAttributeUiTree(tree, vfs, { projectRoot }));
+      emitted.push(...emitAttributeUiTree(tree, vfs, { projectRoot, paths: emitPaths, pageFile }));
     }
     emitMs = performance.now() - emitStartedAt;
 
@@ -844,7 +869,13 @@ export async function compileAttributeTree(
         }
       } else {
         emittedSet(
-          emitAttributeUiTree(tree, vfs, { projectRoot, waveStage: plan.stage, waveMarker }),
+          emitAttributeUiTree(tree, vfs, {
+            projectRoot,
+            waveStage: plan.stage,
+            waveMarker,
+            paths: emitPaths,
+            pageFile,
+          }),
         );
       }
       emitMs += performance.now() - emitStartedAt;
@@ -883,6 +914,35 @@ export async function compileAttributeTree(
       } else if (delayMs > 0) {
         await sleep(delayMs);
       }
+    }
+  }
+
+  // 3b. Task 12A STEP 3 — multi-page navigation: a non-root slice
+  //    registers in the shared APP_ROUTES registry (idempotent, user
+  //    routes never removed), emits <AppNav /> once, and wires it into the
+  //    layout exactly once (user providers/fonts/metadata preserved).
+  if (route !== "/" && options.dryRun !== true && options.diff !== true) {
+    const registry = upsertRoutesRegistry(
+      projectRoot,
+      emitPaths.libDir ?? (emitPaths.appDir.startsWith("src/") ? "src/lib" : "lib"),
+      route,
+    );
+    if (registry.changed && !files.includes(registry.path.replace(/\\/g, "/"))) {
+      files.push(registry.path.replace(/\\/g, "/"));
+    }
+    const nav = emitAppNav(projectRoot, emitPaths.componentsDir, emitPaths.alias);
+    const navRel = nav.path.replace(/\\/g, "/").slice(projectRoot.length + 1);
+    if (nav.created && !files.includes(navRel)) {
+      files.push(navRel);
+    }
+    const wired = wireAppNavIntoLayout(
+      projectRoot,
+      emitPaths.appDir,
+      emitPaths.componentsDir,
+      emitPaths.alias,
+    );
+    if (wired.changed && !files.includes(`${emitPaths.appDir}/layout.tsx`)) {
+      files.push(`${emitPaths.appDir}/layout.tsx`);
     }
   }
 

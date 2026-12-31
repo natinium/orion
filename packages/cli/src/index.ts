@@ -64,6 +64,8 @@ export const KNOWN_COMMANDS: readonly string[] = [
   "cli",
   "decide",
   "dev",
+  "inspect",
+  "route",
   "recipe",
   "doctor",
   "help",
@@ -169,6 +171,37 @@ function buildProgram(options: {
   });
 
   // ── orion cli search <query> ────────────────────────────────────────
+  // ── orion inspect + route list (Task 12A STEP 2: zero-AI perception) ──
+  const inspect = withHelp(
+    program
+      .command("inspect")
+      .description(
+        "Perceive the repo (zero AI tokens): conventions, routes, components, insertion slots.",
+      )
+      .option("--json", "Emit the machine envelope on stdout", false)
+      .option("--save", "Persist the .orion/graph.json incremental cache", false),
+  );
+  inspect.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/inspect.js");
+    exitCode.current = await mod.runInspect(
+      { json: opts["json"] === true, save: opts["save"] === true },
+      commandContext,
+    );
+  });
+  const route = withHelp(
+    program.command("route").description("App Router route discovery and registry."),
+  );
+  const routeList = withHelp(
+    route
+      .command("list")
+      .description("List discovered App Router pages + the shared APP_ROUTES registry.")
+      .option("--json", "Emit the machine envelope on stdout", false),
+  );
+  routeList.action(async (opts: Record<string, unknown>) => {
+    const mod = await import("./commands/inspect.js");
+    exitCode.current = await mod.runRouteList({ json: opts["json"] === true }, commandContext);
+  });
+
   const cli = withHelp(
     program
       .command("cli")
@@ -443,6 +476,20 @@ function buildProgram(options: {
           "Progressive live build: flush 4 compilable HMR waves (auto-on while a dev server is live)",
         )
         .option("--spec <jsonOrFile>", "Typed UI spec (inline JSON or file) — bypasses extraction")
+        .option(
+          "--verbose",
+          "Full --json telemetry (raw answers, worker scores, orchestrator log)",
+          false,
+        )
+        .option(
+          "--route <path>",
+          "Multi-page slice: /orders -> <appDir>/orders/page.tsx + shared nav (homepage is protected without it)",
+        )
+        .option(
+          "--restyle",
+          "Restyle an EXISTING shadcn theme (default: respect the repo's components.json)",
+          false,
+        )
         .option("--watch", "Boot `orion dev` and health-probe every iteration", false)
         .option(
           "--context <jsonOrFile>",
@@ -463,6 +510,9 @@ function buildProgram(options: {
       {
         diff: opts["diff"] === true,
         dryRun: opts["dryRun"] === true,
+        route: typeof opts["route"] === "string" ? String(opts["route"]) : undefined,
+        restyle: opts["restyle"] === true,
+        verbose: opts["verbose"] === true,
         json: opts["json"] === true,
         maxSteps: typeof rawSteps === "string" ? Number.parseInt(rawSteps, 10) : undefined,
         noInstall: opts["install"] === false,

@@ -124,7 +124,17 @@ TWO clearly-marked regions you fill:
 installed component + design token. Keep the file compiling while you
 fill the slots (`orion check` proves it).
 
-## 6. Hard rules
+## 6. Existing projects & references (read on demand)
+
+Brownfield repos: run `orion inspect --json` FIRST (conventions, routes,
+slots, zero AI tokens). Build into existing apps with `--route /<feature>`
+(the homepage is protected). Compact `--json` is the default — pass
+`--verbose` for raw probability maps. Details:
+
+- [references/existing-projects.md](references/existing-projects.md)
+- [references/nextjs-architecture.md](references/nextjs-architecture.md)
+
+## 7. Hard rules
 
 - Do NOT manually edit generated UI files when `orion build` succeeds.
 - If `orion check --json` passes, DONE — summarize the live URL

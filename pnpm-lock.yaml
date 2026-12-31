@@ -273,6 +273,9 @@ importers:
       '@orionstack/exec':
         specifier: workspace:*
         version: link:../exec
+      '@orionstack/graph':
+        specifier: workspace:*
+        version: link:../graph
       '@orionstack/harness':
         specifier: workspace:*
         version: link:../harness
@@ -417,9 +420,6 @@ importers:
 
   packages/graph:
     dependencies:
-      '@orionstack/exec':
-        specifier: workspace:*
-        version: link:../exec
       graphology:
         specifier: 0.26.0
         version: 0.26.0(graphology-types@0.24.8)
@@ -463,6 +463,9 @@ importers:
       '@orionstack/exec':
         specifier: workspace:*
         version: link:../exec
+      '@orionstack/graph':
+        specifier: workspace:*
+        version: link:../graph
       '@orionstack/recipes':
         specifier: workspace:*
         version: link:../recipes

@@ -31,7 +31,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@orionstack/exec": "workspace:*",
     "graphology": "0.26.0",
     "graphology-metrics": "2.4.2",
     "graphology-types": "0.24.8",
