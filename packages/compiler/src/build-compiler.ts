@@ -122,6 +122,15 @@ export interface CompileAttributeTreeOptions {
   readonly onWaveFlush?: (event: WaveFlushEvent) => void;
   /** Sleep override for deterministic wave delays in tests. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * Task 11J STEP 2 — the live dev-server URL in progressive mode. When
+   * set (and the run is not a preview), every non-final wave waits for the
+   * browser to actually PAINT it (`waitForHmrWave`) instead of a blind
+   * sleep — Turbopack can coalesce blind 450ms sleeps into one jump, and a
+   * dependency installed after a JSX write risks a `Module not found`
+   * overlay.
+   */
+  readonly liveDevUrl?: string;
 }
 
 /** One progressive wave's guarded flush, reported to `onWaveFlush` (10G STEP 4). */
@@ -317,6 +326,67 @@ function defaultSleep(ms: number): Promise<void> {
  * fire; the form wave and the display wave fire only when their feature was
  * decided, keeping their canonical numbers so `HMR Wave n/4` stays stable.
  */
+/** Options for one HMR-settle wave wait (Task 11J STEP 2). */
+export interface WaitForHmrWaveOptions {
+  /** The live dev-server URL. */
+  readonly url: string;
+  /** The wave number the browser must show (1..3). */
+  readonly wave: number;
+  /** Poll deadline in ms (default 6000 — never fatal to the build). */
+  readonly timeoutMs?: number;
+  /** Post-settle paint pause in ms (default `ORION_PROGRESSIVE_DELAY_MS` env, else 350). */
+  readonly settleMs?: number;
+  /** Fetch override (tests). */
+  readonly fetchImpl?: typeof fetch;
+  /** Sleep override (tests). */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Diagnostics sink for the non-fatal timeout note (stderr in production). */
+  readonly onTimeout?: (wave: number, url: string) => void;
+}
+
+/**
+ * Task 11J STEP 2 — HMR-settle wave barrier: polls the live dev server
+ * until the freshly flushed wave is ACTUALLY painting — HTTP 200, the
+ * response HTML carries `data-orion-wave="<k>"`, and NO
+ * `__next_error__` overlay marker — then waits one settle pause so
+ * Turbopack never coalesces Waves 1..4 into a single jump. Returns `true`
+ * when the wave was observed, `false` after the (non-fatal) timeout — the
+ * build ALWAYS continues cleanly to the next wave.
+ */
+export async function waitForHmrWave(options: WaitForHmrWaveOptions): Promise<boolean> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const timeoutMs = options.timeoutMs ?? 6_000;
+  const settleMs =
+    options.settleMs ?? (Number(process.env["ORION_PROGRESSIVE_DELAY_MS"] ?? 350) || 350);
+  const startedAt = Date.now();
+  for (;;) {
+    if (Date.now() - startedAt > timeoutMs) {
+      options.onTimeout?.(options.wave, options.url);
+      return false;
+    }
+    let html: string | undefined;
+    let status = 0;
+    try {
+      const response = await fetchImpl(options.url);
+      status = response.status;
+      html = await response.text();
+    } catch {
+      // Not painting yet — keep polling until the deadline.
+    }
+    if (
+      status === 200 &&
+      html !== undefined &&
+      html.includes(`data-orion-wave="${options.wave}"`) &&
+      !html.includes("__next_error__")
+    ) {
+      await sleep(settleMs);
+      return true;
+    }
+    await sleep(100);
+  }
+}
+
 function planWaves(
   tree: AttributeUiTree,
 ): readonly { readonly wave: number; readonly label: string; readonly stage: EmitWaveStage }[] {
@@ -341,6 +411,7 @@ async function runOfficialShadcnRecipe(
   projectRoot: string,
   tree: AttributeUiTree,
   ownedPaths: ReadonlySet<string>,
+  componentsToInstall: readonly string[],
 ): Promise<ExecuteRecipeResult> {
   const shadcnBin = resolveShadcnBin();
   const loaded = await discoverRecipes(projectRoot, resolveBuiltinRecipesDir());
@@ -371,10 +442,8 @@ async function runOfficialShadcnRecipe(
     projectRoot,
     style,
     base,
-    components: [...tree.selectedShadcnComponents],
-    componentUiPaths: tree.selectedShadcnComponents.map(
-      (component) => `src/components/ui/${component}.tsx`,
-    ),
+    components: [...componentsToInstall],
+    componentUiPaths: componentsToInstall.map((component) => `src/components/ui/${component}.tsx`),
   };
   return executeRecipe(entry.recipe, {
     projectRoot,
@@ -419,6 +488,28 @@ export async function compileAttributeTree(
     }
   };
 
+  // Task 11J STEP 4 — Path A component trim: install ONLY the components
+  // the emitted workspace actually imports (a scratch emit into a throwaway
+  // VFS derives the import list deterministically BEFORE any fetch), so the
+  // catalog's unimported picks (`field`/`item`/`empty`) cost zero upstream
+  // fetches. Path B keeps EVERY decided component — the Master Agent may
+  // import any of them inside the slot.
+  const scratchVfs: VirtualFileSystem = createVfs();
+  if (tree.mode === "path_a") {
+    emitAttributeUiTree(tree, scratchVfs, { projectRoot });
+  } else {
+    emitPathBSlotSkeleton(tree, scratchVfs, projectRoot);
+  }
+  const emittedImports = [
+    ...scratchVfs
+      .readFile(`src/components/${tree.entityName}-workspace.tsx`)
+      .matchAll(/@\/components\/ui\/([a-z0-9-]+)/g),
+  ].map((match) => match[1] ?? "");
+  const componentsToInstall =
+    tree.mode === "path_a"
+      ? tree.selectedShadcnComponents.filter((name) => emittedImports.includes(name))
+      : [...tree.selectedShadcnComponents];
+
   // 1. shadcn components — Task 11A STEP 4: REAL builds drive the official
   //    `shadcn` recipe (init --preset with the decided style/base when the
   //    canvas is missing, then `add` for every required component — genuine
@@ -434,7 +525,12 @@ export async function compileAttributeTree(
   let shadcnNote = "";
   if (options.dryRun !== true && options.diff !== true) {
     try {
-      const recipeResult = await runOfficialShadcnRecipe(projectRoot, tree, ownedPaths);
+      const recipeResult = await runOfficialShadcnRecipe(
+        projectRoot,
+        tree,
+        ownedPaths,
+        componentsToInstall,
+      );
       shadcnViaOfficialRecipe = true;
       shadcn = {
         cacheHits: 0,
@@ -457,7 +553,7 @@ export async function compileAttributeTree(
   if (!shadcnViaOfficialRecipe) {
     shadcn = await installShadcnComponents({
       projectRoot,
-      components: tree.selectedShadcnComponents,
+      components: componentsToInstall,
       vfs,
       ...(options.fetchFn === undefined ? {} : { fetchFn: options.fetchFn }),
       ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
@@ -540,11 +636,13 @@ export async function compileAttributeTree(
   }
   const layoutSource = readProjectFile(projectRoot, "src/app/layout.tsx");
   if (layoutSource !== undefined) {
-    // Task 11I FIX 4: the app title replaces the create-next-app DEFAULT
-    // metadata.title (a user's custom title is never touched).
+    // Task 11I FIX 4 + 11J STEP 4: the app title replaces the
+    // create-next-app DEFAULT metadata.title, and the DEFAULT description
+    // gets the spec's subtitle (custom metadata is never touched).
     const updatedLayout = applyTitleToLayout(
       applyThemeModeToLayout(layoutSource, tree.darkMode),
       tree.heading,
+      tree.subtitle,
     );
     if (updatedLayout !== layoutSource) {
       vfs.writeFile("src/app/layout.tsx", updatedLayout);
@@ -568,6 +666,7 @@ export async function compileAttributeTree(
     );
   }
 
+  const previewing = options.dryRun === true || options.diff === true;
   const progressive = options.progressive === true && options.dryRun !== true;
 
   // Shared install decision (Task 10E STEP 4b): only when a required package
@@ -727,15 +826,26 @@ export async function compileAttributeTree(
     }
 
     const stages = planWaves(tree);
+    const liveDevUrl =
+      !previewing && options.liveDevUrl !== undefined ? options.liveDevUrl : undefined;
     for (const [index, plan] of stages.entries()) {
       const isFinalWave = index === stages.length - 1;
       const emitStartedAt = performance.now();
+      // Task 11J STEP 2: waves 1..3 stamp `data-orion-wave="<k>"` for the
+      // HMR-settle poll; the final wave emits clean production TSX
+      // (byte-identical to the atomic emission). Path B paints its styled
+      // live canvas at wave 1 when a dev server is watching (later waves
+      // re-emit byte-identical content — the flush skips them).
+      const waveMarker = isFinalWave ? undefined : plan.wave;
+      const pathBLive = tree.mode === "path_b" && liveDevUrl !== undefined;
       if (tree.mode === "path_b") {
-        if (isFinalWave) {
-          emittedSet(emitPathBSlotSkeleton(tree, vfs, projectRoot));
+        if (isFinalWave || pathBLive) {
+          emittedSet(emitPathBSlotSkeleton(tree, vfs, projectRoot, waveMarker));
         }
       } else {
-        emittedSet(emitAttributeUiTree(tree, vfs, { projectRoot, waveStage: plan.stage }));
+        emittedSet(
+          emitAttributeUiTree(tree, vfs, { projectRoot, waveStage: plan.stage, waveMarker }),
+        );
       }
       emitMs += performance.now() - emitStartedAt;
 
@@ -751,7 +861,26 @@ export async function compileAttributeTree(
       };
       waveEvents.push(event);
       options.onWaveFlush?.(event);
-      if (delayMs > 0) {
+      if (!isFinalWave && liveDevUrl !== undefined) {
+        // HMR-settle: WAIT for the browser to actually paint this wave —
+        // a timeout is a diagnostic, never a build failure.
+        await waitForHmrWave({
+          url: liveDevUrl,
+          wave: plan.wave,
+          sleep,
+          ...(options.fetchFn === undefined ? {} : { fetchImpl: options.fetchFn }),
+          onTimeout: (wave, url) => {
+            options.onWaveFlush?.({
+              wave,
+              totalWaves: 4,
+              label: `HMR settle timeout (continuing cleanly) — ${url}`,
+              stage: plan.stage,
+              files: [],
+              delayMs: 0,
+            });
+          },
+        });
+      } else if (delayMs > 0) {
         await sleep(delayMs);
       }
     }
@@ -794,7 +923,7 @@ export async function compileAttributeTree(
   // globals.css, and the test — not just what the flush wrote this run.
   // Derived from the tree's decided components + the known emission set.
   const derivedFiles = new Set<string>(files);
-  for (const component of tree.selectedShadcnComponents) {
+  for (const component of componentsToInstall) {
     derivedFiles.add(`src/components/ui/${component}.tsx`);
   }
   derivedFiles.add(`src/components/${tree.entityName}-workspace.tsx`);

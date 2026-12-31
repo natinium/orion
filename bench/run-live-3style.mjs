@@ -26,6 +26,7 @@ import {
   bootProductionServer,
   cleanupDirs,
   CLI_BIN,
+  deriveCompileAt1,
   installedShadcnComponents,
   pace,
   requireLiveKey,
@@ -135,7 +136,7 @@ function printFailureDiagnostics(record) {
   if (record.compileAt1 === false && (record.steps?.length ?? 0) > 0) {
     const first = record.steps[0];
     console.error(
-      `  ✗ ${record.id} compile@1=false — tscOk=${first.tscOk} lintOk=${first.lintOk} compileOk=${first.compile?.ok} reason=${String(first.reason ?? "").slice(0, 240)}`,
+      `  ✗ ${record.id} compile@1=false — tscOk=${first.tscOk} lintOk=${first.lintOk} compileOk=${first.compileOk} reason=${String(first.reason ?? "").slice(0, 240)}`,
     );
   }
   const axe = record.e2e?.axe;
@@ -242,11 +243,9 @@ async function buildAndVerify(style, tempDir, port) {
     lint: { ok: lint.ok, ms: lint.durationMs, tail: lint.stderr.slice(-500) },
     nextBuild: { ok: nextBuild.ok, ms: nextBuild.durationMs, tail: nextBuild.stderr.slice(-800) },
   };
-  result.compileAt1 =
-    (result.steps?.length ?? 0) > 0 &&
-    result.steps[0].compile.ok === true &&
-    result.steps[0].lintOk === true &&
-    result.steps[0].tscOk === true;
+  // Task 11J STEP 3: the post-11C/11I step schema (compileOk boolean) —
+  // derived through the shared, undefined-safe helper.
+  result.compileAt1 = deriveCompileAt1(result.steps);
 
   // ── production boot + real-Chromium E2E + axe ────────────────────────
   if (nextBuild.ok) {

@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer as createTcpServer } from "node:net";
 import { EXIT_CODES, OrionError, type OrionErrorCode } from "@orionstack/core";
 import { resolveProjectBinJs } from "@orionstack/exec";
@@ -597,13 +597,36 @@ export interface BrowserOpenResult {
 }
 
 /**
- * Opens `url` in the OS default browser — cross-OS, zero DEP0190, with a
- * verified Windows chain (Task 10H STEP 1): primary `cmd.exe /d /s /c start
- * "" <url>` passes the URL as ONE clean arg (no shell quoting layer, so no
- * extra console and no literal-`""` mangling); on a spawn error it falls
- * back to `explorer.exe <url>` then `rundll32 url.dll,FileProtocolHandler
- * <url>`. macOS `open <url>`, Linux `xdg-open <url>`. The child is unref'd
- * and never blocks the CLI. Skipped entirely under `CI=true`/`ORION_NO_OPEN`.
+ * Task 11J STEP 1 — strict opener URL contract: ONLY loopback dev-server
+ * URLs (`http://127.0.0.1:<port>` / `http://localhost:<port>`) may spawn a
+ * browser. Anything else (a file path, an arbitrary scheme, a remote host)
+ * is refused BEFORE any process is created.
+ */
+function isValidDevServerUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") &&
+      parsed.port !== "" &&
+      parsed.pathname === "/"
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Opens `url` in the OS default browser — cross-OS, zero console windows
+ * (Task 11J STEP 1): Windows NEVER touches `cmd.exe` (`start` allocates a
+ * console — the blank-terminal-popup bug). The win32 chain is
+ * `rundll32.exe url.dll,FileProtocolHandler <url>` then
+ * `explorer.exe <url>` — both GUI-subsystem binaries that never allocate a
+ * console. macOS `open <url>`, Linux `xdg-open <url>`. Every spawn is
+ * `{ detached, stdio: "ignore", windowsHide }` + unref'd and never blocks
+ * the CLI. The URL must strictly parse as a loopback dev-server URL —
+ * anything else refuses BEFORE spawning. Skipped entirely under
+ * `CI=true`/`ORION_NO_OPEN=1`.
  */
 export async function openInBrowser(
   url: string,
@@ -613,19 +636,22 @@ export async function openInBrowser(
   if (env["CI"] === "true" || env["ORION_NO_OPEN"] === "true") {
     return { opened: false, error: "skipped (CI=true/ORION_NO_OPEN=1)" };
   }
+  if (!isValidDevServerUrl(url)) {
+    return {
+      opened: false,
+      error:
+        "refused: only http://127.0.0.1:<port>/ or http://localhost:<port>/ may open a browser",
+    };
+  }
   const spawnImpl = deps.spawnImpl ?? spawn;
   if ((deps.platform ?? process.platform) === "win32") {
-    // `start` needs the empty title arg so a URL with shell metacharacters
-    // is never mistaken for the window title — Node passes each argv entry
-    // verbatim (shell:false), so the URL stays one clean argument.
     const attempts: { opener: string; file: string; args: readonly string[] }[] = [
-      { opener: "cmd start", file: "cmd.exe", args: ["/d", "/s", "/c", "start", "", url] },
-      { opener: "explorer.exe", file: "explorer.exe", args: [url] },
       {
         opener: "rundll32",
-        file: "rundll32",
+        file: "rundll32.exe",
         args: ["url.dll,FileProtocolHandler", url],
       },
+      { opener: "explorer.exe", file: "explorer.exe", args: [url] },
     ];
     let lastError = "unknown failure";
     for (const attempt of attempts) {
@@ -662,6 +688,7 @@ function spawnAndObserve(
     const child = spawnImpl(file, [...args], {
       shell: false,
       detached: true,
+      windowsHide: true,
       stdio: "ignore",
     });
     const done = (error?: Error): void => {
@@ -680,18 +707,90 @@ function spawnAndObserve(
   });
 }
 
+/** Inputs for the Windows WMI dev-server bootstrap. */
+export interface Win32DevBootstrapArgs {
+  /** Absolute project root (the `cwd` the dev server runs in). */
+  readonly projectRoot: string;
+  /** Absolute path of the resolved `next` bin JS. */
+  readonly nextBin: string;
+  /** The SELECTED dev port. */
+  readonly port: number;
+  /** Absolute path of the dev log the bootstrap appends to. */
+  readonly logPath: string;
+  /** Absolute path of the boot PID file the bootstrap writes. */
+  readonly pidFilePath: string;
+}
+
+/**
+ * Task 11J STEP 1 — the Windows WMI bootstrapper source. A tiny `node -e`
+ * script that opens the dev log for append, spawns the REAL dev server
+ * (detached, windowsHide, stdio into the log), writes the REAL child PID
+ * for the CLI's poll, and exits — leaving ZERO handles back to the CLI.
+ * Exported so tests pin its exact contract (escape-safe, no cmd.exe).
+ */
+export function buildWin32DevBootstrapScript(args: Win32DevBootstrapArgs): string {
+  return [
+    `import { spawn } from "node:child_process";`,
+    `import { closeSync, openSync, writeFileSync } from "node:fs";`,
+    `const logFd = openSync(${JSON.stringify(args.logPath)}, "a");`,
+    `const child = spawn(process.execPath, [${JSON.stringify(args.nextBin)}, "dev", "--turbopack", "--port", String(${args.port})], {`,
+    `  cwd: ${JSON.stringify(args.projectRoot)},`,
+    `  shell: false,`,
+    `  detached: true,`,
+    `  windowsHide: true,`,
+    `  stdio: ["ignore", logFd, logFd],`,
+    `  env: { ...process.env, NEXT_DEV_PORT: String(${args.port}), NEXT_TURBOPACK: "1" },`,
+    `});`,
+    `writeFileSync(${JSON.stringify(args.pidFilePath)}, String(child.pid));`,
+    `child.unref();`,
+    `closeSync(logFd);`,
+    `process.exit(0);`,
+    ``,
+  ].join("\n");
+}
+
+/**
+ * Task 11J STEP 1 — builds the PowerShell `-EncodedCommand` payload that
+ * creates the dev-server process through WMI (`Win32_Process.Create` with
+ * `Win32_ProcessStartup.ShowWindow = 0`): WmiPrvSE.exe parents the process
+ * OUTSIDE the caller's Job Object with ZERO inherited CLI pipe handles and
+ * ZERO console windows. The bootstrap rides base64 (`node -e "eval(…)"`),
+ * so the command line never needs shell escaping. Exported so tests decode
+ * and pin the script (ShowWindow=0, no cmd.exe, quoted node path).
+ */
+export function buildWin32WmiEncodedCommand(args: {
+  readonly nodeExe: string;
+  readonly bootstrap: string;
+  readonly cwd: string;
+}): string {
+  const bootstrapBase64 = Buffer.from(args.bootstrap, "utf8").toString("base64");
+  const commandLine = `"${args.nodeExe}" -e "eval(Buffer.from('${bootstrapBase64}','base64').toString('utf8'))"`;
+  const psScript = [
+    `$ErrorActionPreference = 'Stop'`,
+    `$startup = New-Object System.Management.ManagementClass('Win32_ProcessStartup')`,
+    `$startup.Properties['ShowWindow'].Value = 0`,
+    `$process = New-Object System.Management.ManagementClass('Win32_Process')`,
+    `$result = $process.Create('${commandLine.replaceAll("'", "''")}', '${args.cwd.replaceAll("'", "''")}', $startup)`,
+    `[Console]::Out.Write($result.ReturnValue)`,
+  ].join("\n");
+  return Buffer.from(psScript, "utf16le").toString("base64");
+}
+
 /**
  * Starts the dev server DETACHED (Task 10H STEP 1 contract): incremental
- * dual-stack port selection → `next dev --turbopack` spawned DETACHED (one
- * clean cross-OS path — Task 11H FIX 2 reverted the 11E cmd.exe launcher) →
- * stdout/stderr appended to `.orion/dev.log` → strict child-liveness
- * monitoring throughout the boot poll (`DEV_SERVER_EXITED` the moment the
- * child dies — a 200 from ANOTHER app on the requested port is never
- * trusted) → verified page load (HTTP 200, no Next error markers, child
- * PID alive) → pid written as `<pid>:<selectedPort>` → optional verified
- * browser open → returns the full step-by-step trace immediately. An
- * already-running healthy server is reported with `alreadyRunning: true`
- * instead of spawning a duplicate.
+ * dual-stack port selection → `next dev --turbopack` spawned fully
+ * detached — POSIX keeps the direct spawn; Windows (Task 11J STEP 1)
+ * parents the process through **WMI** (`Win32_Process.Create`,
+ * `ShowWindow = 0`) so it lives OUTSIDE the caller's Job Object, inherits
+ * ZERO CLI pipe handles, and allocates ZERO console windows, with the
+ * direct spawn as the policy-restricted fallback → stdout/stderr appended
+ * to `.orion/dev.log` → strict child-liveness monitoring throughout the
+ * boot poll (`DEV_SERVER_EXITED` the moment the PID dies — a 200 from
+ * ANOTHER app on the requested port is never trusted) → verified page
+ * load (HTTP 200, no Next error markers, PID alive) → pid written as
+ * `<pid>:<selectedPort>` → optional verified browser open → returns the
+ * full step-by-step trace immediately. An already-running healthy server
+ * is reported with `alreadyRunning: true` instead of spawning a duplicate.
  */
 export async function startDetachedDevServer(
   options: {
@@ -842,35 +941,89 @@ export async function startDetachedDevServer(
   // The pid file + log file live under .orion/ — the detached boot must work
   // on canvases that have never run a build yet (no .orion dir exists).
   mkdirSync(join(projectRoot, ".orion"), { recursive: true });
-  const logFd = openSync(logPath, "a");
   const bootStartedAt = Date.now();
-  // Task 11H FIX 2 — ONE clean cross-OS boot path: the direct detached
-  // spawn. Windows rounds 2–4 PROVED `detached: true` + `child.unref()`
-  // both prints the JSON envelope AND keeps the dev server alive across
-  // commands; the empty-stdout/PID-death symptoms were the 11D drain
-  // barrier + the 11F log-fd bug (both already fixed), NOT the spawn
-  // mechanism. The 11E `cmd.exe start /b` + `.orion/dev-launcher.mjs`
-  // wrapper shared the parent's piped stdout handle and is REVERTED here —
-  // no launcher file, no wrapper PID file, one spawn for every OS.
-
-  const child = spawnImpl(
-    process.execPath,
-    [nextBin, "dev", "--turbopack", "--port", String(port)],
-    {
+  // Task 11J STEP 1 — cross-OS detached boot:
+  // - POSIX: the verified direct detached spawn (process groups + detached
+  //   are reliable; rounds 2–4 proved it).
+  // - Windows (PRIMARY): WMI `Win32_Process.Create` through a hidden
+  //   PowerShell — the bootstrap `node -e` process is parented by WmiPrvSE
+  //   OUTSIDE the agent runner's Job Object, inherits ZERO CLI pipe
+  //   handles (no 30 s pipe-EOF hangs), and `ShowWindow = 0` allocates
+  //   ZERO console windows. The bootstrap opens the log itself, spawns the
+  //   real dev server, and writes the REAL child PID for the poll below.
+  //   (FALLBACK: direct detached spawn when PowerShell/WMI is restricted.)
+  const bootPidFilePath = join(projectRoot, ".orion", "dev-boot-pid.txt");
+  let detachedPid: number | undefined;
+  if (process.platform === "win32") {
+    const bootstrap = buildWin32DevBootstrapScript({
+      projectRoot,
+      nextBin,
+      port,
+      logPath,
+      pidFilePath: bootPidFilePath,
+    });
+    const encoded = buildWin32WmiEncodedCommand({
+      nodeExe: process.execPath,
+      bootstrap,
       cwd: projectRoot,
-      shell: false,
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", logFd, logFd],
-      env: { ...process.env, NEXT_DEV_PORT: String(port), NEXT_TURBOPACK: "1" },
-    },
-  );
-  const detachedPid = child.pid;
-  child.unref?.();
-  // The child owns its inherited duplicate — the parent releases its copy
-  // immediately so no stray handle keeps a pipe open (the bin.ts drain
-  // barrier then flushes the JSON envelope cleanly).
-  closeSync(logFd);
+    });
+    rmSync(bootPidFilePath, { force: true });
+    const powershell = spawnSync(
+      join(
+        process.env["SystemRoot"] ?? "C:\\Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+      { timeout: 5_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const wmiOk =
+      powershell.error === undefined &&
+      powershell.status === 0 &&
+      (powershell.stdout?.toString("utf8").trim() ?? "") === "0";
+    if (wmiOk) {
+      // The bootstrap writes the REAL child PID fast — poll briefly.
+      const pidPollStartedAt = Date.now();
+      for (;;) {
+        if (existsSync(bootPidFilePath)) {
+          const pidText = readFileSync(bootPidFilePath, "utf8").trim();
+          const pid = Number.parseInt(pidText, 10);
+          if (Number.isFinite(pid) && pid > 0) {
+            detachedPid = pid;
+          }
+          break;
+        }
+        if (Date.now() - pidPollStartedAt > 10_000) {
+          break; // fall through to the liveness poll → DEV_SERVER_EXITED
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+  }
+  if (detachedPid === undefined) {
+    // Direct detached spawn (POSIX always; Windows fallback when WMI is
+    // restricted). The child owns its inherited log-fd duplicates — the
+    // parent releases its copy immediately so no stray handle keeps a
+    // pipe open (the bin.ts drain barrier flushes the JSON envelope).
+    const logFd = openSync(logPath, "a");
+    const child = spawnImpl(
+      process.execPath,
+      [nextBin, "dev", "--turbopack", "--port", String(port)],
+      {
+        cwd: projectRoot,
+        shell: false,
+        detached: true,
+        windowsHide: true,
+        stdio: ["ignore", logFd, logFd],
+        env: { ...process.env, NEXT_DEV_PORT: String(port), NEXT_TURBOPACK: "1" },
+      },
+    );
+    detachedPid = child.pid;
+    child.unref?.();
+    closeSync(logFd);
+  }
 
   // Exact `<pid>:<selectedPort>` record — the browser/wave URLs derive from
   // the SELECTED port, never the requested one (Task 10H STEP 1).

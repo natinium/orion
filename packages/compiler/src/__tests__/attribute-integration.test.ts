@@ -571,8 +571,11 @@ describe("AttributeGrammarEmitter — real tsc --noEmit (Task 11C STEP 3)", () =
       expect(result.status).toBe(0);
       expect(result.output).not.toContain("error TS");
       const skeleton = vfs.readFile("src/components/kanban-workspace.tsx");
-      expect(skeleton).toContain("ORION_SLOT_START");
-      expect(skeleton).toContain("ORION_SLOT_END");
+      // Task 11J STEP 4: the DUAL-slot contract.
+      expect(skeleton).toContain("ORION_STATE_SLOT_START");
+      expect(skeleton).toContain("ORION_STATE_SLOT_END");
+      expect(skeleton).toContain("ORION_JSX_SLOT_START");
+      expect(skeleton).toContain("ORION_JSX_SLOT_END");
       expect(skeleton).toContain('data-orion-slot="kanban"');
       expect(existsSync(join(root, "src", "components", "kanban-workspace.tsx"))).toBe(true);
     } finally {

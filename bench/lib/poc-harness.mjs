@@ -90,6 +90,33 @@ export function run(label, command, args, options = {}) {
 }
 
 /** p50 / p95 / mean over a sample list. */
+
+/**
+ * Task 11J STEP 3 — compile@1 against the POST-11C/11I step schema:
+ * `steps[0]` carries `compileOk`/`lintOk`/`tscOk` booleans (the retired
+ * pre-11C shape was `steps[0].compile.ok`, which crashed the bench with
+ * `TypeError: Cannot read properties of undefined (reading 'ok')`).
+ * Undefined-safe: no steps or a missing field simply means false.
+ */
+export function deriveCompileAt1(steps) {
+  const first = steps?.[0];
+  return (
+    first !== undefined && first.compileOk === true && first.lintOk === true && first.tscOk === true
+  );
+}
+
+/**
+ * Task 11J STEP 3 — deterministic wall-clock sum: every term that is not a
+ * finite number (failed build → `buildMs` undefined, gates failed →
+ * `e2eMs` undefined) counts as 0, so `wallClockMs` is NEVER NaN.
+ */
+export function sumWallClockMs(...parts) {
+  return parts.reduce(
+    (total, part) => total + (typeof part === "number" && Number.isFinite(part) ? part : 0),
+    0,
+  );
+}
+
 export function stats(samples) {
   const sorted = [...samples].sort((a, b) => a - b);
   const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;

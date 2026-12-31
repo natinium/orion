@@ -362,14 +362,16 @@ describe("detached dev server (orion dev start/stop/status)", () => {
     expect(calls).toHaveLength(1); // guarded runs never spawned
   });
 
-  it("falls back down the Windows opener chain when the primary fails (Task 10H STEP 1)", async () => {
+  it("falls back down the Windows opener chain when the primary fails (Task 11J STEP 1: NO cmd.exe)", async () => {
+    const spawnedFiles: string[] = [];
     const spawnImpl = ((cmd: string) => {
-      // Primary cmd start fails to spawn; explorer.exe succeeds.
-      if (cmd === "cmd.exe") {
+      spawnedFiles.push(cmd);
+      // Primary rundll32 fails to spawn; explorer.exe succeeds.
+      if (cmd === "rundll32.exe") {
         return {
           unref() {},
           once(event: string, cb: (error: Error) => void) {
-            if (event === "error") cb(new Error("spawn cmd.exe ENOENT"));
+            if (event === "error") cb(new Error("spawn rundll32.exe ENOENT"));
           },
         } as never;
       }
@@ -381,9 +383,12 @@ describe("detached dev server (orion dev start/stop/status)", () => {
       env: { CI: undefined },
     } as DetachedDevServerDeps);
     expect(result).toMatchObject({ opened: true, opener: "explorer.exe" });
+    // Task 11J STEP 1: cmd.exe NEVER appears — GUI-subsystem openers only.
+    expect(spawnedFiles).toEqual(["rundll32.exe", "explorer.exe"]);
+    expect(spawnedFiles).not.toContain("cmd.exe");
   });
 
-  it("reports a structured error when every Windows opener fails (Task 10H STEP 1)", async () => {
+  it("reports a structured error when every Windows opener fails (Task 11J STEP 1)", async () => {
     const spawnImpl = ((cmd: string) => {
       return {
         unref() {},
@@ -399,7 +404,8 @@ describe("detached dev server (orion dev start/stop/status)", () => {
     } as DetachedDevServerDeps);
     expect(result.opened).toBe(false);
     expect(result.error).toContain("all Windows openers failed");
-    expect(result.error).toContain("rundll32");
+    // The chain is rundll32 → explorer.exe; the LAST failure surfaces.
+    expect(result.error).toContain("explorer.exe");
   });
 
   it("parses pid:port pid files and rejects garbage", () => {

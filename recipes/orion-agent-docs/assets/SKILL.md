@@ -93,9 +93,10 @@ An explicit `--workers style-theme,ui-tree` override skips Wave 0 scoring.
 }
 ```
 
-`fields` lists EXTRA custom fields only — `id`, `title`, `done` and
-`createdAt` are built in automatically (duplicates are dropped safely).
-`subtitle` and `filterLabels` are optional.
+`fields` lists EVERY user-facing item field — the emitted UI renders
+ONLY from this list (include the primary text and completion booleans;
+`id`/`createdAt` stay pipeline-managed). `subtitle` and `filterLabels`
+are optional.
 
 ## 4. Recipe library (inspect the capability-sandboxed tool recipes)
 
@@ -105,7 +106,25 @@ orion recipe inspect shadcn --json  # full target/step/verify[] contract
 orion recipe run nextjs-app --dry-run   # compose the plan without executing
 ```
 
-## 5. Hard rules
+## 5. Path B dual-slot skeleton (bespoke UIs)
+
+When the grammar does NOT fully cover the request (drag/drop kanban,
+canvas tools, bespoke wizards), `orion build` still installs every decided
+shadcn component + theme, then emits a compiling dual-slot skeleton with
+TWO clearly-marked regions you fill:
+
+- `ORION_STATE_SLOT_START/END` (above the `return`) — custom state, types,
+  drag/drop handlers, derived data. `useState` / `useEffect` / `useRef`
+  are ALREADY imported.
+- `ORION_JSX_SLOT_START/END` (inside the `return`) — the bespoke visual
+  composition; every decided component is imported and rendered as a
+  valid placeholder you can move.
+
+`slotContract.availableTokens` in `orion build --json` lists EVERY
+installed component + design token. Keep the file compiling while you
+fill the slots (`orion check` proves it).
+
+## 6. Hard rules
 
 - Do NOT manually edit generated UI files when `orion build` succeeds.
 - If `orion check --json` passes, DONE — summarize the live URL

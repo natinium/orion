@@ -302,7 +302,10 @@ export async function runAttributeBuildLoop(
         slotContract: {
           slotFile,
           importedComponents: [...tree.selectedShadcnComponents],
-          availableTokens: ["button", "badge", "input", "card"],
+          // Task 11J STEP 4: the FULL decided component list (every one is
+          // installed and importable) + the decided design tokens — not a
+          // hardcoded four-component subset.
+          availableTokens: [...tree.selectedShadcnComponents, ...Object.keys(tree.themeTokens)],
           promptSummary: options.prompt.slice(0, 160),
         },
         awaitingMasterSlotFill: true,
