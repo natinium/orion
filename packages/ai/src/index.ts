@@ -7,6 +7,7 @@
  * bounded decision loop build directly on these primitives.
  */
 
+export * from "./intents/intent-router";
 export { createDecisionLanguageModel } from "./decide/decision-language-model";
 export {
   missingApiKeyError,

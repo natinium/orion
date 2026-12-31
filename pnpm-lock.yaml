@@ -316,6 +316,9 @@ importers:
       '@orionstack/exec':
         specifier: workspace:*
         version: link:../exec
+      '@orionstack/graph':
+        specifier: workspace:*
+        version: link:../graph
       '@orionstack/recipes':
         specifier: workspace:*
         version: link:../recipes
