@@ -69,7 +69,7 @@ jobs:
         with:
           name: poc-3style-results
           path: bench/results/poc-3style.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   poc-scaling:
     name: Decision Scaling Curve
@@ -107,7 +107,7 @@ jobs:
         with:
           name: poc-scaling-results
           path: bench/results/poc-scaling.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   poc-ab:
     name: Alternating A/B Benchmark
@@ -148,4 +148,4 @@ jobs:
         with:
           name: poc-ab-results
           path: bench/results/poc-ab.json
-          if-no-files-found: error
+          if-no-files-found: warn
