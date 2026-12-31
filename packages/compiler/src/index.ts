@@ -75,10 +75,12 @@ export {
 export { emitPathBSlotSkeleton } from "./ast/path-b-slot-emitter";
 export {
   compileAttributeTree,
+  waitForHmrWave,
   type CompileAttributeTreeOptions,
   type CompileAttributeTreeResult,
   type CompileStageTimings,
   type CompileTimingsMs,
+  type WaitForHmrWaveOptions,
   type WaveFlushEvent,
 } from "./build-compiler";
 

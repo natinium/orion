@@ -232,8 +232,11 @@ describe("Path B slot emitter branches", () => {
     expect(source).toContain("<Button");
     expect(source).toContain("<Calendar />");
     // ORION_SLOT markers + data attribute present.
-    expect(source).toContain("ORION_SLOT_START");
-    expect(source).toContain("ORION_SLOT_END");
+    // Task 11J STEP 4: the DUAL-slot contract.
+    expect(source).toContain("ORION_STATE_SLOT_START");
+    expect(source).toContain("ORION_STATE_SLOT_END");
+    expect(source).toContain("ORION_JSX_SLOT_START");
+    expect(source).toContain("ORION_JSX_SLOT_END");
     expect(source).toContain('data-orion-slot="kanban"');
     // No unused import: every import identifier is referenced in the body.
     assertImportsUsed(vfs, "src/components/kanban-workspace.tsx");
@@ -272,5 +275,38 @@ describe("mergeRequiredDependencies", () => {
     expect(() => mergeRequiredDependencies(`{}\n`, ["not-pinned-anywhere"], PINS)).toThrowError(
       /No pinned version known/,
     );
+  });
+  it("NEVER duplicates a devDependencies package into dependencies (11J STEP 4)", () => {
+    // The official CNA canvas ships tailwindcss in devDependencies; the
+    // shadcn payload merge must not add the pinned version to dependencies.
+    const canvas = {
+      dependencies: { next: "16.5.3" },
+      devDependencies: { tailwindcss: "4.3.3" },
+    };
+    const merged = mergeRequiredDependencies(
+      `${JSON.stringify(canvas, null, 2)}\n`,
+      ["tailwindcss"],
+      { tailwindcss: "4.3.5" },
+    );
+    const manifest = JSON.parse(merged) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    expect(manifest.dependencies["tailwindcss"]).toBeUndefined();
+    expect(manifest.devDependencies["tailwindcss"]).toBe("4.3.3");
+  });
+
+  it("heals an EXISTING deps/devDeps split by dropping the duplicate", () => {
+    const split = {
+      dependencies: { tailwindcss: "4.3.5" },
+      devDependencies: { tailwindcss: "4.3.3" },
+    };
+    const merged = mergeRequiredDependencies(
+      `${JSON.stringify(split, null, 2)}\n`,
+      ["tailwindcss"],
+      { tailwindcss: "4.3.5" },
+    );
+    const manifest = JSON.parse(merged) as { dependencies: Record<string, string> };
+    expect(manifest.dependencies["tailwindcss"]).toBeUndefined();
   });
 });

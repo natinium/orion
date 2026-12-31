@@ -93,6 +93,14 @@ export async function selectSpecialistWorkers(options: {
           `worker_${spec.id}`,
         ),
         confidence: answer.confidence,
+        // Task 11J STEP 4: the score reported to `workers.scores` is the
+        // calibrated PROBABILITY the activation threshold compares against
+        // — not the raw model confidence, which made skipped workers
+        // misleadingly print 0.937.
+        probability:
+          typeof (answer.answer as { probability?: unknown } | undefined)?.probability === "number"
+            ? (answer.answer as { probability: number }).probability
+            : answer.confidence,
       };
     }),
   );
@@ -101,8 +109,10 @@ export async function selectSpecialistWorkers(options: {
   const skipped: string[] = [];
   const scores: Record<string, number> = {};
   for (const selection of selections) {
-    scores[selection.id] = selection.confidence;
-    if (selection.active && selection.confidence >= threshold) {
+    // Task 11J STEP 4: the score is the PROBABILITY the >= 0.55 activation
+    // threshold actually compares against.
+    scores[selection.id] = selection.probability;
+    if (selection.active && selection.probability >= threshold) {
       selected.push(selection.id);
     } else {
       skipped.push(selection.id);

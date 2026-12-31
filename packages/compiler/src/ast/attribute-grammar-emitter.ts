@@ -168,6 +168,14 @@ export interface EmitAttributeTreeOptions {
   readonly waveStage?: EmitWaveStage;
   /** Project root (read for the canvas presence checks). */
   readonly projectRoot: string;
+  /**
+   * Task 11J STEP 2 — the progressive HMR wave number (1..3) stamped onto
+   * the workspace root element as `data-orion-wave="<k>"` so
+   * `waitForHmrWave` can SEE each wave paint in the live browser. The final
+   * wave emits clean production TSX (no marker — byte-identical to the
+   * atomic emission).
+   */
+  readonly waveMarker?: number;
 }
 
 /** Emission outcome: the files written into the VFS. */
@@ -190,7 +198,7 @@ export function emitAttributeUiTree(
   const stage = options.waveStage ?? "complete";
 
   const workspaceComponent = `${pascalCase(tree.entityName)}Workspace`;
-  vfs.writeFile(workspacePath, emitWorkspaceComponent(tree, stage));
+  vfs.writeFile(workspacePath, emitWorkspaceComponent(tree, stage, options.waveMarker));
   if (stage === "shell" || stage === "complete") {
     vfs.writeFile("src/app/page.tsx", emitPageComponent(tree, workspaceComponent));
   }
@@ -211,7 +219,7 @@ export function emitAttributeUiTree(
 }
 
 /** Emits the interactive client workspace component. */
-function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
+function emitWorkspaceComponent(tree: AttributeUiTree, stage: string, waveMarker?: number): string {
   const workspaceComponent = `${pascalCase(tree.entityName)}Workspace`;
   const W = pascalCase(tree.entityName);
   const Item = `${W}Item`;
@@ -553,8 +561,13 @@ function emitWorkspaceComponent(tree: AttributeUiTree, stage: string): string {
   }
 
   body.push(`  return (`);
+  // Task 11J STEP 2: the HMR-settle wave marker — waves 1..3 stamp
+  // data-orion-wave onto the root element; the final wave emits clean
+  // production TSX (no marker, byte-identical to the atomic emission).
+  const waveMarkerAttr =
+    stage === "complete" || waveMarker === undefined ? "" : ` data-orion-wave="${waveMarker}"`;
   body.push(
-    `    <div className="${shellClass} ${MAX_WIDTH_CLASS[tree.maxWidth] ?? "max-w-lg"} p-6">`,
+    `    <div className="${shellClass} ${MAX_WIDTH_CLASS[tree.maxWidth] ?? "max-w-lg"} p-6"${waveMarkerAttr}>`,
   );
   body.push(`      ${surfaceOpen}`);
   if (surfaceKind !== "card") {

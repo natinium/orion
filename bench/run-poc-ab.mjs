@@ -38,6 +38,7 @@ import {
   bootProductionServer,
   cleanupDirs,
   CLI_BIN,
+  deriveCompileAt1,
   installedShadcnComponents,
   pace,
   requireLiveKey,
@@ -45,6 +46,7 @@ import {
   runnerMeta,
   scanEmittedCode,
   stopTree,
+  sumWallClockMs,
   tempRoot,
   verifyAppE2e,
   writeResults,
@@ -274,7 +276,7 @@ async function runControlArm(round, tempDir, port) {
     "src/app/page.tsx",
     "src/components/todo-workspace.tsx",
   ]);
-  record.wallClockMs = record.aiMs + gates.totalMs + record.e2eMs;
+  record.wallClockMs = sumWallClockMs(record.aiMs, gates?.totalMs, record.e2eMs);
   return record;
 }
 
@@ -344,11 +346,9 @@ async function runOrionArm(round, tempDir, port) {
   // explicit gates re-prove them post-build (honest compile@1 = step 0).
   const gates = runGates(appDir);
   record.gates = gates;
-  record.compileAt1 =
-    (record.steps?.length ?? 0) > 0 &&
-    record.steps[0].compile.ok === true &&
-    record.steps[0].lintOk === true &&
-    record.steps[0].tscOk === true;
+  // Task 11J STEP 3: the post-11C/11I step schema (compileOk boolean) —
+  // derived through the shared, undefined-safe helper.
+  record.compileAt1 = deriveCompileAt1(record.steps);
   if (gates.allOk) {
     const e2eStartedAt = Date.now();
     try {
@@ -369,7 +369,9 @@ async function runOrionArm(round, tempDir, port) {
     appDir,
     emitted.map((absolute) => absolute.slice(appDir.length + 1)),
   );
-  record.wallClockMs = record.buildMs + gates.totalMs + record.e2eMs;
+  // Task 11J STEP 3: wall clock is ALWAYS a finite number (failed builds
+  // and skipped e2e contribute 0, never NaN).
+  record.wallClockMs = sumWallClockMs(record.buildMs, gates?.totalMs, record.e2eMs);
   return record;
 }
 
