@@ -474,6 +474,9 @@ export async function runBuild(
                   ...(loopOwnedPaths.size === 0 ? {} : { loopOwnedPaths: [...loopOwnedPaths] }),
                   // Task 10G STEP 4: progressive live HMR waves + per-wave stderr.
                   ...(progressive ? { progressive: true } : {}),
+                  // Task 11J STEP 2: the HMR-settle wave barrier — wait for
+                  // the browser to actually PAINT each wave before the next.
+                  ...(progressive && liveWaveUrl !== undefined ? { liveDevUrl: liveWaveUrl } : {}),
                   ...(progressive
                     ? {
                         onWaveFlush: (event) => {

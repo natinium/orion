@@ -81,6 +81,12 @@ export function emitPathBSlotSkeleton(
   tree: AttributeUiTree,
   vfs: VirtualFileSystem,
   projectRoot: string,
+  /**
+   * Task 11J STEP 2 — the progressive HMR wave number (1..3) stamped as
+   * `data-orion-wave="<k>"` when the live Path B canvas paints; the final
+   * wave (or the atomic emission) omits it.
+   */
+  waveMarker?: number,
 ): readonly string[] {
   const W = pascalCase(tree.entityName);
   const workspacePath = `src/components/${tree.entityName}-workspace.tsx`;
@@ -135,7 +141,9 @@ export function emitPathBSlotSkeleton(
     ``,
     `export function ${W}Workspace({ className }: ${W}WorkspaceProps) {`,
     `  return (`,
-    `    <div className={cn("p-6", className)} data-orion-slot=${JSON.stringify(tree.entityName)}>`,
+    `    <div className={cn("p-6", className)} data-orion-slot=${JSON.stringify(tree.entityName)}${
+      waveMarker === undefined ? "" : ` data-orion-wave="${waveMarker}"`
+    }>`,
     `      <h1 className="text-2xl font-semibold tracking-tight">${escapeJsx(tree.heading)}</h1>`,
     ...(tree.subtitle === undefined
       ? []
