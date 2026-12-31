@@ -24,6 +24,7 @@ export * from "./types/context";
 export * from "./types/infer";
 export * from "./types/plugin";
 export * from "./types/config";
+export * from "./types/intent";
 export * from "./types/adapters";
 export * from "./types/recipe";
 export * from "./types/worker";

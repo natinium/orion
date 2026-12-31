@@ -64,8 +64,11 @@ export const KNOWN_COMMANDS: readonly string[] = [
   "cli",
   "decide",
   "dev",
+  "do",
   "inspect",
   "route",
+  "style",
+  "patch",
   "recipe",
   "doctor",
   "help",
@@ -171,6 +174,86 @@ function buildProgram(options: {
   });
 
   // ── orion cli search <query> ────────────────────────────────────────
+  // ── orion do / style / patch (Task 12B STEP 4: universal intent + surgical) ──
+  const doCommand = withHelp(
+    program
+      .command("do [intent]")
+      .description(
+        "Universal intent execution: perceive -> 2-level intent tree -> HTN plan -> execute (requires `orion key set google`).",
+      )
+      .option("--json", "Compact machine envelope on stdout", false)
+      .option("--verbose", "Full telemetry (facts, eligible branches/actions)", false)
+      .option("--route <path>", "Route passthrough for surface_create actions")
+      .option("--props <json>", "Props passthrough for patch actions")
+      .option("--spec <jsonOrFile>", "Spec passthrough for surface actions")
+      .option("--dry-run", "Plan + surgical preview without writing", false),
+  );
+  doCommand.action(async (intent: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/do.js");
+    exitCode.current = await mod.runDo(
+      {
+        intent: intent === undefined ? undefined : String(intent),
+        json: opts["json"] === true,
+        verbose: opts["verbose"] === true,
+        route: typeof opts["route"] === "string" ? String(opts["route"]) : undefined,
+        props: typeof opts["props"] === "string" ? String(opts["props"]) : undefined,
+        spec: typeof opts["spec"] === "string" ? String(opts["spec"]) : undefined,
+        dryRun: opts["dry-run"] === true,
+      },
+      commandContext,
+    );
+  });
+  const style = withHelp(
+    guardrailOptions(
+      program
+        .command("style [intent]")
+        .description(
+          "Surgical re-theme of an EXISTING app (CSS custom properties only — zero TSX edits).",
+        ),
+    ),
+  );
+  style.action(async (intent: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/surgical.js");
+    exitCode.current = await mod.runStyle(
+      {
+        intent: intent === undefined ? undefined : String(intent),
+        mode: typeof opts["mode"] === "string" ? String(opts["mode"]) : undefined,
+        radius: typeof opts["radius"] === "string" ? String(opts["radius"]) : undefined,
+        dryRun: opts["dry-run"] === true,
+        diff: opts["diff"] === true,
+        json: opts["json"] === true,
+      },
+      commandContext,
+    );
+  });
+  const patch = withHelp(
+    guardrailOptions(
+      program
+        .command("patch [intent]")
+        .description(
+          "Surgical AST insertion into a discovered InsertionSlot (zero whole-file overwrites).",
+        ),
+    ),
+  );
+  patch.action(async (intent: string | undefined, opts: Record<string, unknown>) => {
+    const mod = await import("./commands/surgical.js");
+    exitCode.current = await mod.runPatch(
+      {
+        intent: intent === undefined ? undefined : String(intent),
+        route: typeof opts["route"] === "string" ? String(opts["route"]) : undefined,
+        component: typeof opts["component"] === "string" ? String(opts["component"]) : undefined,
+        slotIndex: typeof opts["slot"] === "string" ? String(opts["slot"]) : undefined,
+        props: typeof opts["props"] === "string" ? String(opts["props"]) : undefined,
+        prepend: opts["prepend"] === true,
+        bumpGridCols: opts["bump-grid-cols"] === true,
+        dryRun: opts["dry-run"] === true,
+        diff: opts["diff"] === true,
+        json: opts["json"] === true,
+      },
+      commandContext,
+    );
+  });
+
   // ── orion inspect + route list (Task 12A STEP 2: zero-AI perception) ──
   const inspect = withHelp(
     program

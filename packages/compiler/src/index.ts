@@ -74,6 +74,12 @@ export {
 } from "./ast/attribute-grammar-emitter";
 export { emitPathBSlotSkeleton } from "./ast/path-b-slot-emitter";
 export {
+  restyleExistingProject,
+  type RestyleOptions,
+  type RestyleResult,
+} from "./surgical/restyle";
+export { patchAstSlot, type PatchSlotOptions, type PatchSlotResult } from "./surgical/ast-patcher";
+export {
   compileAttributeTree,
   waitForHmrWave,
   type CompileAttributeTreeOptions,

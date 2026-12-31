@@ -11,6 +11,8 @@
  */
 
 // Package identity
+export * from "./intents";
+export * from "./packs";
 export { EXIT_GOODBYE, ORION_PACKAGE_NAME, ORION_VERSION } from "./kernel";
 
 // Task 11B — race-free multi-worker orchestrator over the shared blackboard.
