@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildProjectGraph, type InsertionSlot, type ProjectGraphResult } from "@orionstack/graph";
 import {
@@ -124,9 +124,4 @@ export async function runPatch(
     io.stderr(`◆ ${result.summary}\n`);
   }
   return result.ok ? EXIT_CODES.OK : EXIT_CODES.RUNTIME_ERROR;
-}
-
-/** Reads a file (used by tests + the do-command delegate). */
-export function readProjectFileText(projectRoot: string, relPath: string): string {
-  return readFileSync(join(projectRoot, relPath), "utf8");
 }

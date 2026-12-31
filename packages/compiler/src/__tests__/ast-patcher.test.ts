@@ -74,7 +74,7 @@ describe("patchAstSlot (Task 12B STEP 2)", () => {
       },
     );
     expect(result.ok).toBe(true);
-    const patched = writes["app/admin/analytics/page.tsx"];
+    const patched = writes["app/admin/analytics/page.tsx"] as string;
     expect(patched).toContain('<KpiCard title="Churn Rate" value="2.4%" />');
     // grid-cols bumped 3 -> 4 (both the bare and md: variants).
     expect(patched).toContain("md:grid-cols-4");
@@ -91,7 +91,7 @@ describe("patchAstSlot (Task 12B STEP 2)", () => {
   it("passes a REAL tsc --noEmit after the patch (with a real imported component)", () => {
     // A SECOND canvas where KpiCard is an IMPORTED module — the patcher
     // must add the aliased import and the file must still typecheck.
-    const { root, slots } = canvas();
+    const { root } = canvas();
     mkdirSync(join(root, "components"), { recursive: true });
     writeFileSync(
       join(root, "components", "churn-card.tsx"),
